@@ -292,8 +292,8 @@ mod tests {
 
     fn solid(w: u32, h: u32, rgba: [u8; 4]) -> Pixmap {
         let mut p = Pixmap::new(w, h).unwrap();
-        for px in p.data_mut().chunks_exact_mut(4) {
-            px.copy_from_slice(&rgba);
+        for px in p.data_mut().as_chunks_mut::<4>().0 {
+            *px = rgba;
         }
         p
     }

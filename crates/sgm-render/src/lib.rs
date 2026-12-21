@@ -577,7 +577,9 @@ fn add_outline(target: &mut Pixmap, color: Color, width: f32) {
     }
     let inside: Vec<bool> = target
         .data()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|px| px[3] >= 128)
         .collect();
     let dist = brush::distance_to_inside(&inside, w, h);
