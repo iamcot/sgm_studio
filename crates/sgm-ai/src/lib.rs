@@ -98,7 +98,7 @@ impl BackgroundRemover {
     pub fn remove(&self, width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, AiError> {
         let mask = self.mask(width, height, rgba)?;
         let mut out = rgba.to_vec();
-        for (px, m) in out.chunks_exact_mut(4).zip(mask) {
+        for (px, m) in out.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
             px[3] = ((px[3] as u16 * m as u16 + 127) / 255) as u8;
         }
         Ok(out)
@@ -161,7 +161,7 @@ mod tests {
             .flatten()
             .collect();
         let small = resize_rgb(&rgba, 7, 5, 3, 3);
-        for px in small.chunks_exact(3) {
+        for px in small.as_chunks::<3>().0 {
             assert!((px[0] - 10.0).abs() < 0.01 && (px[2] - 30.0).abs() < 0.01);
         }
     }

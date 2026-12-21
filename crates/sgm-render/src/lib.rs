@@ -99,7 +99,7 @@ impl Renderer {
             return Err(bad());
         }
         let mut pixmap = Pixmap::new(width, height).ok_or_else(bad)?;
-        for (dst, px) in pixmap.pixels_mut().iter_mut().zip(rgba.chunks_exact(4)) {
+        for (dst, px) in pixmap.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
             *dst = tiny_skia::ColorU8::from_rgba(px[0], px[1], px[2], px[3]).premultiply();
         }
         self.assets.insert(id.to_string(), pixmap);
