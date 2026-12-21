@@ -86,6 +86,7 @@ mod tests {
                 stroke: None,
                 curve: 0.0,
                 letter_spacing: 0.0,
+                font: String::new(),
             }),
         ));
         let before = d.clone();

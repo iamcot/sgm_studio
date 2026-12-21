@@ -14,6 +14,7 @@ fn text_layer(id: &str, text: &str) -> Layer {
             stroke: None,
             curve: 0.0,
             letter_spacing: 0.0,
+            font: String::new(),
         }),
     )
 }

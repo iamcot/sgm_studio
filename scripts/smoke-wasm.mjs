@@ -81,6 +81,19 @@ assert.equal(studio.height(), 1920);
 assert.ok(studio.undo());
 assert.equal(studio.documentJson(), beforeFit);
 
+// Every template builds a valid document and renders, with and without the product photo.
+const { TEMPLATES, buildTemplate } = await import("../apps/web/src/templates.ts");
+const { DEFAULT_BRAND } = await import("../apps/web/src/brand.ts");
+for (const t of TEMPLATES) {
+  for (const hasProduct of [true, false]) {
+    const d = buildTemplate(t.id, { ...DEFAULT_BRAND, heading: "Nunito", body: "Playfair Display" }, hasProduct, false);
+    const s = new Studio(JSON.stringify(d));
+    if (hasProduct) s.addPngAsset("product", readFileSync(join(root, "examples", "product-car.png")));
+    assert.ok(s.renderPng(0.2).length > 1000, t.id);
+    s.free();
+  }
+}
+
 // Save to a .sgm project and open it again: same document, same pixels.
 const project = studio.saveProject();
 assert.deepEqual([...project.slice(0, 2)], [0x50, 0x4b]); // zip

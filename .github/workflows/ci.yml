@@ -43,6 +43,7 @@ jobs:
           cargo run --release -p sgm-cli -- render examples/frames.json -o frames-${{ runner.os }}.png --asset product=examples/product-car.png
           cargo run --release -p sgm-cli -- render examples/stickers.json -o stickers-${{ runner.os }}.png
           cargo run --release -p sgm-cli -- render examples/text-effects.json -o texteffects-${{ runner.os }}.png --asset product=examples/product-car.png
+          cargo run --release -p sgm-cli -- render examples/template-tet.json -o tet-${{ runner.os }}.png
       - uses: actions/upload-artifact@v4
         with:
           name: render-${{ runner.os }}
@@ -67,7 +68,7 @@ jobs:
             for f in *.png; do echo "| $f | \`$(sha256sum "$f" | cut -c1-16)\` |"; done
           } >> "$GITHUB_STEP_SUMMARY"
           status=0
-          for kind in banner edited frames stickers texteffects; do
+          for kind in banner edited frames stickers texteffects tet; do
             n=$(sha256sum ${kind}-*.png | cut -d' ' -f1 | sort -u | wc -l)
             if [ "$n" -eq 1 ]; then
               echo "$kind: identical on Linux, Windows and macOS" | tee -a "$GITHUB_STEP_SUMMARY"

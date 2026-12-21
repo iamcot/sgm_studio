@@ -17,6 +17,8 @@ sửa tay và undo được.
 
 ![Chữ viền, bóng đổ, chữ cong](docs/images/text-effects.png)
 
+![8 mẫu theo dịp](docs/images/templates.png)
+
 Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
 
 ## Trạng thái (21/12/2026)
@@ -38,7 +40,10 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Sắp xếp: chọn nhiều layer bằng Shift, căn trái, phải, giữa, dàn đều, gom nhóm, lật ngang và dọc; kéo có bắt dính và đường gióng.
 - [x] Cỡ khung có sẵn (vuông, dọc 4:5, story 9:16, ngang, ảnh bìa, A4) và cỡ tự nhập; đổi cỡ có co giãn nội dung cho vừa.
 - [x] Xuất PNG, JPG, PDF (để in), gấp đôi độ nét; xuất nhiều cỡ một lần thành một tệp ZIP.
-- [ ] Curves (đường cong màu); bộ nhận diện và mẫu.
+- [x] Bộ nhận diện: tên shop, 4 màu, phông tiêu đề và nội dung, logo; màu shop hiện sẵn cạnh mọi ô chọn màu.
+- [x] 8 mẫu: Siêu sale, Flash sale, Hàng mới về, Freeship, Tết, 8/3, 20/10, Cảm ơn khách; tự lấy màu, phông, logo của shop.
+- [x] Thêm 3 phông chữ có đủ dấu tiếng Việt: Nunito, Playfair Display, Dancing Script (giấy phép SIL OFL).
+- [ ] Curves (đường cong màu); thêm mẫu (plan nhắm khoảng 30); sau đó làm lại giao diện cho thật đẹp, rồi sang Cuộn (video).
 - [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
@@ -54,8 +59,8 @@ crates/
 apps/
   web          editor React + Vite, chạy lõi qua WebAssembly
   desktop      vỏ Tauri 2 cho Windows và macOS, dùng lại apps/web
-examples/      banner mẫu, lệnh mẫu kiểu AI, mẫu khung và bộ lọc, bảng sticker, hiệu ứng chữ, logo Σ tạm
-assets/fonts/  Be Vietnam Pro (SIL Open Font License)
+examples/      banner mẫu, lệnh mẫu kiểu AI, mẫu khung và bộ lọc, bảng sticker, hiệu ứng chữ, mẫu Tết, logo Σ tạm
+assets/fonts/  Be Vietnam Pro, Nunito, Playfair Display, Dancing Script (SIL Open Font License)
 assets/models/ u2netp.onnx cho tách nền (Apache-2.0), xem assets/models/README.md
 ```
 
@@ -155,11 +160,15 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
     dọc. Ctrl+Z để quay lại.
 17. Giữ Shift và bấm vài layer: cột phải hiện các nút căn, **Dàn đều**, **Gom nhóm**. Kéo layer thấy
     đường gióng màu hồng khi bắt dính vào giữa khung hoặc mép layer khác; giữ Alt khi kéo để tắt bắt dính.
+18. Bấm **Bộ nhận diện**: đặt tên shop, 4 màu, phông, chọn logo. Màu shop hiện thành ô nhỏ cạnh mọi
+    ô chọn màu. Bấm **Thêm logo vào thiết kế**.
+19. Bấm **Mẫu**: các mẫu đã mang sẵn màu và logo của shop. Chọn một mẫu, bấm vào chữ để sửa, chọn ảnh rồi
+    bấm **Thay ảnh** để đặt ảnh sản phẩm của mình. Ctrl+Z để quay lại thiết kế cũ.
 
 Giới hạn đã biết:
 
-- Tách nền dùng model nhỏ u2netp: hợp ảnh sản phẩm một vật rõ ràng, mép tóc hay vật mảnh chưa đẹp.
-  Chưa có cọ sửa mép; model lớn hơn để sau.
+- Tách nền dùng model nhỏ u2netp: hợp ảnh sản phẩm một vật rõ ràng, mép tóc hay vật mảnh chưa đẹp;
+  sửa bằng cọ Sửa mép. Model lớn hơn để sau.
 - Mở lại file `.sgm` thì lịch sử undo bắt đầu lại từ đầu.
 - PDF chứa thiết kế dưới dạng ảnh độ phân giải cao (vẽ gấp đôi), chưa phải chữ và hình vector.
 - Đổi cỡ khung chỉ co giãn cả thiết kế cho vừa, chưa tự sắp lại bố cục theo cỡ mới (việc này để AI làm).
@@ -168,6 +177,8 @@ Giới hạn đã biết:
 - Mỗi nét cọ lưu một bản ảnh mới trong bộ nhớ, sửa rất nhiều nét trên ảnh lớn sẽ tốn RAM (lưu file chỉ giữ bản đang dùng).
 - Chưa có chế độ Cuộn (video), AI sinh bố cục, MCP server.
 - Logo Σ là bản tạm, ráp bằng hình khối.
+- Bộ nhận diện lưu trên từng máy (bản web lưu trong trình duyệt), chưa đồng bộ giữa các máy.
+- Chưa thêm được phông chữ riêng của shop, chỉ chọn trong 4 phông có sẵn.
 
 ## Định dạng lệnh
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import init, { Studio } from "./wasm/sgm_wasm.js";
 import sampleDoc from "../../../examples/banner-sale.json?raw";
 import sampleAiEdit from "../../../examples/ai-edit.json?raw";
@@ -27,6 +27,21 @@ import { collageFrames, layoutFor, LAYOUTS, type CollageLayout } from "./collage
 import { STICKERS } from "./stickers";
 import { alignFrames, bounds, distribute, snapMove, type AlignMode } from "./align";
 import { CANVAS_PRESETS } from "./presets";
+import {
+  brandColors,
+  dataUrlBytes,
+  DEFAULT_BRAND,
+  fontFor,
+  FONTS,
+  loadBrand,
+  logoDataUrl,
+  saveBrand,
+  type Brand,
+} from "./brand";
+import { buildTemplate, TEMPLATES } from "./templates";
+
+/** Brand colours, offered as swatches next to colour pickers. */
+const SwatchContext = createContext<string[]>([]);
 
 type Drag = {
   ids: string[];
@@ -71,6 +86,9 @@ export default function App() {
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [stickersOpen, setStickersOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [brand, setBrand] = useState<Brand>(() => loadBrand());
+  const [brandOpen, setBrandOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -147,6 +165,26 @@ export default function App() {
     }
   }, [studio, version, viewScale, crop?.layerId]);
 
+  // The brand logo is an image asset like any other, so layers and saved projects can use it.
+  useEffect(() => {
+    if (!studio || !brand.logo) return;
+    try {
+      const png = dataUrlBytes(brand.logo);
+      studio.addPngAsset("brand-logo", png);
+      const [width, height] = studio.assetSize("brand-logo");
+      setAssets((a) => ({ ...a, "brand-logo": { url: brand.logo!, width, height } }));
+      setVersion((v) => v + 1);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [studio, brand.logo]);
+
+  const updateBrand = (b: Brand) => {
+    setBrand(b);
+    const err = saveBrand(b);
+    if (err) setError(err);
+  };
+
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(null), 4000);
@@ -204,6 +242,8 @@ export default function App() {
       if (collage && e.key === "Escape") return setCollage(null);
       if (stickersOpen && e.key === "Escape") return setStickersOpen(false);
       if (exportOpen && e.key === "Escape") return setExportOpen(false);
+      if (brandOpen && e.key === "Escape") return setBrandOpen(false);
+      if (templatesOpen && e.key === "Escape") return setTemplatesOpen(false);
       if (brush) {
         // Undo and redo still work while brushing; other shortcuts don't.
         if (e.key === "Escape" || e.key === "Enter") return setBrush(null);
@@ -438,9 +478,10 @@ export default function App() {
       type: "text",
       text: "Chữ mới",
       font_size: 72,
-      color: "#1F2937",
+      color: brand.dark,
       weight: "bold",
       align: "center",
+      font: fontFor(brand, 72),
     });
   const addShape = (shape: "rect" | "ellipse") =>
     add({
@@ -568,6 +609,76 @@ export default function App() {
     }
   };
 
+  const hasAsset = (id: string) => studio.assetSize(id).length > 0;
+
+  const applyTemplate = (templateId: string) => {
+    const t = buildTemplate(templateId, brand, hasAsset("product"), !!brand.logo && hasAsset("brand-logo"));
+    const ok = run({
+      op: "batch",
+      label: "Dùng mẫu",
+      commands: [
+        { op: "set_canvas", width: t.width, height: t.height, background: t.background },
+        ...doc.layers.map((l) => ({ op: "remove_layer", id: l.id }) as Command),
+        ...t.layers.map((l) => ({ op: "add_layer", layer: l }) as Command),
+      ],
+    });
+    if (ok) {
+      setSelected(null);
+      setTemplatesOpen(false);
+      setNotice("Đã dùng mẫu. Bấm vào chữ để sửa, chọn ảnh rồi bấm Thay ảnh để đổi ảnh. Ctrl+Z để quay lại.");
+    }
+  };
+
+  const addLogo = () => {
+    if (!hasAsset("brand-logo")) return setError("Chưa có logo trong bộ nhận diện");
+    const [w, h] = studio.assetSize("brand-logo");
+    const s = Math.min(240 / w, 240 / h);
+    add({
+      id: studio.nextId("logo"),
+      name: "Logo",
+      frame: { x: 40, y: 40, w: Math.round(w * s), h: Math.round(h * s) },
+      type: "image",
+      asset: "brand-logo",
+      fit: "contain",
+    });
+    setBrandOpen(false);
+  };
+
+  /** Uses the brand fonts on every text: big text gets the heading font, the rest the body font. */
+  const applyBrandFonts = () => {
+    const texts = doc.layers.filter((l) => l.type === "text") as (Layer & TextContent)[];
+    if (!texts.length) return setNotice("Thiết kế chưa có chữ nào");
+    run({
+      op: "batch",
+      label: "Dùng phông của shop",
+      commands: texts.map(
+        (l) =>
+          ({
+            op: "update_layer",
+            id: l.id,
+            patch: { content: { ...(contentOf(l) as TextContent), font: fontFor(brand, l.font_size) } },
+          }) as Command,
+      ),
+    });
+  };
+
+  const replaceImage = async () => {
+    if (!imageLayer) return;
+    const target = imageLayer;
+    const [file] = await pickFiles("image/*");
+    if (!file) return;
+    try {
+      const img = await importImage(file, new Set());
+      run({
+        op: "update_layer",
+        id: target.id,
+        patch: { content: { ...(contentOf(target) as ImageContent), asset: img.id, crop: undefined } },
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const resizeCanvas = (w: number, h: number, fit: boolean) => {
     if (w === doc.width && h === doc.height) return;
     if (fit) run(studio.fitCommand(w, h));
@@ -652,6 +763,7 @@ export default function App() {
   const ungroupSel = () => patchAll("Bỏ nhóm", () => ({ group: "" }));
 
   return (
+    <SwatchContext.Provider value={brandColors(brand)}>
     <div className="app">
       <header className="toolbar">
         <div className="brand">
@@ -678,6 +790,12 @@ export default function App() {
         </button>
         <button className={stickersOpen ? "active" : ""} onClick={() => setStickersOpen(!stickersOpen)}>
           Sticker
+        </button>
+        <button className={templatesOpen ? "active" : ""} onClick={() => setTemplatesOpen(!templatesOpen)}>
+          Mẫu
+        </button>
+        <button className={brandOpen ? "active" : ""} onClick={() => setBrandOpen(!brandOpen)}>
+          Bộ nhận diện
         </button>
         <span className="spacer" />
         <button onClick={openProject}>Mở</button>
@@ -823,6 +941,22 @@ export default function App() {
             onChange={setBrush}
             onDone={() => setBrush(null)}
           />
+        ) : templatesOpen ? (
+          <TemplatePanel
+            brand={brand}
+            product={hasAsset("product") ? studio.assetPng("product") ?? null : null}
+            onPick={applyTemplate}
+            onClose={() => setTemplatesOpen(false)}
+          />
+        ) : brandOpen ? (
+          <BrandPanel
+            brand={brand}
+            onChange={updateBrand}
+            onAddLogo={addLogo}
+            onApplyFonts={applyBrandFonts}
+            onError={setError}
+            onClose={() => setBrandOpen(false)}
+          />
         ) : exportOpen ? (
           <ExportPanel
             width={doc.width}
@@ -863,6 +997,7 @@ export default function App() {
             onCrop={beginCrop}
             onRemoveBackground={cutOutBackground}
             onBrush={beginBrush}
+            onReplace={replaceImage}
             onAlign={alignSel}
             onUngroup={layer.group ? ungroupSel : undefined}
             busy={!!busy}
@@ -875,13 +1010,7 @@ export default function App() {
             <p className="hint">
               {doc.width} × {doc.height} px. Bấm vào một layer trên khung để sửa.
             </p>
-            <Field label="Màu nền">
-              <input
-                type="color"
-                value={doc.background.slice(0, 7)}
-                onChange={(e) => run({ op: "set_canvas", background: e.target.value.toUpperCase() })}
-              />
-            </Field>
+            <ColorField label="Màu nền" value={doc.background} onChange={(c) => run({ op: "set_canvas", background: c })} />
             <CanvasSize key={`${doc.width}x${doc.height}`} width={doc.width} height={doc.height} onResize={resizeCanvas} />
           </>
         )}
@@ -917,6 +1046,29 @@ export default function App() {
         </div>
       )}
     </div>
+    </SwatchContext.Provider>
+  );
+}
+
+/** A colour picker with the brand colours as one-tap swatches. */
+function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (c: string) => void }) {
+  const swatches = useContext(SwatchContext);
+  return (
+    <div className="field">
+      <span>{label}</span>
+      <div className="color-row">
+        <input type="color" value={value.slice(0, 7)} onChange={(e) => onChange(e.target.value.toUpperCase())} />
+        {swatches.map((c, i) => (
+          <button
+            key={i}
+            className="swatch"
+            title={`Màu của shop ${c}`}
+            style={{ background: c }}
+            onClick={() => onChange(c.toUpperCase())}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -938,6 +1090,7 @@ function Properties({
   onCrop,
   onRemoveBackground,
   onBrush,
+  onReplace,
   onAlign,
   onUngroup,
   busy,
@@ -952,6 +1105,7 @@ function Properties({
   onCrop: () => void;
   onRemoveBackground: () => void;
   onBrush: () => void;
+  onReplace: () => void;
   onAlign: (m: AlignMode) => void;
   onUngroup?: () => void;
   busy: boolean;
@@ -975,8 +1129,18 @@ function Properties({
               onBlur={(e) => patchContent({ font_size: num(e.target.value, layer.font_size) })}
             />
           </Field>
-          <Field label="Màu chữ">
-            <input type="color" value={layer.color.slice(0, 7)} onChange={(e) => patch({ color: e.target.value.toUpperCase() })} />
+          <ColorField label="Màu chữ" value={layer.color} onChange={(c) => patch({ color: c })} />
+          <Field label="Phông chữ">
+            <select
+              value={layer.font || "Be Vietnam Pro"}
+              onChange={(e) => patchContent({ font: e.target.value })}
+            >
+              {FONTS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
           </Field>
           <Field label="Độ đậm">
             <select
@@ -1010,6 +1174,7 @@ function Properties({
           onCrop={onCrop}
           onRemoveBackground={onRemoveBackground}
           onBrush={onBrush}
+          onReplace={onReplace}
           busy={busy}
         />
       )}
@@ -1027,9 +1192,7 @@ function Properties({
       )}
       {layer.type === "shape" && (
         <>
-          <Field label="Màu nền">
-            <input type="color" value={layer.fill.slice(0, 7)} onChange={(e) => patch({ color: e.target.value.toUpperCase() })} />
-          </Field>
+          <ColorField label="Màu nền" value={layer.fill} onChange={(c) => patch({ color: c })} />
           {layer.shape === "rect" && (
             <Field label="Bo góc">
               <input
@@ -1111,6 +1274,7 @@ function ImageProperties({
   onCrop,
   onRemoveBackground,
   onBrush,
+  onReplace,
   busy,
 }: {
   layer: Layer & ImageContent;
@@ -1120,6 +1284,7 @@ function ImageProperties({
   onCrop: () => void;
   onRemoveBackground: () => void;
   onBrush: () => void;
+  onReplace: () => void;
   busy: boolean;
 }) {
   const content = contentOf(layer) as ImageContent;
@@ -1148,6 +1313,7 @@ function ImageProperties({
           Tách nền
         </button>
         <button onClick={onBrush}>Sửa mép</button>
+        <button onClick={onReplace}>Thay ảnh</button>
       </div>
       <p className="hint">
         Nhấp đúp vào ảnh để cắt. Tách nền chạy ngay trên máy. Sửa mép để tẩy chỗ còn sót hoặc vẽ lại chỗ bị mất.
@@ -1462,6 +1628,143 @@ function ArrangePanel({
         <button onClick={() => onFlip("x")}>Lật ngang</button>
         <button onClick={() => onFlip("y")}>Lật dọc</button>
       </div>
+    </>
+  );
+}
+
+function TemplatePanel({
+  brand,
+  product,
+  onPick,
+  onClose,
+}: {
+  brand: Brand;
+  product: Uint8Array | null;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  // Draw each template small with the real renderer, in the shop's colours.
+  useEffect(() => {
+    const urls: string[] = [];
+    const out: Record<string, string> = {};
+    for (const t of TEMPLATES) {
+      try {
+        const d = buildTemplate(t.id, brand, !!product, !!brand.logo);
+        const s = new Studio(JSON.stringify(d));
+        if (product) s.addPngAsset("product", product);
+        if (brand.logo) s.addPngAsset("brand-logo", dataUrlBytes(brand.logo));
+        const url = pngUrl(s.renderPng(220 / Math.max(d.width, d.height)));
+        s.free();
+        urls.push(url);
+        out[t.id] = url;
+      } catch {
+        // A thumbnail that fails just stays blank.
+      }
+    }
+    setThumbs(out);
+    return () => urls.forEach((u) => URL.revokeObjectURL(u));
+  }, [brand, product]);
+  return (
+    <>
+      <h3>Mẫu</h3>
+      <p className="hint">
+        Mẫu dùng màu, phông và logo trong Bộ nhận diện. Dùng mẫu sẽ thay thiết kế đang mở, bấm Ctrl+Z để lấy lại.
+      </p>
+      <div className="template-grid">
+        {TEMPLATES.map((t) => (
+          <button key={t.id} className="template" onClick={() => onPick(t.id)} title={t.note}>
+            {thumbs[t.id] ? <img src={thumbs[t.id]} alt="" /> : <div className="thumb-empty" />}
+            <b>{t.name}</b>
+            <small>{t.note}</small>
+          </button>
+        ))}
+      </div>
+      <button onClick={onClose}>Đóng</button>
+    </>
+  );
+}
+
+function BrandPanel({
+  brand,
+  onChange,
+  onAddLogo,
+  onApplyFonts,
+  onError,
+  onClose,
+}: {
+  brand: Brand;
+  onChange: (b: Brand) => void;
+  onAddLogo: () => void;
+  onApplyFonts: () => void;
+  onError: (e: string) => void;
+  onClose: () => void;
+}) {
+  const COLORS = [
+    { key: "primary", label: "Màu chính" },
+    { key: "accent", label: "Màu nhấn" },
+    { key: "dark", label: "Màu chữ" },
+    { key: "light", label: "Màu nền sáng" },
+  ] as const;
+  return (
+    <>
+      <h3>Bộ nhận diện</h3>
+      <p className="hint">Lưu một lần trên máy này. Mẫu, chữ mới và ô chọn màu sẽ dùng các màu, phông và logo này.</p>
+      <Field label="Tên shop">
+        <input value={brand.name} onChange={(e) => onChange({ ...brand, name: e.target.value })} placeholder="Ví dụ: Đồ chơi Bé Vui" />
+      </Field>
+      <div className="grid2">
+        {COLORS.map((c) => (
+          <Field key={c.key} label={c.label}>
+            <input
+              type="color"
+              value={brand[c.key]}
+              onChange={(e) => onChange({ ...brand, [c.key]: e.target.value.toUpperCase() })}
+            />
+          </Field>
+        ))}
+      </div>
+      <div className="grid2">
+        {(["heading", "body"] as const).map((k) => (
+          <Field key={k} label={k === "heading" ? "Phông tiêu đề" : "Phông nội dung"}>
+            <select value={brand[k]} onChange={(e) => onChange({ ...brand, [k]: e.target.value as Brand["heading"] })}>
+              {FONTS.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ))}
+      </div>
+      <h3>Logo</h3>
+      {brand.logo ? <img className="brand-logo" src={brand.logo} alt="Logo của shop" /> : <p className="hint">Chưa có logo.</p>}
+      <div className="row">
+        <button
+          onClick={async () => {
+            const [f] = await pickFiles("image/*");
+            if (!f) return;
+            try {
+              onChange({ ...brand, logo: await logoDataUrl(f) });
+            } catch (e) {
+              onError(e instanceof Error ? e.message : String(e));
+            }
+          }}
+        >
+          {brand.logo ? "Đổi logo" : "Chọn logo"}
+        </button>
+        {brand.logo && <button onClick={onAddLogo}>Thêm logo vào thiết kế</button>}
+        {brand.logo && (
+          <button className="danger" onClick={() => onChange({ ...brand, logo: undefined })}>
+            Bỏ logo
+          </button>
+        )}
+      </div>
+      <div className="row">
+        <button onClick={onApplyFonts}>Dùng phông của shop cho thiết kế này</button>
+        <button onClick={() => onChange({ ...DEFAULT_BRAND, name: brand.name, logo: brand.logo })}>Về màu mặc định</button>
+      </div>
+      <button onClick={onClose}>Đóng</button>
     </>
   );
 }

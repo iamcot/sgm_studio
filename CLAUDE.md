@@ -4,7 +4,10 @@
   `apps/web/src/types.ts` mirrors it and must be kept in sync.
 - Every document change goes through `sgm_core::Command`. Never mutate documents elsewhere;
   new features add commands (with an inverse) plus tests in `crates/sgm-core/tests`.
-- Renders must stay deterministic: only bundled fonts, no system fonts.
+- Renders must stay deterministic: only bundled fonts, no system fonts, and trigonometry via
+  `libm` (the `sin`/`cos`/`rotate_at` helpers in `sgm-render`), never `f32::sin`/`cos` or
+  tiny-skia's `post_rotate`: platform maths libraries differ in the last digit and CI
+  compares renders pixel for pixel across Linux, Windows and macOS.
 - Checks before pushing: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test`, `npm run wasm`, `node scripts/smoke-wasm.mjs`, `node scripts/smoke-wasm-ai.mjs`,
   `node scripts/test-crop.mjs`, `node scripts/test-collage.mjs`, `node scripts/test-align.mjs`, `npm run typecheck -w apps/web`.

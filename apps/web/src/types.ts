@@ -34,6 +34,8 @@ export type TextContent = {
   curve?: number;
   /** Extra space between letters, as a fraction of the font size. */
   letter_spacing?: number;
+  /** Font family; empty means Be Vietnam Pro. */
+  font?: string;
 };
 
 export type ShapeContent = {

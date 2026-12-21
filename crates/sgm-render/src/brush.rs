@@ -32,7 +32,8 @@ pub fn canvas_to_asset(
     let f = layer.frame;
     // Undo the rotation around the frame centre.
     let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
-    let (sin, cos) = (-layer.rotation).to_radians().sin_cos();
+    let r = (-layer.rotation) * (std::f32::consts::PI / 180.0);
+    let (sin, cos) = (libm::sinf(r), libm::cosf(r));
     let (dx, dy) = (x - cx, y - cy);
     let (mut lx, mut ly) = (
         dx * cos - dy * sin + f.w / 2.0,

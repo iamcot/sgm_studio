@@ -240,6 +240,9 @@ impl Layer {
                 if !(t.curve.is_finite() && (-1.0..=1.0).contains(&t.curve)) {
                     return bad("curve must be between -1 and 1");
                 }
+                if t.font.len() > 100 {
+                    return bad("font name is too long");
+                }
                 if !(t.letter_spacing.is_finite() && (-0.5..=2.0).contains(&t.letter_spacing)) {
                     return bad("letter_spacing must be between -0.5 and 2");
                 }
@@ -387,6 +390,9 @@ pub struct Text {
     /// Extra space between letters, as a fraction of the font size.
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub letter_spacing: f32,
+    /// Font family name; empty means the default (Be Vietnam Pro).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub font: String,
     #[serde(default)]
     pub weight: FontWeight,
     #[serde(default)]

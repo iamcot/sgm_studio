@@ -26,6 +26,22 @@ const FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/BeVietnamPro-R
 const FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/BeVietnamPro-Bold.ttf");
 const FONT_EXTRA_BOLD: &[u8] = include_bytes!("../../../assets/fonts/BeVietnamPro-ExtraBold.ttf");
 
+/// More bundled families (SIL Open Font License), all with Vietnamese letters. Layers pick
+/// one by name in `Text::font`; anything else falls back to [`DEFAULT_FAMILY`].
+pub const FAMILIES: &[&str] = &[
+    DEFAULT_FAMILY,
+    "Nunito",
+    "Playfair Display",
+    "Dancing Script",
+];
+const EXTRA_FONTS: &[&[u8]] = &[
+    include_bytes!("../../../assets/fonts/Nunito-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/Nunito-ExtraBold.ttf"),
+    include_bytes!("../../../assets/fonts/PlayfairDisplay-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/PlayfairDisplay-Bold.ttf"),
+    include_bytes!("../../../assets/fonts/DancingScript-Bold.ttf"),
+];
+
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
     #[error("could not decode image {0:?}: {1}")]
@@ -55,7 +71,10 @@ impl Renderer {
     /// on every platform.
     pub fn new() -> Self {
         let mut db = cosmic_text::fontdb::Database::new();
-        for data in [FONT_REGULAR, FONT_BOLD, FONT_EXTRA_BOLD] {
+        for data in [FONT_REGULAR, FONT_BOLD, FONT_EXTRA_BOLD]
+            .iter()
+            .chain(EXTRA_FONTS)
+        {
             db.load_font_data(data.to_vec());
         }
         Self {
@@ -162,11 +181,14 @@ impl Renderer {
         let mut lh = (f.h * scale).ceil().max(1.0) as u32;
         // Text grows downwards past its frame instead of being cut off, like most design tools.
         let mut text_layout = None;
+        // Room above the first line: stacked Vietnamese accents (Ề, Ẫ…) can rise above it.
+        let mut top = 0.0f32;
         if let Content::Text(t) = &layer.content {
             let buffer = self.layout_text(t, lw as f32, scale);
             let height = buffer_height(&buffer);
             let lift = arc_lift(t, lw as f32, scale);
-            lh = lh.max((height + lift).ceil() as u32);
+            top = (t.font_size * scale * 0.4).ceil();
+            lh = lh.max((height + lift).ceil() as u32) + top as u32;
             text_layout = Some((buffer, lift));
         }
         let Some(mut local) = Pixmap::new(lw, lh) else {
@@ -177,9 +199,9 @@ impl Renderer {
             Content::Text(t) => {
                 if let Some((mut buffer, lift)) = text_layout {
                     if t.curve != 0.0 {
-                        self.draw_text_curved(&mut local, &buffer, t, lift);
+                        self.draw_text_curved(&mut local, &buffer, t, lift, top);
                     } else {
-                        self.draw_text(&mut local, &mut buffer, t.color);
+                        self.draw_text(&mut local, &mut buffer, t.color, top as i32);
                     }
                 }
             }
@@ -228,11 +250,11 @@ impl Renderer {
             if layer.flip_x { -1.0 } else { 1.0 },
             if layer.flip_y { -1.0 } else { 1.0 },
         );
-        let transform = Transform::from_translate(f.x * scale - pad, f.y * scale - pad)
+        let transform = Transform::from_translate(f.x * scale - pad, f.y * scale - pad - top)
             .post_translate(-cx, -cy)
             .post_scale(sx, sy)
             .post_translate(cx, cy)
-            .post_rotate_at(layer.rotation, cx, cy);
+            .post_concat(rotate_at(layer.rotation, cx, cy));
         let paint = PixmapPaint {
             opacity: layer.opacity,
             quality: tiny_skia::FilterQuality::Bilinear,
@@ -257,8 +279,13 @@ impl Renderer {
             FontWeight::Bold => Weight::BOLD,
             FontWeight::ExtraBold => Weight::EXTRA_BOLD,
         };
+        let family = if FAMILIES.contains(&t.font.as_str()) {
+            t.font.as_str()
+        } else {
+            DEFAULT_FAMILY
+        };
         let attrs = Attrs::new()
-            .family(Family::Name(DEFAULT_FAMILY))
+            .family(Family::Name(family))
             .weight(weight)
             .letter_spacing(t.letter_spacing);
         let align = match t.align {
@@ -271,11 +298,12 @@ impl Renderer {
         buffer
     }
 
-    fn draw_text(&mut self, target: &mut Pixmap, buffer: &mut Buffer, c: Color) {
+    fn draw_text(&mut self, target: &mut Pixmap, buffer: &mut Buffer, c: Color, top: i32) {
         let color = cosmic_text::Color::rgba(c.r, c.g, c.b, c.a);
         let (tw, th) = (target.width() as i32, target.height() as i32);
         let data = target.data_mut();
         buffer.draw(&mut self.fonts, &mut self.glyphs, color, |x, y, w, h, c| {
+            let y = y + top;
             for py in y..y + h as i32 {
                 for px in x..x + w as i32 {
                     if px >= 0 && py >= 0 && px < tw && py < th {
@@ -288,7 +316,14 @@ impl Renderer {
 
     /// Draws laid-out text bent along an arc (see [`Text::curve`]). Each glyph is turned to
     /// follow the circle; lines further from the centre sit on smaller or larger circles.
-    fn draw_text_curved(&mut self, target: &mut Pixmap, buffer: &Buffer, t: &Text, lift: f32) {
+    fn draw_text_curved(
+        &mut self,
+        target: &mut Pixmap,
+        buffer: &Buffer,
+        t: &Text,
+        lift: f32,
+        top: f32,
+    ) {
         let width = target.width() as f32;
         let Some(arc) = Arc::new(t.curve, width) else {
             return;
@@ -296,7 +331,7 @@ impl Renderer {
         let c = t.color;
         let first_baseline = buffer.layout_runs().next().map(|r| r.line_y).unwrap_or(0.0);
         // For a smile (∪) the ends rise, so the middle moves down by the arc's height.
-        let y_ref = first_baseline + if t.curve < 0.0 { lift } else { 0.0 };
+        let y_ref = first_baseline + top + if t.curve < 0.0 { lift } else { 0.0 };
         for run in buffer.layout_runs() {
             let line_offset = run.line_y - first_baseline;
             for g in run.glyphs {
@@ -330,7 +365,7 @@ impl Renderer {
                     phys.x as f32 + img.placement.left as f32 - g.x - g.w / 2.0 + g.x.fract();
                 let top = phys.y as f32 - img.placement.top as f32;
                 let tr = Transform::from_translate(left, top)
-                    .post_rotate(angle.to_degrees())
+                    .post_concat(rotate_at(angle.to_degrees(), 0.0, 0.0))
                     .post_translate(px, py);
                 let paint = PixmapPaint {
                     quality: tiny_skia::FilterQuality::Bilinear,
@@ -515,11 +550,8 @@ fn mask_path(mask: ImageMask, r: Rect, radius: f32) -> Option<tiny_skia::Path> {
             let pts: Vec<(f32, f32)> = (0..120)
                 .map(|i| {
                     let t = i as f32 / 120.0 * std::f32::consts::TAU;
-                    let x = 16.0 * t.sin().powi(3);
-                    let y = 13.0 * t.cos()
-                        - 5.0 * (2.0 * t).cos()
-                        - 2.0 * (3.0 * t).cos()
-                        - (4.0 * t).cos();
+                    let x = 16.0 * sin(t) * sin(t) * sin(t);
+                    let y = 13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t);
                     (x, -y)
                 })
                 .collect();
@@ -530,7 +562,7 @@ fn mask_path(mask: ImageMask, r: Rect, radius: f32) -> Option<tiny_skia::Path> {
                 .map(|i| {
                     let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
                     let rad = if i % 2 == 0 { 1.0 } else { 0.45 };
-                    (rad * a.cos(), rad * a.sin())
+                    (rad * cos(a), rad * sin(a))
                 })
                 .collect();
             polygon(&pts)
@@ -539,7 +571,7 @@ fn mask_path(mask: ImageMask, r: Rect, radius: f32) -> Option<tiny_skia::Path> {
             let pts: Vec<(f32, f32)> = (0..6)
                 .map(|i| {
                     let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 3.0;
-                    (a.cos(), a.sin())
+                    (cos(a), sin(a))
                 })
                 .collect();
             polygon(&pts)
@@ -710,6 +742,28 @@ fn add_outline(target: &mut Pixmap, color: Color, width: f32) {
     *target = under;
 }
 
+// Trigonometry from `libm` (pure Rust) rather than the platform's maths library, whose last
+// digits differ between Windows, macOS and Linux: renders must match pixel for pixel.
+fn sin(x: f32) -> f32 {
+    libm::sinf(x)
+}
+
+fn cos(x: f32) -> f32 {
+    libm::cosf(x)
+}
+
+/// Rotation by `deg` degrees clockwise around (`cx`, `cy`), with deterministic trig.
+fn rotate_at(deg: f32, cx: f32, cy: f32) -> Transform {
+    if deg == 0.0 {
+        return Transform::identity();
+    }
+    let r = deg * (std::f32::consts::PI / 180.0);
+    let (s, c) = (sin(r), cos(r));
+    Transform::from_translate(-cx, -cy)
+        .post_concat(Transform::from_row(c, s, -s, c, 0.0, 0.0))
+        .post_translate(cx, cy)
+}
+
 /// The circle text bends along. `curve` 1 = a half circle across the box width (∩),
 /// -1 = the same as a smile (∪).
 struct Arc {
@@ -739,11 +793,11 @@ impl Arc {
             // Centre below the first baseline; later lines sit on smaller circles.
             let r = (self.radius - line_offset).max(1.0);
             let cy = y_ref + self.radius;
-            (self.centre_x + r * a.sin(), cy - r * a.cos(), a)
+            (self.centre_x + r * sin(a), cy - r * cos(a), a)
         } else {
             let r = self.radius + line_offset;
             let cy = y_ref - self.radius;
-            (self.centre_x + r * a.sin(), cy + r * a.cos(), -a)
+            (self.centre_x + r * sin(a), cy + r * cos(a), -a)
         }
     }
 }
@@ -753,7 +807,7 @@ fn arc_lift(t: &Text, width: f32, scale: f32) -> f32 {
     match Arc::new(t.curve, width) {
         Some(arc) => {
             let half = (width / 2.0) / arc.radius;
-            arc.radius * (1.0 - half.cos()) + t.font_size * scale * 0.3
+            arc.radius * (1.0 - cos(half)) + t.font_size * scale * 0.3
         }
         None => 0.0,
     }
@@ -927,6 +981,7 @@ mod tests {
                 stroke: None,
                 curve: 0.0,
                 letter_spacing: 0.0,
+                font: String::new(),
             }),
         );
         let p = Renderer::new().render(&doc_with(text), 1.0).unwrap();
@@ -1169,6 +1224,7 @@ mod tests {
             stroke: None,
             curve: 0.0,
             letter_spacing: 0.0,
+            font: String::new(),
         };
         let mut l = Layer::new(
             "t",
@@ -1243,6 +1299,23 @@ mod tests {
         let (a, b) = (count(&straight, dark) as f32, count(&arch, dark) as f32);
         assert!((a - b).abs() / a < 0.3, "{a} vs {b}");
         assert_ne!(straight.data(), arch.data());
+    }
+
+    #[test]
+    fn bundled_families_render_differently() {
+        let render = |font: &str| {
+            let f = font.to_string();
+            Renderer::new()
+                .render(&text_layer("Chúc mừng", move |t, _| t.font = f), 1.0)
+                .unwrap()
+        };
+        let base = render("");
+        assert_eq!(base.data(), render("Be Vietnam Pro").data());
+        for f in ["Nunito", "Playfair Display", "Dancing Script"] {
+            assert_ne!(base.data(), render(f).data(), "{f} should look different");
+        }
+        // An unknown family falls back to the default.
+        assert_eq!(base.data(), render("Comic Sans").data());
     }
 
     #[test]
