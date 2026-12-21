@@ -37,22 +37,55 @@ examples/      banner mẫu, lệnh mẫu kiểu AI, logo Σ tạm
 assets/fonts/  Be Vietnam Pro (SIL Open Font License)
 ```
 
-## Chạy thử
+## Tải bản dựng sẵn
 
-Cần: Rust stable, Node 22, và một lần cài đặt:
+Mỗi lần đẩy code lên `main`, CI đóng bộ cài và để ở mục **Artifacts** của lần chạy trong tab
+[Actions](https://github.com/iamcot/sgm_studio/actions) (cần đăng nhập GitHub):
+
+- **Windows:** tải `installer-Windows`, giải nén, chạy file `setup.exe` (hoặc `.msi`).
+- **macOS:** tải `installer-macOS`, mở file `.dmg`. Bản này chỉ chạy trên Mac chip Apple (M1 trở lên).
+  App chưa ký nên lần đầu phải chuột phải vào app, chọn **Open**.
+
+## Build từ code
+
+### Cài một lần
+
+- Rust: <https://rustup.rs>
+- Node 22
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`)
+- **Windows:** Visual Studio Build Tools có phần "Desktop development with C++". WebView2 có sẵn trên Windows 10 và 11.
+- **Linux:** các gói WebKit của Tauri, xem <https://v2.tauri.app/start/prerequisites/>
+
+Rồi chạy:
 
 ```
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
-npm install
 ```
 
+Lệnh `cargo install` lần đầu mất vài phút. Phiên bản phải khớp với `wasm-bindgen` trong `Cargo.lock`;
+nếu lệch, `npm run wasm` sẽ báo đúng lệnh cần chạy.
+
+### Build và chạy
+
 ```
-cargo test                      # test lõi và bộ vẽ
-npm run dev                     # editor web ở http://localhost:5173
-npm run desktop                 # app desktop (Windows, macOS)
-npm run build:desktop           # đóng bộ cài
+git clone https://github.com/iamcot/sgm_studio
+cd sgm_studio
+npm install
+npm run desktop          # mở app desktop ở chế độ dev, sửa code là app tự cập nhật
 ```
+
+| Lệnh | Làm gì |
+| --- | --- |
+| `npm run desktop` | Chạy app desktop (Windows, macOS) ở chế độ dev |
+| `npm run build:desktop` | Đóng bộ cài, file nằm trong `target/release/bundle` (.dmg trên Mac, .exe và .msi trên Windows) |
+| `npm run dev` | Chạy bản web ở <http://localhost:5173> |
+| `npm run build:web` | Build bản web tĩnh vào `apps/web/dist` |
+| `cargo test` | Chạy test của lõi và bộ vẽ |
+| `node scripts/smoke-wasm.mjs` | Thử nhanh bản WebAssembly (cần chạy `npm run wasm` trước) |
+
+Lần build Rust đầu tiên hơi lâu, các lần sau nhanh. App tự build trên máy mình thì không bị cảnh báo
+"chưa ký" như bản tải từ CI.
 
 Dùng lõi từ dòng lệnh:
 
@@ -60,6 +93,21 @@ Dùng lõi từ dòng lệnh:
 cargo run -p sgm-cli -- render examples/banner-sale.json -o banner.png --asset product=examples/product-car.png
 cargo run -p sgm-cli -- apply examples/banner-sale.json examples/ai-edit.json -o edited.json
 ```
+
+## Thử gì trong bản này
+
+1. Mở app là có sẵn banner "Siêu sale 12.12". Bấm vào chữ hoặc hình để chọn, kéo để di chuyển.
+2. Sửa chữ tiếng Việt, màu, cỡ chữ, xoay, độ mờ ở cột phải. Ẩn hiện layer ở cột trái, xóa bằng phím Delete.
+3. Thêm chữ, hình chữ nhật, hình tròn, ảnh từ máy.
+4. Ô **Lệnh** có sẵn đoạn JSON giống lệnh AI sẽ gửi. Bấm **Áp dụng**: banner đổi thành "Sale cuối năm",
+   giá 149k. Bấm Ctrl+Z (Mac: Cmd+Z) một lần là quay về như cũ.
+5. Bấm **Xuất PNG**.
+
+Giới hạn đã biết:
+
+- Nút **Xuất PNG** chạy chắc chắn ở bản web. Trong app desktop chưa nối lệnh lưu file riêng, nên có thể chưa lưu ra được.
+- Chưa có chế độ Cuộn (video), AI sinh bố cục, tách nền, MCP server.
+- Logo Σ là bản tạm, ráp bằng hình khối.
 
 ## Định dạng lệnh
 
