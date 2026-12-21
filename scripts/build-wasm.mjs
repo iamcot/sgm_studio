@@ -11,7 +11,7 @@ const release = !process.argv.includes("--dev");
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: "inherit" });
 
 const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
-const want = lock.match(/name = "wasm-bindgen"\nversion = "([^"]+)"/)?.[1];
+const want = lock.match(/name = "wasm-bindgen"\r?\nversion = "([^"]+)"/)?.[1];
 let have = "";
 try {
   have = execFileSync("wasm-bindgen", ["--version"], { encoding: "utf8" }).trim().split(" ")[1];
