@@ -43,7 +43,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Bộ nhận diện: tên shop, 4 màu, phông tiêu đề và nội dung, logo; màu shop hiện sẵn cạnh mọi ô chọn màu.
 - [x] 8 mẫu: Siêu sale, Flash sale, Hàng mới về, Freeship, Tết, 8/3, 20/10, Cảm ơn khách; tự lấy màu, phông, logo của shop.
 - [x] Thêm 3 phông chữ có đủ dấu tiếng Việt: Nunito, Playfair Display, Dancing Script (giấy phép SIL OFL).
-- [ ] Curves (đường cong màu); thêm mẫu (plan nhắm khoảng 30); sau đó làm lại giao diện cho thật đẹp, rồi sang Cuộn (video).
+- [x] Giao diện mới: dải công cụ bên trái mở từng ngăn, khung ở giữa, cột chỉnh chi tiết bên phải; kéo góc đổi cỡ, nút xoay, sửa chữ ngay trên khung, thanh nổi trên layer, bảng Layer kéo đổi thứ tự, phóng to thu nhỏ. Biểu tượng từ Lucide (giấy phép ISC).
+- [ ] Curves (đường cong màu); thêm mẫu (plan nhắm khoảng 30); rồi sang Cuộn (video).
 - [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
@@ -130,39 +131,46 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
 
 ## Thử gì trong bản này
 
-1. Mở app là có sẵn banner "Siêu sale 12.12". Bấm vào chữ hoặc hình để chọn, kéo để di chuyển.
-2. Sửa chữ tiếng Việt, màu, cỡ chữ, xoay, độ mờ ở cột phải. Ẩn hiện layer ở cột trái, xóa bằng phím Delete.
-3. Thêm chữ, hình chữ nhật, hình tròn, ảnh từ máy.
-4. Ô **Lệnh** có sẵn đoạn JSON giống lệnh AI sẽ gửi. Bấm **Áp dụng**: banner đổi thành "Sale cuối năm",
+1. Mở app là có sẵn banner "Siêu sale 12.12". Dải công cụ tối bên trái mở từng ngăn: **Mẫu**, **Chữ**, **Ảnh**,
+   **Sticker**, **Hình**, **Ghép ảnh**, **Thương hiệu**, **Layer**, **Lệnh AI**. Bấm lại hoặc bấm X để đóng ngăn.
+2. Bấm vào chữ hoặc hình để chọn, kéo để di chuyển. Kéo các nút ở góc để đổi cỡ (ảnh giữ đúng tỉ lệ), kéo nút
+   tròn bên dưới để xoay (tự bắt vào 0°, 45°, 90°…, giữ Shift để xoay từng 15°). Thanh nhỏ nổi phía trên layer có
+   Nhân đôi (Ctrl+D), Đưa lên, Đưa xuống, Khóa, Xóa. Cột phải để chỉnh chi tiết: màu, cỡ chữ, phông, độ mờ…
+3. Nhấp đúp vào một chữ để sửa ngay trên khung, bấm ra ngoài là xong, Esc để hủy. Ctrl + con lăn chuột,
+   hoặc các nút ở góc dưới bên phải, để phóng to thu nhỏ; Ctrl+0 để vừa khung.
+4. Ngăn **Chữ**: thêm tiêu đề, tiêu đề phụ, đoạn chữ, hoặc bấm một kiểu chữ có sẵn. Ngăn **Hình**: chữ nhật,
+   bo góc, tròn, đường kẻ. Ngăn **Ảnh**: tải ảnh từ máy.
+5. Ngăn **Layer**: kéo để đổi thứ tự, bấm ổ khóa để khóa, bấm con mắt để ẩn hiện.
+6. Ngăn **Lệnh AI** có sẵn đoạn JSON giống lệnh AI sẽ gửi. Bấm **Áp dụng**: banner đổi thành "Sale cuối năm",
    giá 149k. Bấm Ctrl+Z (Mac: Cmd+Z) một lần là quay về như cũ.
-5. Bấm **Thêm ảnh**, chọn một ảnh sản phẩm. Bấm **Cắt ảnh** (hoặc nhấp đúp vào ảnh), kéo góc,
+7. Ở ngăn **Ảnh**, bấm **Tải ảnh lên**, chọn một ảnh sản phẩm. Bấm **Cắt ảnh** (hoặc nhấp đúp vào ảnh), kéo góc,
    thử các tỉ lệ, Enter để xong. Ctrl+Z (Cmd+Z) để quay lại ảnh chưa cắt.
-6. Với ảnh đó, bấm **Tách nền**. Lần đầu app tải model khoảng 5 MB, sau đó mỗi ảnh mất vài giây.
+8. Với ảnh đó, bấm **Tách nền**. Lần đầu app tải model khoảng 5 MB, sau đó mỗi ảnh mất vài giây.
    Ctrl+Z (Cmd+Z) để lấy lại ảnh gốc.
-7. Chọn một ảnh, ở cột phải bấm các **Bộ lọc** (Tươi, Ấm, Đen trắng…), kéo các thanh **Độ sáng**,
+9. Chọn một ảnh, ở cột phải bấm các **Bộ lọc** (Tươi, Ấm, Đen trắng…), kéo các thanh **Độ sáng**,
    **Tương phản**, **Độ rực màu**, **Ấm lạnh**. Nhấp đúp vào thanh trượt để về 0. Kéo xong một lần,
    Ctrl+Z một lần là quay lại.
-8. Mục **Khung**: bấm Tròn, Tim, Sao, Lục giác; với khung Vuông thì kéo **Bo góc**. Tích **Viền**,
+10. Mục **Khung**: bấm Tròn, Tim, Sao, Lục giác; với khung Vuông thì kéo **Bo góc**. Tích **Viền**,
    đổi màu và độ dày viền.
-9. Bấm **Ghép ảnh** trên thanh công cụ, chọn 2 đến 9 ảnh cùng lúc. App tự xếp, cột phải cho đổi
+11. Mở ngăn **Ghép ảnh**, chọn 2 đến 9 ảnh cùng lúc. App tự xếp, cột phải cho đổi
    bố cục, khoảng cách, bo góc. Khe hở lấy màu nền khung. Bấm **Xong**, rồi bấm từng ảnh để thêm bộ lọc, khung.
-10. Bấm **Lưu**: ra file `.sgm` có cả ảnh bên trong. Bấm **Mở** để mở lại, mọi thứ y như lúc lưu.
-11. Bấm **Xuất file**, chọn PNG, JPG hoặc PDF rồi bấm **Xuất**. Trên app desktop sẽ hiện hộp thoại
+12. Bấm **Lưu**: ra file `.sgm` có cả ảnh bên trong. Bấm **Mở** để mở lại, mọi thứ y như lúc lưu.
+13. Bấm **Xuất file**, chọn PNG, JPG hoặc PDF rồi bấm **Xuất**. Trên app desktop sẽ hiện hộp thoại
     Lưu của Windows hoặc macOS. Tích vài cỡ ở mục **Xuất nhiều cỡ một lần** để ra một tệp ZIP.
-12. Với ảnh đã tách nền, bấm **Sửa mép**. Chọn **Tẩy** rồi tô lên chỗ nền còn sót, chọn **Khôi phục**
+14. Với ảnh đã tách nền, bấm **Sửa mép**. Chọn **Tẩy** rồi tô lên chỗ nền còn sót, chọn **Khôi phục**
     rồi tô lên chỗ bị mất (ví dụ mép tóc). Phím [ và ] đổi cỡ cọ, Ctrl+Z bỏ từng nét, Enter hoặc **Xong** để thoát.
-13. Vẫn ảnh đó, tích **Làm sticker**: ảnh có viền trắng chạy theo hình, chỉnh màu và độ dày viền.
-14. Bấm **Sticker** trên thanh công cụ, chọn một cái. Sticker là hình vector nên phóng to không vỡ;
+15. Vẫn ảnh đó, tích **Làm sticker**: ảnh có viền trắng chạy theo hình, chỉnh màu và độ dày viền.
+16. Mở ngăn **Sticker**, chọn một cái. Sticker là hình vector nên phóng to không vỡ;
     ô **Tô một màu** đổi màu cả sticker.
-15. Chọn một layer chữ, bấm các **Kiểu chữ** (Giá sốc, Khuyến mãi, Tiêu đề cong…), kéo **Chữ cong**,
+17. Chọn một layer chữ, bấm các **Kiểu chữ** (Giá sốc, Khuyến mãi, Tiêu đề cong…), kéo **Chữ cong**,
     **Giãn chữ**, tích **Viền chữ**. Mọi layer đều có **Bóng đổ**, **Lật ngang**, **Lật dọc**, **Giữa ngang**, **Giữa dọc**.
-16. Bấm ra chỗ trống để bỏ chọn: cột phải có **Cỡ khung**. Bấm **Story 9:16**: cả thiết kế co lại vừa khung
+18. Bấm ra chỗ trống (hoặc bấm ô cỡ khung trên cùng) để bỏ chọn: cột phải có **Cỡ khung**. Bấm **Story 9:16**: cả thiết kế co lại vừa khung
     dọc. Ctrl+Z để quay lại.
-17. Giữ Shift và bấm vài layer: cột phải hiện các nút căn, **Dàn đều**, **Gom nhóm**. Kéo layer thấy
+19. Giữ Shift và bấm vài layer: cột phải hiện các nút căn, **Dàn đều**, **Gom nhóm**. Kéo layer thấy
     đường gióng màu hồng khi bắt dính vào giữa khung hoặc mép layer khác; giữ Alt khi kéo để tắt bắt dính.
-18. Bấm **Bộ nhận diện**: đặt tên shop, 4 màu, phông, chọn logo. Màu shop hiện thành ô nhỏ cạnh mọi
+20. Mở ngăn **Thương hiệu**: đặt tên shop, 4 màu, phông, chọn logo. Màu shop hiện thành ô nhỏ cạnh mọi
     ô chọn màu. Bấm **Thêm logo vào thiết kế**.
-19. Bấm **Mẫu**: các mẫu đã mang sẵn màu và logo của shop. Chọn một mẫu, bấm vào chữ để sửa, chọn ảnh rồi
+21. Mở ngăn **Mẫu**: các mẫu đã mang sẵn màu và logo của shop. Chọn một mẫu, bấm vào chữ để sửa, chọn ảnh rồi
     bấm **Thay ảnh** để đặt ảnh sản phẩm của mình. Ctrl+Z để quay lại thiết kế cũ.
 
 Giới hạn đã biết:
