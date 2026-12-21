@@ -48,9 +48,18 @@ export type ImageContent = {
   mask?: ImageMask;
   corner_radius?: number;
   border?: { color: string; width: number };
+  /** Sticker-style outline around the opaque pixels (for cut-outs). */
+  outline?: { color: string; width: number };
 };
 
-export type Layer = LayerBase & (TextContent | ShapeContent | ImageContent);
+/** A vector drawing (stickers): SVG-style paths in a view box, scaled to fit the frame. */
+export type VectorContent = {
+  type: "vector";
+  view_box: [number, number];
+  paths: { d: string; fill?: string; stroke?: { color: string; width: number } }[];
+};
+
+export type Layer = LayerBase & (TextContent | ShapeContent | ImageContent | VectorContent);
 
 export type SgmDocument = {
   version: number;
@@ -69,7 +78,7 @@ export type LayerPatch = Partial<{
   locked: boolean;
   text: string;
   color: string;
-  content: TextContent | ShapeContent | ImageContent;
+  content: TextContent | ShapeContent | ImageContent | VectorContent;
 }>;
 
 export type Command =
@@ -81,8 +90,8 @@ export type Command =
   | { op: "batch"; label?: string; commands: Command[] };
 
 /** Splits a layer into its content part, for `update_layer` patches that replace content. */
-export function contentOf(layer: Layer): TextContent | ShapeContent | ImageContent {
+export function contentOf(layer: Layer): TextContent | ShapeContent | ImageContent | VectorContent {
   const { id: _id, name: _n, frame: _f, rotation: _r, opacity: _o, visible: _v, locked: _l, ...content } =
     layer;
-  return content as TextContent | ShapeContent | ImageContent;
+  return content as TextContent | ShapeContent | ImageContent | VectorContent;
 }

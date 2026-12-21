@@ -44,12 +44,36 @@ assert.ok(studio.undo());
 assert.equal(studio.documentJson(), withPic);
 assert.ok(studio.redo());
 
+// Every built-in sticker is valid for the core and draws.
+const { STICKERS } = await import("../apps/web/src/stickers.ts");
+studio.apply(JSON.stringify(STICKERS.map((st, i) => ({
+  op: "add_layer",
+  layer: { id: `st-${st.id}`, frame: { x: (i % 6) * 100, y: Math.floor(i / 6) * 100, w: 90, h: 90 }, ...st.content },
+}))));
+studio.apply(JSON.stringify({ op: "update_layer", id: "st-heart", patch: { color: "#123456" } }));
+assert.match(studio.documentJson(), /#123456/);
+assert.ok(studio.undo());
+assert.ok(!/#123456/.test(studio.documentJson()));
+assert.throws(() => studio.apply(JSON.stringify({ op: "add_layer", layer: { id: "bad", frame: { x: 0, y: 0, w: 9, h: 9 }, type: "vector", view_box: [10, 10], paths: [{ d: "M0 0 A1 1 0 0 1 5 5", fill: "#000000" }] } })), /arcs/);
+
+// Edge brush: erase a stroke across the product photo, then restore part of it.
+const pic = JSON.parse(studio.documentJson()).layers.find((l) => l.id === id);
+assert.ok(!studio.canRestore(pic.asset));
+const erased = studio.brushLayer(id, new Float32Array([20, 150, 280, 150]), 30, 1, "erase");
+assert.equal(erased, "product-nobg");
+assert.ok(studio.canRestore(erased));
+studio.apply(JSON.stringify({ op: "update_layer", id, patch: { content: { ...pic, asset: erased, id: undefined, frame: undefined } } }));
+const restored = studio.brushLayer(id, new Float32Array([150, 150]), 20, 1, "restore");
+assert.equal(restored, "product-nobg-2");
+assert.throws(() => studio.brushLayer(id, new Float32Array([1, 1]), 5, 1, "paint"), /unknown brush mode/);
+
 // Save to a .sgm project and open it again: same document, same pixels.
 const project = studio.saveProject();
 assert.deepEqual([...project.slice(0, 2)], [0x50, 0x4b]); // zip
 const reopened = Studio.fromProject(project);
 assert.equal(reopened.documentJson(), studio.documentJson());
-assert.deepEqual(reopened.assetIds(), ["product"]);
+// The cut-out and the photo it came from are both kept, so restoring still works later.
+assert.deepEqual(reopened.assetIds(), ["product", "product-nobg"]);
 assert.deepEqual(reopened.renderPng(0.5), studio.renderPng(0.5));
 assert.throws(() => Studio.fromProject(new Uint8Array([1, 2, 3])));
 

@@ -236,6 +236,36 @@ impl Layer {
                         return bad("border width must not be negative");
                     }
                 }
+                if let Some(o) = &i.outline {
+                    if !(o.width.is_finite() && (0.0..=200.0).contains(&o.width)) {
+                        return bad("outline width must be between 0 and 200");
+                    }
+                }
+            }
+            Content::Vector(v) => {
+                let [w, h] = v.view_box;
+                if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+                    return bad("view_box must be two positive numbers");
+                }
+                if v.paths.is_empty() || v.paths.len() > 256 {
+                    return bad("a vector needs 1 to 256 paths");
+                }
+                for (n, p) in v.paths.iter().enumerate() {
+                    if p.d.len() > 50_000 {
+                        return Err(Invalid(format!(
+                            "layer {:?}: path {n} is too long",
+                            self.id
+                        )));
+                    }
+                    if let Err(e) = crate::path::parse_path(&p.d) {
+                        return Err(Invalid(format!("layer {:?}: path {n}: {e}", self.id)));
+                    }
+                    if let Some(s) = &p.stroke {
+                        if !(s.width.is_finite() && s.width >= 0.0) {
+                            return bad("stroke width must not be negative");
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -248,6 +278,26 @@ pub enum Content {
     Shape(Shape),
     Text(Text),
     Image(Image),
+    Vector(Vector),
+}
+
+/// A vector drawing such as a sticker: SVG-style paths in a `view_box`, scaled to fit the frame
+/// (keeping its proportions, centred).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Vector {
+    /// Width and height of the coordinate space the paths are drawn in.
+    pub view_box: [f32; 2],
+    pub paths: Vec<VectorPath>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VectorPath {
+    /// SVG path data, e.g. `M10 10 L90 10 Z` (no arcs).
+    pub d: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Stroke>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -330,6 +380,9 @@ pub struct Image {
     /// A line around the mask shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border: Option<Stroke>,
+    /// A sticker-style outline that follows the opaque pixels (for cut-out images).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Stroke>,
 }
 
 impl Image {
@@ -342,6 +395,7 @@ impl Image {
             mask: ImageMask::Rect,
             corner_radius: 0.0,
             border: None,
+            outline: None,
         }
     }
 }

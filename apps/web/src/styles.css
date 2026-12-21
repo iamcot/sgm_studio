@@ -138,3 +138,8 @@ button.active { border-color: var(--accent); color: var(--accent); }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .field b { font-weight: 600; color: var(--text, #111827); margin-left: 4px; }
 .field input[type="range"] { padding: 0; }
+.brush-layer { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.sticker-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.sticker { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font-size: 11px; }
+.sticker span { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.hint b { color: #111827; }

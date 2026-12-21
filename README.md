@@ -13,6 +13,8 @@ sửa tay và undo được.
 
 ![Khung hình dạng và bộ lọc](docs/images/frames.png)
 
+![Kho sticker](docs/images/stickers.png)
+
 Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
 
 ## Trạng thái (21/12/2026)
@@ -28,7 +30,9 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Khung cho ảnh: vuông bo góc, tròn, tim, sao, lục giác, có viền tùy màu và độ dày.
 - [x] Ghép ảnh: chọn 2 đến 9 ảnh, bố cục 2 ngang, 2 dọc, 3, 4, 6, 9; chỉnh khoảng cách và bo góc.
 - [x] Lưu và mở dự án dạng file `.sgm` (gói cả ảnh bên trong). Xuất PNG và lưu dự án trên app desktop qua hộp thoại Lưu của máy.
-- [ ] Sticker, cọ sửa mép sau khi tách nền.
+- [x] Cọ sửa mép sau khi tách nền: cọ Tẩy và cọ Khôi phục (vẽ lại từ ảnh gốc), chỉnh cỡ và độ cứng; mỗi nét một bước undo.
+- [x] Sticker: 18 sticker vector tự vẽ (đổi màu, phóng to không vỡ), và biến ảnh đã tách nền thành sticker có viền trắng theo hình.
+- [ ] Curves (đường cong màu), chữ có viền, bóng, chữ cong; nhóm, căn chỉnh, bắt dính; cỡ khung có sẵn; bộ nhận diện và mẫu.
 - [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
@@ -44,7 +48,7 @@ crates/
 apps/
   web          editor React + Vite, chạy lõi qua WebAssembly
   desktop      vỏ Tauri 2 cho Windows và macOS, dùng lại apps/web
-examples/      banner mẫu, lệnh mẫu kiểu AI, mẫu khung và bộ lọc, logo Σ tạm
+examples/      banner mẫu, lệnh mẫu kiểu AI, mẫu khung và bộ lọc, bảng sticker, logo Σ tạm
 assets/fonts/  Be Vietnam Pro (SIL Open Font License)
 assets/models/ u2netp.onnx cho tách nền (Apache-2.0), xem assets/models/README.md
 ```
@@ -131,6 +135,11 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
    bố cục, khoảng cách, bo góc. Khe hở lấy màu nền khung. Bấm **Xong**, rồi bấm từng ảnh để thêm bộ lọc, khung.
 10. Bấm **Lưu**: ra file `.sgm` có cả ảnh bên trong. Bấm **Mở** để mở lại, mọi thứ y như lúc lưu.
 11. Bấm **Xuất PNG**. Trên app desktop sẽ hiện hộp thoại Lưu của Windows hoặc macOS.
+12. Với ảnh đã tách nền, bấm **Sửa mép**. Chọn **Tẩy** rồi tô lên chỗ nền còn sót, chọn **Khôi phục**
+    rồi tô lên chỗ bị mất (ví dụ mép tóc). Phím [ và ] đổi cỡ cọ, Ctrl+Z bỏ từng nét, Enter hoặc **Xong** để thoát.
+13. Vẫn ảnh đó, tích **Làm sticker**: ảnh có viền trắng chạy theo hình, chỉnh màu và độ dày viền.
+14. Bấm **Sticker** trên thanh công cụ, chọn một cái. Sticker là hình vector nên phóng to không vỡ;
+    ô **Tô một màu** đổi màu cả sticker.
 
 Giới hạn đã biết:
 
@@ -138,6 +147,9 @@ Giới hạn đã biết:
   Chưa có cọ sửa mép; model lớn hơn để sau.
 - Mở lại file `.sgm` thì lịch sử undo bắt đầu lại từ đầu.
 - Kéo thanh màu trên ảnh rất lớn (trên 12 MP) có thể hơi giật.
+- Khi đang sửa mép, chưa xem được ảnh gốc mờ bên dưới để biết chỗ nào khôi phục được.
+- Viền sticker bị cắt ở mép khung layer: nếu vật sát mép, kéo khung layer to ra một chút.
+- Mỗi nét cọ lưu một bản ảnh mới trong bộ nhớ, sửa rất nhiều nét trên ảnh lớn sẽ tốn RAM (lưu file chỉ giữ bản đang dùng).
 - Chưa có chế độ Cuộn (video), AI sinh bố cục, MCP server.
 - Logo Σ là bản tạm, ráp bằng hình khối.
 

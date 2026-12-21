@@ -75,7 +75,18 @@ pub fn save(doc: &Document, renderer: &Renderer) -> Result<Vec<u8>, ProjectError
         app: "SGM Studio".into(),
         assets: BTreeMap::new(),
     };
-    for (n, id) in used_assets(doc).into_iter().enumerate() {
+    // Keep the photo each cut-out came from, so the restore brush still works after reopening.
+    let mut ids = used_assets(doc);
+    let originals: Vec<String> = ids
+        .iter()
+        .filter_map(|id| crate::brush::original_of(id))
+        .filter(|o| renderer.has_asset(o))
+        .map(str::to_owned)
+        .collect();
+    ids.extend(originals);
+    ids.sort();
+    ids.dedup();
+    for (n, id) in ids.into_iter().enumerate() {
         let Some(png) = renderer.asset_png(&id) else {
             continue;
         };

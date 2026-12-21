@@ -14,6 +14,7 @@ import type {
   SgmDocument,
   ShapeContent,
   TextContent,
+  VectorContent,
 } from "./types";
 import { contentOf } from "./types";
 import { removeBackground } from "./ai";
@@ -22,9 +23,13 @@ import { applyRatio, dragBox, finishCrop, startCrop, RATIOS, type CropState, typ
 import { pickFiles, saveBytes } from "./files";
 import { ADJUSTMENTS, FILTERS, cleanAdjust, sameAdjust } from "./filters";
 import { collageFrames, layoutFor, LAYOUTS, type CollageLayout } from "./collage";
+import { STICKERS } from "./stickers";
 
 type Drag = { id: string; startX: number; startY: number; frame: Frame; dx: number; dy: number };
 type Collage = { ids: string[]; layout: CollageLayout; gap: number; radius: number };
+type Brush = { layerId: string; mode: "erase" | "restore"; size: number; hardness: number };
+
+const TYPE_LABEL: Record<Layer["type"], string> = { text: "chữ", shape: "hình", image: "ảnh", vector: "sticker" };
 
 const MASKS: { id: ImageMask; label: string }[] = [
   { id: "rect", label: "Vuông" },
@@ -48,6 +53,10 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [collage, setCollage] = useState<Collage | null>(null);
+  const [brush, setBrush] = useState<Brush | null>(null);
+  const [strokePts, setStrokePts] = useState<number[] | null>(null);
+  const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
+  const [stickersOpen, setStickersOpen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -165,6 +174,14 @@ export default function App() {
       const typing = (e.target as HTMLElement).closest("input, textarea, select");
       if (typing) return;
       if (collage && e.key === "Escape") return setCollage(null);
+      if (stickersOpen && e.key === "Escape") return setStickersOpen(false);
+      if (brush) {
+        // Undo and redo still work while brushing; other shortcuts don't.
+        if (e.key === "Escape" || e.key === "Enter") return setBrush(null);
+        if (e.key === "[") return setBrush({ ...brush, size: Math.max(4, Math.round(brush.size / 1.25)) });
+        if (e.key === "]") return setBrush({ ...brush, size: Math.min(300, Math.round(brush.size * 1.25)) });
+        if (e.key === "Delete" || e.key === "Backspace") return;
+      }
       if (crop) {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -201,6 +218,12 @@ export default function App() {
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (crop) return;
+    if (brush) {
+      const p = toDoc(e);
+      (e.target as Element).setPointerCapture(e.pointerId);
+      setStrokePts([p.x, p.y]);
+      return;
+    }
     const p = toDoc(e);
     const id = studio.hitTest(p.x, p.y) ?? null;
     setSelected(id);
@@ -211,11 +234,26 @@ export default function App() {
     }
   };
   const onPointerMove = (e: React.PointerEvent) => {
+    if (brush) {
+      const p = toDoc(e);
+      setCursor(p);
+      if (strokePts) {
+        const [lx, ly] = strokePts.slice(-2);
+        // Skip points closer than a quarter of the brush, to keep strokes light.
+        if (Math.hypot(p.x - lx, p.y - ly) >= Math.max(1, brush.size / 8)) setStrokePts([...strokePts, p.x, p.y]);
+      }
+      return;
+    }
     if (!drag) return;
     const p = toDoc(e);
     setDrag({ ...drag, dx: p.x - drag.startX, dy: p.y - drag.startY });
   };
   const onPointerUp = () => {
+    if (brush) {
+      if (strokePts) paintStroke(strokePts);
+      setStrokePts(null);
+      return;
+    }
     if (drag && (Math.abs(drag.dx) > 1 || Math.abs(drag.dy) > 1)) {
       const f = drag.frame;
       run({
@@ -231,8 +269,15 @@ export default function App() {
 
   const beginCrop = () => {
     if (!imageLayer) return;
-    const info = assets[imageLayer.asset];
-    if (!info) return setError("Chưa có ảnh gốc để cắt");
+    let info = assets[imageLayer.asset];
+    if (!info) {
+      // Images made by the brush get their preview URL only when needed.
+      const png = studio.assetPng(imageLayer.asset);
+      const [width, height] = studio.assetSize(imageLayer.asset);
+      if (!png) return setError("Chưa có ảnh gốc để cắt");
+      info = { url: pngUrl(png), width, height };
+      setAssets((a) => ({ ...a, [imageLayer.asset]: info! }));
+    }
     if (imageLayer.rotation) return setError("Đưa góc xoay về 0 rồi hãy cắt ảnh");
     setCrop(startCrop(imageLayer.id, imageLayer.frame, imageLayer, info.width, info.height));
   };
@@ -275,6 +320,36 @@ export default function App() {
     } finally {
       setBusy(null);
     }
+  };
+
+  function paintStroke(points: number[]) {
+    if (!brush || !studio) return;
+    const target = doc?.layers.find((l) => l.id === brush.layerId);
+    if (target?.type !== "image") return setBrush(null);
+    try {
+      const id = studio.brushLayer(target.id, new Float32Array(points), brush.size / 2, brush.hardness, brush.mode);
+      run({
+        op: "update_layer",
+        id: target.id,
+        patch: { content: { ...(contentOf(target) as ImageContent), asset: id } },
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  const beginBrush = () => {
+    if (!imageLayer) return;
+    const restore = studio.canRestore(imageLayer.asset);
+    setCrop(null);
+    setBrush({ layerId: imageLayer.id, mode: restore ? "restore" : "erase", size: 40, hardness: 0.6 });
+  };
+
+  const addSticker = (id: string) => {
+    const st = STICKERS.find((x) => x.id === id);
+    if (!st) return;
+    add({ id: studio.nextId(st.id), name: st.name, frame: center(240, 240), ...st.content });
+    setStickersOpen(false);
   };
 
   const onCropPointerDown = (handle: Handle) => (e: React.PointerEvent) => {
@@ -499,6 +574,9 @@ export default function App() {
         <button onClick={makeCollage} disabled={!!busy}>
           Ghép ảnh
         </button>
+        <button className={stickersOpen ? "active" : ""} onClick={() => setStickersOpen(!stickersOpen)}>
+          Sticker
+        </button>
         <span className="spacer" />
         <button onClick={openProject}>Mở</button>
         <button onClick={saveProject}>Lưu</button>
@@ -529,7 +607,7 @@ export default function App() {
                 {l.visible === false ? "○" : "●"}
               </button>
               <span>{l.name || l.id}</span>
-              <small>{l.type}</small>
+              <small>{TYPE_LABEL[l.type]}</small>
             </li>
           ))}
         </ul>
@@ -541,7 +619,9 @@ export default function App() {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onDoubleClick={() => imageLayer && !crop && beginCrop()}
+          onDoubleClick={() => imageLayer && !crop && !brush && beginCrop()}
+          onPointerLeave={() => setCursor(null)}
+          style={brush ? { cursor: "none" } : undefined}
         >
           <canvas ref={canvasRef} />
           {crop && assets[doc.layers.find((l) => l.id === crop.layerId)?.type === "image"
@@ -556,7 +636,31 @@ export default function App() {
               onUp={() => setCropDrag(null)}
             />
           )}
-          {sel && !crop && (
+          {brush && (
+            <svg className="brush-layer" width={doc.width * viewScale} height={doc.height * viewScale}>
+              {strokePts && (
+                <polyline
+                  points={strokePts.map((v) => v * viewScale).join(" ")}
+                  fill="none"
+                  stroke={brush.mode === "erase" ? "rgb(239 68 68 / 0.45)" : "rgb(34 197 94 / 0.45)"}
+                  strokeWidth={brush.size * viewScale}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )}
+              {cursor && (
+                <circle
+                  cx={cursor.x * viewScale}
+                  cy={cursor.y * viewScale}
+                  r={(brush.size / 2) * viewScale}
+                  fill="none"
+                  stroke="#111827"
+                  strokeDasharray="4 3"
+                />
+              )}
+            </svg>
+          )}
+          {sel && !crop && !brush && (
             <div
               className="selection"
               style={{
@@ -595,6 +699,17 @@ export default function App() {
               </button>
             </div>
           </>
+        ) : brush ? (
+          <BrushPanel
+            brush={brush}
+            canRestore={studio.canRestore(
+              (doc.layers.find((l) => l.id === brush.layerId) as (Layer & ImageContent) | undefined)?.asset ?? "",
+            )}
+            onChange={setBrush}
+            onDone={() => setBrush(null)}
+          />
+        ) : stickersOpen ? (
+          <StickerPanel onPick={addSticker} onClose={() => setStickersOpen(false)} />
         ) : collage ? (
           <CollagePanel
             collage={collage}
@@ -612,6 +727,7 @@ export default function App() {
             moveBy={moveBy}
             onCrop={beginCrop}
             onRemoveBackground={cutOutBackground}
+            onBrush={beginBrush}
             busy={!!busy}
             patchMerging={(p, key) => runMerging({ op: "update_layer", id: layer.id, patch: p }, key)}
             endMerge={endMerge}
@@ -683,6 +799,7 @@ function Properties({
   moveBy,
   onCrop,
   onRemoveBackground,
+  onBrush,
   busy,
   patchMerging,
   endMerge,
@@ -694,6 +811,7 @@ function Properties({
   moveBy: (d: number) => void;
   onCrop: () => void;
   onRemoveBackground: () => void;
+  onBrush: () => void;
   busy: boolean;
   patchMerging: (p: LayerPatch, key: string) => void;
   endMerge: () => void;
@@ -748,8 +866,21 @@ function Properties({
           endMerge={endMerge}
           onCrop={onCrop}
           onRemoveBackground={onRemoveBackground}
+          onBrush={onBrush}
           busy={busy}
         />
+      )}
+      {layer.type === "vector" && (
+        <>
+          <Field label="Tô một màu">
+            <input
+              type="color"
+              value={(layer.paths.find((x) => x.fill)?.fill ?? "#000000").slice(0, 7)}
+              onChange={(e) => patch({ color: e.target.value.toUpperCase() })}
+            />
+          </Field>
+          <p className="hint">Đổi màu sẽ tô mọi phần có màu nền. Hoàn tác để lấy lại màu gốc.</p>
+        </>
       )}
       {layer.type === "shape" && (
         <>
@@ -819,6 +950,7 @@ function ImageProperties({
   endMerge,
   onCrop,
   onRemoveBackground,
+  onBrush,
   busy,
 }: {
   layer: Layer & ImageContent;
@@ -827,6 +959,7 @@ function ImageProperties({
   endMerge: () => void;
   onCrop: () => void;
   onRemoveBackground: () => void;
+  onBrush: () => void;
   busy: boolean;
 }) {
   const content = contentOf(layer) as ImageContent;
@@ -836,6 +969,7 @@ function ImageProperties({
     if (!next.corner_radius) delete next.corner_radius;
     if (next.mask === "rect") delete next.mask;
     if (!next.border) delete next.border;
+    if (!next.outline) delete next.outline;
     return next;
   };
   const setAdjust = (key: keyof Adjust, v: number) =>
@@ -853,8 +987,43 @@ function ImageProperties({
         <button onClick={onRemoveBackground} disabled={busy}>
           Tách nền
         </button>
+        <button onClick={onBrush}>Sửa mép</button>
       </div>
-      <p className="hint">Nhấp đúp vào ảnh để cắt. Tách nền chạy ngay trên máy, bấm Hoàn tác để lấy lại ảnh gốc.</p>
+      <p className="hint">
+        Nhấp đúp vào ảnh để cắt. Tách nền chạy ngay trên máy. Sửa mép để tẩy chỗ còn sót hoặc vẽ lại chỗ bị mất.
+      </p>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!content.outline}
+          onChange={(e) =>
+            patch({ content: withContent({ outline: e.target.checked ? { color: "#FFFFFF", width: 12 } : undefined }) })
+          }
+        />
+        Làm sticker (viền theo hình)
+      </label>
+      {content.outline && (
+        <>
+          <Field label="Màu viền sticker">
+            <input
+              type="color"
+              value={content.outline.color.slice(0, 7)}
+              onChange={(e) =>
+                patch({ content: withContent({ outline: { ...content.outline!, color: e.target.value.toUpperCase() } }) })
+              }
+            />
+          </Field>
+          <Slider
+            label="Độ dày viền sticker"
+            value={Math.round(content.outline.width)}
+            min={2}
+            max={60}
+            unit=" px"
+            onChange={(v) => patchMerging({ content: withContent({ outline: { ...content.outline!, width: v } }) }, `outline:${layer.id}`)}
+            onEnd={endMerge}
+          />
+        </>
+      )}
 
       <h3>Bộ lọc</h3>
       <div className="row">
@@ -934,6 +1103,99 @@ function ImageProperties({
         </>
       )}
     </>
+  );
+}
+
+function BrushPanel({
+  brush,
+  canRestore,
+  onChange,
+  onDone,
+}: {
+  brush: Brush;
+  canRestore: boolean;
+  onChange: (b: Brush) => void;
+  onDone: () => void;
+}) {
+  return (
+    <>
+      <h3>Sửa mép</h3>
+      <p className="hint">
+        Tô lên ảnh: <b>Tẩy</b> làm trong suốt chỗ nền còn sót, <b>Khôi phục</b> vẽ lại chỗ bị tách mất từ ảnh gốc. Mỗi
+        nét là một bước hoàn tác. Phím [ và ] đổi cỡ cọ.
+      </p>
+      <div className="row">
+        <button className={brush.mode === "erase" ? "active" : ""} onClick={() => onChange({ ...brush, mode: "erase" })}>
+          Tẩy
+        </button>
+        <button
+          className={brush.mode === "restore" ? "active" : ""}
+          disabled={!canRestore}
+          title={canRestore ? "" : "Chỉ dùng được với ảnh đã tách nền"}
+          onClick={() => onChange({ ...brush, mode: "restore" })}
+        >
+          Khôi phục
+        </button>
+      </div>
+      <Slider
+        label="Cỡ cọ"
+        value={brush.size}
+        min={4}
+        max={300}
+        unit=" px"
+        onChange={(size) => onChange({ ...brush, size })}
+        onEnd={() => {}}
+      />
+      <Slider
+        label="Độ cứng mép cọ"
+        value={Math.round(brush.hardness * 100)}
+        min={0}
+        max={100}
+        unit="%"
+        onChange={(v) => onChange({ ...brush, hardness: v / 100 })}
+        onEnd={() => {}}
+      />
+      <button className="primary" onClick={onDone}>
+        Xong
+      </button>
+    </>
+  );
+}
+
+function StickerPanel({ onPick, onClose }: { onPick: (id: string) => void; onClose: () => void }) {
+  return (
+    <>
+      <h3>Sticker</h3>
+      <p className="hint">Bấm để thêm vào giữa khung. Đổi màu, cỡ, xoay như layer thường.</p>
+      <div className="sticker-grid">
+        {STICKERS.map((st) => (
+          <button key={st.id} className="sticker" title={st.name} onClick={() => onPick(st.id)}>
+            <StickerPreview content={st.content} />
+            <span>{st.name}</span>
+          </button>
+        ))}
+      </div>
+      <button onClick={onClose}>Đóng</button>
+    </>
+  );
+}
+
+function StickerPreview({ content }: { content: VectorContent }) {
+  const [w, h] = content.view_box;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} width={48} height={48} aria-hidden="true">
+      {content.paths.map((pth, i) => (
+        <path
+          key={i}
+          d={pth.d}
+          fill={pth.fill ?? "none"}
+          stroke={pth.stroke?.color}
+          strokeWidth={pth.stroke?.width}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ))}
+    </svg>
   );
 }
 

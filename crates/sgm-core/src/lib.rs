@@ -7,6 +7,7 @@ pub mod color;
 pub mod command;
 pub mod editor;
 pub mod model;
+pub mod path;
 
 pub use color::Color;
 pub use command::{apply, Command, LayerPatch};

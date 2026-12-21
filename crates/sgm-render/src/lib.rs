@@ -6,14 +6,16 @@
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use sgm_core::{
+    path::{parse_path, Segment},
     Adjust, Color, Content, Crop, Document, FontWeight, Image, ImageFit, ImageMask, Layer, Shape,
-    ShapeKind, Text, TextAlign,
+    ShapeKind, Text, TextAlign, Vector,
 };
 use std::collections::HashMap;
 use tiny_skia::{
     FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke as SkStroke, Transform,
 };
 
+pub mod brush;
 pub mod project;
 
 /// Family name inside the bundled font files.
@@ -175,6 +177,7 @@ impl Renderer {
                 }
             }
             Content::Image(i) => self.draw_image(&mut local, i, scale),
+            Content::Vector(v) => draw_vector(&mut local, v),
         }
         let cx = (f.x + f.w / 2.0) * scale;
         let cy = (f.y + f.h / 2.0) * scale;
@@ -236,6 +239,13 @@ impl Renderer {
     }
 
     fn draw_image(&mut self, target: &mut Pixmap, img: &Image, scale: f32) {
+        self.draw_image_body(target, img, scale);
+        if let Some(o) = img.outline.filter(|o| o.width > 0.0) {
+            add_outline(target, o.color, o.width * scale);
+        }
+    }
+
+    fn draw_image_body(&mut self, target: &mut Pixmap, img: &Image, scale: f32) {
         let (tw, th) = (target.width() as f32, target.height() as f32);
         let Some(src) = self.prepared_image(img) else {
             draw_missing(target);
@@ -512,6 +522,96 @@ fn draw_shape(target: &mut Pixmap, s: &Shape, scale: f32) {
     }
 }
 
+/// Draws a vector (sticker) scaled to fit the layer, keeping its proportions, centred.
+fn draw_vector(target: &mut Pixmap, v: &Vector) {
+    let (tw, th) = (target.width() as f32, target.height() as f32);
+    let [vw, vh] = v.view_box;
+    let s = (tw / vw).min(th / vh);
+    let t = Transform::from_row(s, 0.0, 0.0, s, (tw - vw * s) / 2.0, (th - vh * s) / 2.0);
+    for p in &v.paths {
+        let Some(path) = parse_path(&p.d).ok().and_then(|segs| sk_path(&segs)) else {
+            continue;
+        };
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        if let Some(fill) = p.fill {
+            paint.set_color(sk_color(fill));
+            target.fill_path(&path, &paint, FillRule::Winding, t, None);
+        }
+        if let Some(st) = p.stroke.filter(|st| st.width > 0.0) {
+            paint.set_color(sk_color(st.color));
+            let stroke = SkStroke {
+                // Stroke widths are in view-box units, like SVG.
+                width: st.width,
+                line_join: tiny_skia::LineJoin::Round,
+                line_cap: tiny_skia::LineCap::Round,
+                ..SkStroke::default()
+            };
+            target.stroke_path(&path, &paint, &stroke, t, None);
+        }
+    }
+}
+
+fn sk_path(segs: &[Segment]) -> Option<tiny_skia::Path> {
+    let mut pb = PathBuilder::new();
+    for s in segs {
+        match *s {
+            Segment::MoveTo(x, y) => pb.move_to(x, y),
+            Segment::LineTo(x, y) => pb.line_to(x, y),
+            Segment::QuadTo(x1, y1, x, y) => pb.quad_to(x1, y1, x, y),
+            Segment::CubicTo(x1, y1, x2, y2, x, y) => pb.cubic_to(x1, y1, x2, y2, x, y),
+            Segment::Close => pb.close(),
+        }
+    }
+    pb.finish()
+}
+
+/// Sticker outline: a band of `color`, `width` pixels wide, around everything opaque in
+/// `target`, drawn underneath it.
+fn add_outline(target: &mut Pixmap, color: Color, width: f32) {
+    let (w, h) = (target.width() as usize, target.height() as usize);
+    if w == 0 || h == 0 || width <= 0.0 {
+        return;
+    }
+    let inside: Vec<bool> = target
+        .data()
+        .chunks_exact(4)
+        .map(|px| px[3] >= 128)
+        .collect();
+    let dist = brush::distance_to_inside(&inside, w, h);
+    let c = sk_color(color).premultiply().to_color_u8();
+    let mut band = vec![0u8; w * h * 4];
+    for (i, d) in dist.iter().enumerate() {
+        let cov = (width + 0.5 - d.sqrt()).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            let k = |v: u8| (v as f32 * cov).round() as u8;
+            band[i * 4..i * 4 + 4].copy_from_slice(&[
+                k(c.red()),
+                k(c.green()),
+                k(c.blue()),
+                k(c.alpha()),
+            ]);
+        }
+    }
+    let Some(mut under) = Pixmap::from_vec(
+        band,
+        tiny_skia::IntSize::from_wh(w as u32, h as u32).expect("non-zero size"),
+    ) else {
+        return;
+    };
+    under.draw_pixmap(
+        0,
+        0,
+        target.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+    *target = under;
+}
+
 fn rounded_rect(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
     let rad = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
     if rad <= 0.0 {
@@ -755,6 +855,71 @@ mod tests {
             .collect();
         r.add_rgba_asset("grey", 2, 2, &white).unwrap();
         assert_eq!(px(&mut r, Adjust::default()), (255, 255, 255));
+    }
+
+    #[test]
+    fn vector_sticker_draws_in_its_colours() {
+        let v = sgm_core::Vector {
+            view_box: [10.0, 10.0],
+            paths: vec![
+                sgm_core::VectorPath {
+                    d: "M0 0 H10 V10 H0 Z".into(),
+                    fill: Some(Color::rgb(255, 0, 0)),
+                    stroke: None,
+                },
+                sgm_core::VectorPath {
+                    d: "M3 3 H7 V7 H3 Z".into(),
+                    fill: Some(Color::rgb(0, 0, 255)),
+                    stroke: None,
+                },
+            ],
+        };
+        let mut d = Document::new(100, 50);
+        d.background = Color::rgb(255, 255, 255);
+        // A 100x50 frame: the square sticker is 50x50, centred.
+        d.layers.push(Layer::new(
+            "s",
+            Frame::new(0.0, 0.0, 100.0, 50.0),
+            Content::Vector(v),
+        ));
+        let p = Renderer::new().render(&d, 1.0).unwrap();
+        let px = |x: u32, y: u32| p.pixel(x, y).unwrap().demultiply();
+        assert_eq!(
+            (px(5, 25).red(), px(5, 25).blue()),
+            (255, 255),
+            "outside the sticker"
+        );
+        assert_eq!((px(30, 5).red(), px(30, 5).blue()), (255, 0), "red square");
+        assert_eq!(
+            (px(50, 25).red(), px(50, 25).blue()),
+            (0, 255),
+            "blue middle"
+        );
+    }
+
+    #[test]
+    fn sticker_outline_follows_the_cut_out() {
+        let mut r = Renderer::new();
+        // A 50x50 image that is opaque only in its middle 10x10.
+        let mut rgba = vec![0u8; 50 * 50 * 4];
+        for y in 20..30 {
+            for x in 20..30 {
+                rgba[(y * 50 + x) * 4..(y * 50 + x) * 4 + 4].copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        r.add_rgba_asset("cut", 50, 50, &rgba).unwrap();
+        let mut img = Image::new("cut");
+        img.outline = Some(sgm_core::Stroke {
+            color: Color::rgb(255, 255, 255),
+            width: 6.0,
+        });
+        // Drawn at twice its size: the object covers 40..60, the band 34..40.
+        let p = r.render(&photo_doc(img), 1.0).unwrap();
+        let px = |x: u32, y: u32| p.pixel(x, y).unwrap().demultiply();
+        assert_eq!(px(50, 50).red(), 0, "the image itself stays on top");
+        assert_eq!(px(50, 37).red(), 255, "white band above the object");
+        assert_eq!(px(50, 30).green(), 255, "background further out");
+        assert_eq!(px(50, 30).red(), 0);
     }
 
     #[test]

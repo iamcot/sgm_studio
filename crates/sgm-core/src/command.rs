@@ -210,9 +210,22 @@ fn patch_layer(layer: &mut Layer, p: &LayerPatch) -> Result<LayerPatch, CoreErro
         }
     }
     if let Some(color) = p.color {
+        // A vector has many colours: recolour every filled path, undo restores the content.
+        if let Content::Vector(v) = &mut layer.content {
+            let before = Content::Vector(v.clone());
+            for path in &mut v.paths {
+                if path.fill.is_some() {
+                    path.fill = Some(color);
+                }
+            }
+            if inv.content.is_none() {
+                inv.content = Some(before);
+            }
+        }
         let old = match &mut layer.content {
             Content::Text(t) => std::mem::replace(&mut t.color, color),
             Content::Shape(s) => std::mem::replace(&mut s.fill, color),
+            Content::Vector(_) => color,
             Content::Image(_) => {
                 return Err(CoreError::Invalid(format!(
                     "layer {:?} has no colour",

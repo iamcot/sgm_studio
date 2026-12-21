@@ -183,6 +183,47 @@ impl Studio {
             .map_err(js_err)
     }
 
+    /// Paints one brush stroke on image layer `layer_id`: `mode` is "erase" or "restore",
+    /// `points` are x, y pairs in canvas pixels, `radius` in canvas pixels, `hardness` 0..1.
+    /// Stores the result as a new image and returns its id; the caller points the layer at it
+    /// with `update_layer`, so the stroke is one undo step.
+    #[wasm_bindgen(js_name = brushLayer)]
+    pub fn brush_layer(
+        &mut self,
+        layer_id: &str,
+        points: &[f32],
+        radius: f32,
+        hardness: f32,
+        mode: &str,
+    ) -> Result<String, JsError> {
+        let mode = match mode {
+            "erase" => sgm_render::brush::BrushMode::Erase,
+            "restore" => sgm_render::brush::BrushMode::Restore,
+            other => return Err(JsError::new(&format!("unknown brush mode {other:?}"))),
+        };
+        let layer = self
+            .editor
+            .document()
+            .layer(layer_id)
+            .ok_or_else(|| JsError::new(&format!("no layer {layer_id:?}")))?
+            .clone();
+        let pts: Vec<(f32, f32)> = points
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| (p[0], p[1]))
+            .collect();
+        self.renderer
+            .brush_layer(&layer, &pts, radius, hardness, mode)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Whether the photo a cut-out came from is loaded, so the restore brush can work.
+    #[wasm_bindgen(js_name = canRestore)]
+    pub fn can_restore(&self, asset: &str) -> bool {
+        sgm_render::brush::original_of(asset).is_some_and(|o| self.renderer.has_asset(o))
+    }
+
     /// An asset id starting with `base` that is not used yet.
     #[wasm_bindgen(js_name = freeAssetId)]
     pub fn free_asset_id(&self, base: &str) -> String {
