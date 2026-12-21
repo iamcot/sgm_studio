@@ -143,3 +143,7 @@ button.active { border-color: var(--accent); color: var(--accent); }
 .sticker { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; font-size: 11px; }
 .sticker span { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .hint b { color: #111827; }
+.selection.secondary { border-style: dashed; opacity: 0.8; }
+.guide { position: absolute; pointer-events: none; background: #ec4899; }
+.guide.v { top: 0; bottom: 0; width: 1px; }
+.guide.h { left: 0; right: 0; height: 1px; }

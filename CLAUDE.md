@@ -7,9 +7,9 @@
 - Renders must stay deterministic: only bundled fonts, no system fonts.
 - Checks before pushing: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test`, `npm run wasm`, `node scripts/smoke-wasm.mjs`, `node scripts/smoke-wasm-ai.mjs`,
-  `node scripts/test-crop.mjs`, `node scripts/test-collage.mjs`, `npm run typecheck -w apps/web`.
+  `node scripts/test-crop.mjs`, `node scripts/test-collage.mjs`, `node scripts/test-align.mjs`, `npm run typecheck -w apps/web`.
 - CI runs a newer clippy than some local toolchains: iterate pixels with `as_chunks::<4>()`,
-  never `chunks_exact(4)` (the `manual_slice_size_calculation`-style lint fails CI).
+  never `chunks_exact(4)`: CI's clippy rejects `chunks_exact` with a constant chunk size.
 - AI runs on the device in `sgm-ai` (tract, pure Rust). Its WebAssembly module `sgm-ai-wasm`
   is large, so the web app loads it lazily in a worker (`apps/web/src/ai.ts`); never import it
   from the main bundle.

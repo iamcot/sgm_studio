@@ -1,0 +1,109 @@
+{
+ "version": 1,
+ "width": 1000,
+ "height": 700,
+ "background": "#FEF3C7",
+ "layers": [
+  {
+   "id": "a",
+   "frame": {
+    "x": 40,
+    "y": 30,
+    "w": 920,
+    "h": 120
+   },
+   "type": "text",
+   "text": "SIÊU SALE 12.12",
+   "font_size": 96,
+   "color": "#FFFFFF",
+   "weight": "extra_bold",
+   "align": "center",
+   "stroke": {
+    "color": "#E11D48",
+    "width": 8
+   },
+   "shadow": {
+    "color": "#00000066",
+    "x": 6,
+    "y": 8,
+    "blur": 6
+   },
+   "name": "Tiêu đề viền và bóng"
+  },
+  {
+   "id": "b",
+   "frame": {
+    "x": 150,
+    "y": 200,
+    "w": 700,
+    "h": 200
+   },
+   "type": "text",
+   "text": "Đồ chơi cho bé yêu",
+   "font_size": 64,
+   "color": "#7C3AED",
+   "weight": "bold",
+   "align": "center",
+   "curve": 0.5,
+   "name": "Chữ cong lên"
+  },
+  {
+   "id": "c",
+   "frame": {
+    "x": 150,
+    "y": 400,
+    "w": 700,
+    "h": 200
+   },
+   "type": "text",
+   "text": "Giao hàng toàn quốc",
+   "font_size": 56,
+   "color": "#059669",
+   "weight": "bold",
+   "align": "center",
+   "curve": -0.4,
+   "letter_spacing": 0.05,
+   "name": "Chữ cong xuống"
+  },
+  {
+   "id": "d",
+   "frame": {
+    "x": 40,
+    "y": 560,
+    "w": 200,
+    "h": 120
+   },
+   "type": "image",
+   "asset": "product",
+   "fit": "contain",
+   "flip_x": true,
+   "shadow": {
+    "color": "#00000055",
+    "x": 0,
+    "y": 10,
+    "blur": 10
+   },
+   "name": "Ảnh lật ngang có bóng"
+  },
+  {
+   "id": "e",
+   "frame": {
+    "x": 760,
+    "y": 560,
+    "w": 200,
+    "h": 110
+   },
+   "type": "shape",
+   "shape": "rect",
+   "fill": "#3B82F6",
+   "corner_radius": 20,
+   "shadow": {
+    "color": "#1E3A8A88",
+    "x": 8,
+    "y": 8,
+    "blur": 0
+   },
+   "name": "Hình có bóng"
+  }
+ ]
+}

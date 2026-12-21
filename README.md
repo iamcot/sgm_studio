@@ -15,6 +15,8 @@ sửa tay và undo được.
 
 ![Kho sticker](docs/images/stickers.png)
 
+![Chữ viền, bóng đổ, chữ cong](docs/images/text-effects.png)
+
 Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
 
 ## Trạng thái (21/12/2026)
@@ -32,7 +34,9 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Lưu và mở dự án dạng file `.sgm` (gói cả ảnh bên trong). Xuất PNG và lưu dự án trên app desktop qua hộp thoại Lưu của máy.
 - [x] Cọ sửa mép sau khi tách nền: cọ Tẩy và cọ Khôi phục (vẽ lại từ ảnh gốc), chỉnh cỡ và độ cứng; mỗi nét một bước undo.
 - [x] Sticker: 18 sticker vector tự vẽ (đổi màu, phóng to không vỡ), và biến ảnh đã tách nền thành sticker có viền trắng theo hình.
-- [ ] Curves (đường cong màu), chữ có viền, bóng, chữ cong; nhóm, căn chỉnh, bắt dính; cỡ khung có sẵn; bộ nhận diện và mẫu.
+- [x] Chữ: viền chữ, chữ cong lên hoặc xuống, giãn chữ, 6 kiểu chữ có sẵn (Giá sốc, Khuyến mãi, Chữ nổi…). Bóng đổ cho mọi layer.
+- [x] Sắp xếp: chọn nhiều layer bằng Shift, căn trái, phải, giữa, dàn đều, gom nhóm, lật ngang và dọc; kéo có bắt dính và đường gióng.
+- [ ] Curves (đường cong màu); cỡ khung có sẵn; xuất JPG, PDF; bộ nhận diện và mẫu.
 - [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
@@ -48,7 +52,7 @@ crates/
 apps/
   web          editor React + Vite, chạy lõi qua WebAssembly
   desktop      vỏ Tauri 2 cho Windows và macOS, dùng lại apps/web
-examples/      banner mẫu, lệnh mẫu kiểu AI, mẫu khung và bộ lọc, bảng sticker, logo Σ tạm
+examples/      banner mẫu, lệnh mẫu kiểu AI, mẫu khung và bộ lọc, bảng sticker, hiệu ứng chữ, logo Σ tạm
 assets/fonts/  Be Vietnam Pro (SIL Open Font License)
 assets/models/ u2netp.onnx cho tách nền (Apache-2.0), xem assets/models/README.md
 ```
@@ -102,6 +106,7 @@ npm run desktop          # mở app desktop ở chế độ dev, sửa code là 
 | `node scripts/smoke-wasm-ai.mjs` | Thử tách nền trong bản WebAssembly |
 | `node scripts/test-crop.mjs` | Test phần tính toán khung cắt của giao diện |
 | `node scripts/test-collage.mjs` | Test bố cục ghép ảnh và bộ lọc |
+| `node scripts/test-align.mjs` | Test căn chỉnh, dàn đều, bắt dính |
 
 Lần build Rust đầu tiên hơi lâu, các lần sau nhanh. App tự build trên máy mình thì không bị cảnh báo
 "chưa ký" như bản tải từ CI.
@@ -140,6 +145,10 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
 13. Vẫn ảnh đó, tích **Làm sticker**: ảnh có viền trắng chạy theo hình, chỉnh màu và độ dày viền.
 14. Bấm **Sticker** trên thanh công cụ, chọn một cái. Sticker là hình vector nên phóng to không vỡ;
     ô **Tô một màu** đổi màu cả sticker.
+15. Chọn một layer chữ, bấm các **Kiểu chữ** (Giá sốc, Khuyến mãi, Tiêu đề cong…), kéo **Chữ cong**,
+    **Giãn chữ**, tích **Viền chữ**. Mọi layer đều có **Bóng đổ**, **Lật ngang**, **Lật dọc**, **Giữa ngang**, **Giữa dọc**.
+16. Giữ Shift và bấm vài layer: cột phải hiện các nút căn, **Dàn đều**, **Gom nhóm**. Kéo layer thấy
+    đường gióng màu hồng khi bắt dính vào giữa khung hoặc mép layer khác; giữ Alt khi kéo để tắt bắt dính.
 
 Giới hạn đã biết:
 
@@ -148,7 +157,6 @@ Giới hạn đã biết:
 - Mở lại file `.sgm` thì lịch sử undo bắt đầu lại từ đầu.
 - Kéo thanh màu trên ảnh rất lớn (trên 12 MP) có thể hơi giật.
 - Khi đang sửa mép, chưa xem được ảnh gốc mờ bên dưới để biết chỗ nào khôi phục được.
-- Viền sticker bị cắt ở mép khung layer: nếu vật sát mép, kéo khung layer to ra một chút.
 - Mỗi nét cọ lưu một bản ảnh mới trong bộ nhớ, sửa rất nhiều nét trên ảnh lớn sẽ tốn RAM (lưu file chỉ giữ bản đang dùng).
 - Chưa có chế độ Cuộn (video), AI sinh bố cục, MCP server.
 - Logo Σ là bản tạm, ráp bằng hình khối.

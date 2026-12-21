@@ -160,32 +160,78 @@ impl Renderer {
         let lw = (f.w * scale).ceil().max(1.0) as u32;
         let mut lh = (f.h * scale).ceil().max(1.0) as u32;
         // Text grows downwards past its frame instead of being cut off, like most design tools.
-        let mut text_buffer = None;
+        let mut text_layout = None;
         if let Content::Text(t) = &layer.content {
             let buffer = self.layout_text(t, lw as f32, scale);
-            lh = lh.max(buffer_height(&buffer).ceil() as u32);
-            text_buffer = Some((buffer, t.color));
+            let height = buffer_height(&buffer);
+            let lift = arc_lift(t, lw as f32, scale);
+            lh = lh.max((height + lift).ceil() as u32);
+            text_layout = Some((buffer, lift));
         }
         let Some(mut local) = Pixmap::new(lw, lh) else {
             return;
         };
         match &layer.content {
             Content::Shape(s) => draw_shape(&mut local, s, scale),
-            Content::Text(_) => {
-                if let Some((mut buffer, color)) = text_buffer {
-                    self.draw_text(&mut local, &mut buffer, color);
+            Content::Text(t) => {
+                if let Some((mut buffer, lift)) = text_layout {
+                    if t.curve != 0.0 {
+                        self.draw_text_curved(&mut local, &buffer, t, lift);
+                    } else {
+                        self.draw_text(&mut local, &mut buffer, t.color);
+                    }
                 }
             }
             Content::Image(i) => self.draw_image(&mut local, i, scale),
             Content::Vector(v) => draw_vector(&mut local, v),
         }
+
+        // Effects that reach past the frame: outlines and the shadow. Give them room.
+        let outline = match &layer.content {
+            Content::Image(i) => i.outline,
+            Content::Text(t) => t.stroke,
+            _ => None,
+        }
+        .filter(|o| o.width > 0.0);
+        let shadow = layer.shadow;
+        let mut pad = outline.map(|o| o.width * scale).unwrap_or(0.0);
+        if let Some(sh) = shadow {
+            pad += (sh.x.abs().max(sh.y.abs()) + sh.blur * 2.0) * scale;
+        }
+        let pad = if pad > 0.0 { pad.ceil() + 1.0 } else { 0.0 };
+        if pad > 0.0 {
+            let p = pad as u32;
+            let Some(mut padded) = Pixmap::new(lw + 2 * p, lh + 2 * p) else {
+                return;
+            };
+            padded.draw_pixmap(
+                p as i32,
+                p as i32,
+                local.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+            if let Some(o) = outline {
+                add_outline(&mut padded, o.color, o.width * scale);
+            }
+            if let Some(sh) = shadow {
+                add_shadow(&mut padded, sh, scale);
+            }
+            local = padded;
+        }
+
         let cx = (f.x + f.w / 2.0) * scale;
         let cy = (f.y + f.h / 2.0) * scale;
-        let transform = Transform::from_translate(f.x * scale, f.y * scale).post_rotate_at(
-            layer.rotation,
-            cx,
-            cy,
+        let (sx, sy) = (
+            if layer.flip_x { -1.0 } else { 1.0 },
+            if layer.flip_y { -1.0 } else { 1.0 },
         );
+        let transform = Transform::from_translate(f.x * scale - pad, f.y * scale - pad)
+            .post_translate(-cx, -cy)
+            .post_scale(sx, sy)
+            .post_translate(cx, cy)
+            .post_rotate_at(layer.rotation, cx, cy);
         let paint = PixmapPaint {
             opacity: layer.opacity,
             quality: tiny_skia::FilterQuality::Bilinear,
@@ -212,7 +258,8 @@ impl Renderer {
         };
         let attrs = Attrs::new()
             .family(Family::Name(DEFAULT_FAMILY))
-            .weight(weight);
+            .weight(weight)
+            .letter_spacing(t.letter_spacing);
         let align = match t.align {
             TextAlign::Left => cosmic_text::Align::Left,
             TextAlign::Center => cosmic_text::Align::Center,
@@ -238,14 +285,62 @@ impl Renderer {
         });
     }
 
-    fn draw_image(&mut self, target: &mut Pixmap, img: &Image, scale: f32) {
-        self.draw_image_body(target, img, scale);
-        if let Some(o) = img.outline.filter(|o| o.width > 0.0) {
-            add_outline(target, o.color, o.width * scale);
+    /// Draws laid-out text bent along an arc (see [`Text::curve`]). Each glyph is turned to
+    /// follow the circle; lines further from the centre sit on smaller or larger circles.
+    fn draw_text_curved(&mut self, target: &mut Pixmap, buffer: &Buffer, t: &Text, lift: f32) {
+        let width = target.width() as f32;
+        let Some(arc) = Arc::new(t.curve, width) else {
+            return;
+        };
+        let c = t.color;
+        let first_baseline = buffer.layout_runs().next().map(|r| r.line_y).unwrap_or(0.0);
+        // For a smile (∪) the ends rise, so the middle moves down by the arc's height.
+        let y_ref = first_baseline + if t.curve < 0.0 { lift } else { 0.0 };
+        for run in buffer.layout_runs() {
+            let line_offset = run.line_y - first_baseline;
+            for g in run.glyphs {
+                let phys = g.physical((0.0, 0.0), 1.0);
+                let Some(img) = self
+                    .glyphs
+                    .get_image(&mut self.fonts, phys.cache_key)
+                    .as_ref()
+                else {
+                    continue;
+                };
+                let (gw, gh) = (img.placement.width, img.placement.height);
+                if gw == 0 || gh == 0 {
+                    continue;
+                }
+                let Some(mut glyph) = Pixmap::new(gw, gh) else {
+                    continue;
+                };
+                for (i, px) in glyph.pixels_mut().iter_mut().enumerate() {
+                    let a = match img.content {
+                        cosmic_text::SwashContent::Mask => img.data[i] as u32,
+                        _ => img.data.get(i * 4 + 3).copied().unwrap_or(0) as u32,
+                    };
+                    let a = a * c.a as u32 / 255;
+                    *px = tiny_skia::ColorU8::from_rgba(c.r, c.g, c.b, a as u8).premultiply();
+                }
+                // Place the glyph on the arc at its centre along the line.
+                let along = g.x + g.w / 2.0;
+                let (px, py, angle) = arc.place(along, line_offset, y_ref);
+                let left =
+                    phys.x as f32 + img.placement.left as f32 - g.x - g.w / 2.0 + g.x.fract();
+                let top = phys.y as f32 - img.placement.top as f32;
+                let tr = Transform::from_translate(left, top)
+                    .post_rotate(angle.to_degrees())
+                    .post_translate(px, py);
+                let paint = PixmapPaint {
+                    quality: tiny_skia::FilterQuality::Bilinear,
+                    ..PixmapPaint::default()
+                };
+                target.draw_pixmap(0, 0, glyph.as_ref(), &paint, tr, None);
+            }
         }
     }
 
-    fn draw_image_body(&mut self, target: &mut Pixmap, img: &Image, scale: f32) {
+    fn draw_image(&mut self, target: &mut Pixmap, img: &Image, scale: f32) {
         let (tw, th) = (target.width() as f32, target.height() as f32);
         let Some(src) = self.prepared_image(img) else {
             draw_missing(target);
@@ -614,6 +709,141 @@ fn add_outline(target: &mut Pixmap, color: Color, width: f32) {
     *target = under;
 }
 
+/// The circle text bends along. `curve` 1 = a half circle across the box width (∩),
+/// -1 = the same as a smile (∪).
+struct Arc {
+    radius: f32,
+    up: bool,
+    centre_x: f32,
+}
+
+impl Arc {
+    fn new(curve: f32, width: f32) -> Option<Self> {
+        let angle = curve.abs() * std::f32::consts::PI;
+        if angle < 1e-3 || width <= 0.0 {
+            return None;
+        }
+        Some(Arc {
+            radius: width / angle,
+            up: curve > 0.0,
+            centre_x: width / 2.0,
+        })
+    }
+
+    /// Where a glyph centred `along` the line, on the line `line_offset` below the first,
+    /// lands: position on the arc and rotation in radians.
+    fn place(&self, along: f32, line_offset: f32, y_ref: f32) -> (f32, f32, f32) {
+        let a = (along - self.centre_x) / self.radius;
+        if self.up {
+            // Centre below the first baseline; later lines sit on smaller circles.
+            let r = (self.radius - line_offset).max(1.0);
+            let cy = y_ref + self.radius;
+            (self.centre_x + r * a.sin(), cy - r * a.cos(), a)
+        } else {
+            let r = self.radius + line_offset;
+            let cy = y_ref - self.radius;
+            (self.centre_x + r * a.sin(), cy + r * a.cos(), -a)
+        }
+    }
+}
+
+/// Extra height curved text needs: how far the ends of the arc move from the middle.
+fn arc_lift(t: &Text, width: f32, scale: f32) -> f32 {
+    match Arc::new(t.curve, width) {
+        Some(arc) => {
+            let half = (width / 2.0) / arc.radius;
+            arc.radius * (1.0 - half.cos()) + t.font_size * scale * 0.3
+        }
+        None => 0.0,
+    }
+}
+
+/// Draws a blurred, offset copy of everything in `target` in the shadow colour, underneath.
+fn add_shadow(target: &mut Pixmap, sh: sgm_core::Shadow, scale: f32) {
+    let (w, h) = (target.width() as usize, target.height() as usize);
+    let mut alpha: Vec<f32> = target
+        .data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|px| px[3] as f32)
+        .collect();
+    let radius = (sh.blur * scale).round() as usize;
+    if radius > 0 {
+        // Three box blurs look close to a Gaussian.
+        let r = radius.div_ceil(2).max(1);
+        for _ in 0..3 {
+            box_blur(&mut alpha, w, h, r);
+        }
+    }
+    let c = sk_color(sh.color).to_color_u8();
+    let (dx, dy) = ((sh.x * scale).round() as i64, (sh.y * scale).round() as i64);
+    let mut under = vec![0u8; w * h * 4];
+    for y in 0..h as i64 {
+        let sy = y - dy;
+        if sy < 0 || sy >= h as i64 {
+            continue;
+        }
+        for x in 0..w as i64 {
+            let sx = x - dx;
+            if sx < 0 || sx >= w as i64 {
+                continue;
+            }
+            let a = alpha[(sy as usize) * w + sx as usize] * c.alpha() as f32 / 255.0;
+            if a <= 0.0 {
+                continue;
+            }
+            let k = a / 255.0;
+            let i = (y as usize * w + x as usize) * 4;
+            under[i] = (c.red() as f32 * k).round() as u8;
+            under[i + 1] = (c.green() as f32 * k).round() as u8;
+            under[i + 2] = (c.blue() as f32 * k).round() as u8;
+            under[i + 3] = a.round().min(255.0) as u8;
+        }
+    }
+    let Some(mut out) = Pixmap::from_vec(
+        under,
+        tiny_skia::IntSize::from_wh(w as u32, h as u32).expect("non-zero size"),
+    ) else {
+        return;
+    };
+    out.draw_pixmap(
+        0,
+        0,
+        target.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        None,
+    );
+    *target = out;
+}
+
+/// Box blur of radius `r` in place, horizontal then vertical.
+fn box_blur(v: &mut [f32], w: usize, h: usize, r: usize) {
+    let mut tmp = vec![0f32; v.len()];
+    let norm = 1.0 / (2 * r + 1) as f32;
+    for y in 0..h {
+        let row = &v[y * w..y * w + w];
+        let mut sum: f32 = (0..=r).map(|i| row[i.min(w - 1)]).sum::<f32>() + row[0] * r as f32;
+        for x in 0..w {
+            tmp[y * w + x] = sum * norm;
+            let add = row[(x + r + 1).min(w - 1)];
+            let sub = row[x.saturating_sub(r)];
+            sum += add - sub;
+        }
+    }
+    for x in 0..w {
+        let col = |y: usize| tmp[y * w + x];
+        let mut sum: f32 = (0..=r).map(|i| col(i.min(h - 1))).sum::<f32>() + col(0) * r as f32;
+        for y in 0..h {
+            v[y * w + x] = sum * norm;
+            let add = col((y + r + 1).min(h - 1));
+            let sub = col(y.saturating_sub(r));
+            sum += add - sub;
+        }
+    }
+}
+
 fn rounded_rect(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
     let rad = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
     if rad <= 0.0 {
@@ -693,6 +923,9 @@ mod tests {
                 weight: FontWeight::Bold,
                 align: TextAlign::Left,
                 line_height: 1.2,
+                stroke: None,
+                curve: 0.0,
+                letter_spacing: 0.0,
             }),
         );
         let p = Renderer::new().render(&doc_with(text), 1.0).unwrap();
@@ -922,6 +1155,119 @@ mod tests {
         assert_eq!(px(50, 37).red(), 255, "white band above the object");
         assert_eq!(px(50, 30).green(), 255, "background further out");
         assert_eq!(px(50, 30).red(), 0);
+    }
+
+    fn text_layer(text: &str, edit: impl FnOnce(&mut Text, &mut Layer)) -> Document {
+        let mut t = Text {
+            text: text.into(),
+            font_size: 40.0,
+            color: Color::BLACK,
+            weight: FontWeight::Bold,
+            align: TextAlign::Center,
+            line_height: 1.25,
+            stroke: None,
+            curve: 0.0,
+            letter_spacing: 0.0,
+        };
+        let mut l = Layer::new(
+            "t",
+            Frame::new(20.0, 20.0, 360.0, 60.0),
+            Content::Text(t.clone()),
+        );
+        edit(&mut t, &mut l);
+        l.content = Content::Text(t);
+        let mut d = Document::new(400, 200);
+        d.background = Color::rgb(255, 255, 255);
+        d.layers.push(l);
+        d
+    }
+
+    fn count(p: &Pixmap, f: impl Fn(tiny_skia::ColorU8) -> bool) -> usize {
+        p.pixels().iter().filter(|c| f(c.demultiply())).count()
+    }
+
+    #[test]
+    fn text_outline_and_shadow() {
+        let plain = Renderer::new()
+            .render(&text_layer("SALE", |_, _| {}), 1.0)
+            .unwrap();
+        let red = |c: tiny_skia::ColorU8| c.red() > 200 && c.green() < 60;
+        assert_eq!(count(&plain, red), 0);
+        let stroked = Renderer::new()
+            .render(
+                &text_layer("SALE", |t, _| {
+                    t.stroke = Some(sgm_core::Stroke {
+                        color: Color::rgb(255, 0, 0),
+                        width: 4.0,
+                    })
+                }),
+                1.0,
+            )
+            .unwrap();
+        assert!(count(&stroked, red) > 300, "red outline around the letters");
+        let shadowed = Renderer::new()
+            .render(
+                &text_layer("SALE", |_, l| {
+                    l.shadow = Some(sgm_core::Shadow {
+                        color: Color::rgb(0, 0, 255),
+                        x: 0.0,
+                        y: 30.0,
+                        blur: 2.0,
+                    })
+                }),
+                1.0,
+            )
+            .unwrap();
+        // The shadow lands 30 px lower, below where the letters are.
+        let blue_low = shadowed
+            .pixels()
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| {
+                i / 400 > 62 && c.demultiply().blue() > 150 && c.demultiply().red() < 100
+            })
+            .count();
+        assert!(blue_low > 100, "shadow below the text: {blue_low}");
+    }
+
+    #[test]
+    fn curved_text_bends() {
+        let straight = Renderer::new()
+            .render(&text_layer("Cong cong", |_, _| {}), 1.0)
+            .unwrap();
+        let arch = Renderer::new()
+            .render(&text_layer("Cong cong", |t, _| t.curve = 0.6), 1.0)
+            .unwrap();
+        let dark = |c: tiny_skia::ColorU8| c.red() < 100;
+        let (a, b) = (count(&straight, dark) as f32, count(&arch, dark) as f32);
+        assert!((a - b).abs() / a < 0.3, "{a} vs {b}");
+        assert_ne!(straight.data(), arch.data());
+    }
+
+    #[test]
+    fn flip_mirrors_the_layer() {
+        let mut d = Document::new(100, 50);
+        d.background = Color::rgb(255, 255, 255);
+        let mut l = Layer::new(
+            "s",
+            Frame::new(0.0, 0.0, 100.0, 50.0),
+            Content::Vector(sgm_core::Vector {
+                view_box: [100.0, 50.0],
+                paths: vec![sgm_core::VectorPath {
+                    d: "M0 0 H30 V50 H0 Z".into(),
+                    fill: Some(Color::rgb(255, 0, 0)),
+                    stroke: None,
+                }],
+            }),
+        );
+        d.layers = vec![l.clone()];
+        let p = Renderer::new().render(&d, 1.0).unwrap();
+        assert_eq!(p.pixel(10, 25).unwrap().demultiply().green(), 0);
+        l.flip_x = true;
+        d.layers = vec![l];
+        let p = Renderer::new().render(&d, 1.0).unwrap();
+        assert_eq!(p.pixel(10, 25).unwrap().demultiply().green(), 255);
+        assert_eq!(p.pixel(90, 25).unwrap().demultiply().green(), 0);
     }
 
     #[test]

@@ -11,6 +11,9 @@ fn text_layer(id: &str, text: &str) -> Layer {
             weight: FontWeight::Bold,
             align: TextAlign::Left,
             line_height: 1.25,
+            stroke: None,
+            curve: 0.0,
+            letter_spacing: 0.0,
         }),
     )
 }
@@ -382,4 +385,34 @@ fn slider_drags_merge_into_one_undo_step() {
     assert!(ed.undo());
     assert_eq!(ed.document(), &start);
     assert!(!ed.undo());
+}
+
+#[test]
+fn flip_shadow_and_group_patch_and_undo() {
+    let mut ed = Editor::new(sample());
+    let before = ed.document().clone();
+    let cmd = parse_commands(
+        r##"{"op":"update_layer","id":"title","patch":{"flip_x":true,"group":"g1",
+            "shadow":{"color":"#00000080","x":4,"y":6,"blur":8}}}"##,
+    )
+    .unwrap();
+    ed.apply(&cmd).unwrap();
+    let l = ed.document().layer("title").unwrap();
+    assert!(l.flip_x && !l.flip_y);
+    assert_eq!(l.group, "g1");
+    assert_eq!(l.shadow.unwrap().blur, 8.0);
+    // null removes the shadow; a missing field leaves it alone.
+    let off =
+        parse_commands(r#"{"op":"update_layer","id":"title","patch":{"shadow":null}}"#).unwrap();
+    ed.apply(&off).unwrap();
+    assert!(ed.document().layer("title").unwrap().shadow.is_none());
+    assert!(ed.undo());
+    assert!(ed.document().layer("title").unwrap().shadow.is_some());
+    assert!(ed.undo());
+    assert_eq!(ed.document(), &before);
+    let bad = parse_commands(
+        r##"{"op":"update_layer","id":"title","patch":{"shadow":{"color":"#000000","blur":-1}}}"##,
+    )
+    .unwrap();
+    assert!(ed.apply(&bad).is_err());
 }

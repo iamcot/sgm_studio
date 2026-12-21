@@ -134,8 +134,32 @@ pub struct Layer {
     pub visible: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
+    /// Mirror left to right.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flip_x: bool,
+    /// Mirror top to bottom.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flip_y: bool,
+    /// A soft shadow under the layer's content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
+    /// Layers with the same non-empty group id are selected and moved together.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
     #[serde(flatten)]
     pub content: Content,
+}
+
+/// A drop shadow: offset and blur radius in canvas pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shadow {
+    pub color: Color,
+    #[serde(default)]
+    pub x: f32,
+    #[serde(default)]
+    pub y: f32,
+    #[serde(default)]
+    pub blur: f32,
 }
 
 fn one() -> f32 {
@@ -167,6 +191,10 @@ impl Layer {
             opacity: 1.0,
             visible: true,
             locked: false,
+            flip_x: false,
+            flip_y: false,
+            shadow: None,
+            group: String::new(),
             content,
         }
     }
@@ -190,6 +218,17 @@ impl Layer {
         if !(0.0..=1.0).contains(&self.opacity) {
             return bad("opacity must be between 0 and 1");
         }
+        if let Some(sh) = &self.shadow {
+            if ![sh.x, sh.y, sh.blur]
+                .iter()
+                .all(|v| v.is_finite() && v.abs() <= 500.0)
+                || sh.blur < 0.0
+            {
+                return bad(
+                    "shadow offset and blur must be between -500 and 500 (blur not negative)",
+                );
+            }
+        }
         match &self.content {
             Content::Text(t) => {
                 if !(t.font_size > 0.0 && t.font_size <= 2000.0) {
@@ -197,6 +236,17 @@ impl Layer {
                 }
                 if !(t.line_height > 0.0 && t.line_height <= 10.0) {
                     return bad("line_height must be between 0 and 10");
+                }
+                if !(t.curve.is_finite() && (-1.0..=1.0).contains(&t.curve)) {
+                    return bad("curve must be between -1 and 1");
+                }
+                if !(t.letter_spacing.is_finite() && (-0.5..=2.0).contains(&t.letter_spacing)) {
+                    return bad("letter_spacing must be between -0.5 and 2");
+                }
+                if let Some(st) = &t.stroke {
+                    if !(st.width.is_finite() && (0.0..=200.0).contains(&st.width)) {
+                        return bad("text stroke width must be between 0 and 200");
+                    }
                 }
             }
             Content::Shape(s) => {
@@ -328,6 +378,15 @@ pub struct Text {
     pub text: String,
     pub font_size: f32,
     pub color: Color,
+    /// An outline around the letters (drawn outside them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Stroke>,
+    /// Bends the text along an arc: 1 is an arch (∩) up to a half circle, -1 a smile (∪).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub curve: f32,
+    /// Extra space between letters, as a fraction of the font size.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub letter_spacing: f32,
     #[serde(default)]
     pub weight: FontWeight,
     #[serde(default)]

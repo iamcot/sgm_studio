@@ -10,7 +10,15 @@ type LayerBase = {
   opacity?: number;
   visible?: boolean;
   locked?: boolean;
+  flip_x?: boolean;
+  flip_y?: boolean;
+  shadow?: Shadow;
+  /** Layers sharing a group id are selected and moved together. */
+  group?: string;
 };
+
+/** A soft shadow under a layer: offset and blur in canvas pixels. */
+export type Shadow = { color: string; x: number; y: number; blur: number };
 
 export type TextContent = {
   type: "text";
@@ -20,6 +28,12 @@ export type TextContent = {
   weight?: "regular" | "bold" | "extra_bold";
   align?: "left" | "center" | "right";
   line_height?: number;
+  /** Outline around the letters. */
+  stroke?: { color: string; width: number };
+  /** -1 (smile ∪) to 1 (arch ∩). */
+  curve?: number;
+  /** Extra space between letters, as a fraction of the font size. */
+  letter_spacing?: number;
 };
 
 export type ShapeContent = {
@@ -78,6 +92,10 @@ export type LayerPatch = Partial<{
   locked: boolean;
   text: string;
   color: string;
+  flip_x: boolean;
+  flip_y: boolean;
+  shadow: Shadow | null;
+  group: string;
   content: TextContent | ShapeContent | ImageContent | VectorContent;
 }>;
 
@@ -91,7 +109,19 @@ export type Command =
 
 /** Splits a layer into its content part, for `update_layer` patches that replace content. */
 export function contentOf(layer: Layer): TextContent | ShapeContent | ImageContent | VectorContent {
-  const { id: _id, name: _n, frame: _f, rotation: _r, opacity: _o, visible: _v, locked: _l, ...content } =
-    layer;
+  const {
+    id: _id,
+    name: _n,
+    frame: _f,
+    rotation: _r,
+    opacity: _o,
+    visible: _v,
+    locked: _l,
+    flip_x: _fx,
+    flip_y: _fy,
+    shadow: _s,
+    group: _g,
+    ...content
+  } = layer;
   return content as TextContent | ShapeContent | ImageContent | VectorContent;
 }

@@ -2,7 +2,7 @@
 //! send the same commands, so anything the AI does can be inspected, edited and undone.
 
 use crate::color::Color;
-use crate::model::{Content, Document, Frame, Layer};
+use crate::model::{Content, Document, Frame, Layer, Shadow};
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +67,29 @@ pub struct LayerPatch {
     /// Shortcut: text colour, or fill of a shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_x: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip_y: Option<bool>,
+    /// `null` removes the shadow.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub shadow: Option<Option<Shadow>>,
+    /// Group id; an empty string takes the layer out of its group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+/// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
+fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    Ok(Some(Option::deserialize(d)?))
 }
 
 impl Command {
@@ -254,6 +277,18 @@ fn patch_layer(layer: &mut Layer, p: &LayerPatch) -> Result<LayerPatch, CoreErro
     }
     if let Some(v) = p.locked {
         inv.locked = Some(std::mem::replace(&mut layer.locked, v));
+    }
+    if let Some(v) = p.flip_x {
+        inv.flip_x = Some(std::mem::replace(&mut layer.flip_x, v));
+    }
+    if let Some(v) = p.flip_y {
+        inv.flip_y = Some(std::mem::replace(&mut layer.flip_y, v));
+    }
+    if let Some(v) = p.shadow {
+        inv.shadow = Some(std::mem::replace(&mut layer.shadow, v));
+    }
+    if let Some(v) = &p.group {
+        inv.group = Some(std::mem::replace(&mut layer.group, v.clone()));
     }
     Ok(inv)
 }

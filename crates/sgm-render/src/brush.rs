@@ -34,10 +34,16 @@ pub fn canvas_to_asset(
     let (cx, cy) = (f.x + f.w / 2.0, f.y + f.h / 2.0);
     let (sin, cos) = (-layer.rotation).to_radians().sin_cos();
     let (dx, dy) = (x - cx, y - cy);
-    let (lx, ly) = (
+    let (mut lx, mut ly) = (
         dx * cos - dy * sin + f.w / 2.0,
         dx * sin + dy * cos + f.h / 2.0,
     );
+    if layer.flip_x {
+        lx = f.w - lx;
+    }
+    if layer.flip_y {
+        ly = f.h - ly;
+    }
 
     // The cropped source region, rounded the same way as the renderer.
     let (fw, fh) = (asset_w as f32, asset_h as f32);
@@ -384,6 +390,16 @@ mod tests {
             (x - 200.0).abs() < 0.01 && (y - 200.0).abs() < 0.01,
             "{x},{y}"
         );
+    }
+
+    #[test]
+    fn flipped_layers_map_mirrored() {
+        let mut img = Image::new("a");
+        img.fit = ImageFit::Fill;
+        let mut layer = Layer::new("l", Frame::new(0.0, 0.0, 100.0, 100.0), Content::Image(img));
+        layer.flip_x = true;
+        let (x, y, _) = canvas_to_asset(&layer, 100, 100, 10.0, 20.0).unwrap();
+        assert_eq!((x, y), (90.0, 20.0));
     }
 
     #[test]

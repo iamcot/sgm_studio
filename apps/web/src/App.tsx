@@ -12,6 +12,7 @@ import type {
   Layer,
   LayerPatch,
   SgmDocument,
+  Shadow,
   ShapeContent,
   TextContent,
   VectorContent,
@@ -24,8 +25,18 @@ import { pickFiles, saveBytes } from "./files";
 import { ADJUSTMENTS, FILTERS, cleanAdjust, sameAdjust } from "./filters";
 import { collageFrames, layoutFor, LAYOUTS, type CollageLayout } from "./collage";
 import { STICKERS } from "./stickers";
+import { alignFrames, bounds, distribute, snapMove, type AlignMode } from "./align";
 
-type Drag = { id: string; startX: number; startY: number; frame: Frame; dx: number; dy: number };
+type Drag = {
+  ids: string[];
+  startX: number;
+  startY: number;
+  frames: Record<string, Frame>;
+  dx: number;
+  dy: number;
+  guidesX: number[];
+  guidesY: number[];
+};
 type Collage = { ids: string[]; layout: CollageLayout; gap: number; radius: number };
 type Brush = { layerId: string; mode: "erase" | "restore"; size: number; hardness: number };
 
@@ -42,7 +53,8 @@ const MASKS: { id: ImageMask; label: string }[] = [
 export default function App() {
   const [studio, setStudio] = useState<Studio | null>(null);
   const [version, setVersion] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
+  // Selected layer ids; the last one is the one the properties panel shows.
+  const [selection, setSelection] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [commandText, setCommandText] = useState(sampleAiEdit.trim());
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -83,7 +95,21 @@ export default function App() {
     () => (studio ? (JSON.parse(studio.documentJson()) as SgmDocument) : null),
     [studio, version],
   );
+  // Ids that no longer exist (after undo, delete or opening a file) drop out of the selection.
+  const live = selection.filter((id) => doc?.layers.some((l) => l.id === id));
+  const selected = live.length ? live[live.length - 1] : null;
   const layer = doc?.layers.find((l) => l.id === selected) ?? null;
+  /** A layer and the rest of its group, the clicked one last. */
+  const withGroup = (id: string) => {
+    const g = doc?.layers.find((l) => l.id === id)?.group;
+    if (!g || !doc) return [id];
+    return [...doc.layers.filter((l) => l.group === g && l.id !== id).map((l) => l.id), id];
+  };
+  const setSelected = (id: string | null) => setSelection(id ? withGroup(id) : []);
+  const toggleSelected = (id: string) => {
+    const ids = withGroup(id);
+    setSelection(live.includes(id) ? live.filter((x) => !ids.includes(x)) : [...live.filter((x) => !ids.includes(x)), ...ids]);
+  };
 
   // Fit the canvas into the stage.
   useEffect(() => {
@@ -199,8 +225,9 @@ export default function App() {
       } else if (mod && e.key.toLowerCase() === "y") {
         e.preventDefault();
         redo();
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selected) {
-        if (run({ op: "remove_layer", id: selected })) setSelected(null);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && live.length) {
+        const ok = run({ op: "batch", label: "Xóa", commands: live.map((id) => ({ op: "remove_layer", id }) as Command) });
+        if (ok) setSelected(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -226,11 +253,23 @@ export default function App() {
     }
     const p = toDoc(e);
     const id = studio.hitTest(p.x, p.y) ?? null;
-    setSelected(id);
-    const hit = doc.layers.find((l) => l.id === id);
-    if (hit && !hit.locked) {
+    if (e.shiftKey && id) return toggleSelected(id);
+    // Clicking a layer that is already selected keeps the whole selection, so it drags together.
+    const ids = id ? (live.includes(id) ? live : withGroup(id)) : [];
+    setSelection(ids);
+    const movable = doc.layers.filter((l) => ids.includes(l.id) && !l.locked);
+    if (movable.length) {
       (e.target as Element).setPointerCapture(e.pointerId);
-      setDrag({ id: hit.id, startX: p.x, startY: p.y, frame: hit.frame, dx: 0, dy: 0 });
+      setDrag({
+        ids: movable.map((l) => l.id),
+        startX: p.x,
+        startY: p.y,
+        frames: Object.fromEntries(movable.map((l) => [l.id, l.frame])),
+        dx: 0,
+        dy: 0,
+        guidesX: [],
+        guidesY: [],
+      });
     }
   };
   const onPointerMove = (e: React.PointerEvent) => {
@@ -246,7 +285,14 @@ export default function App() {
     }
     if (!drag) return;
     const p = toDoc(e);
-    setDrag({ ...drag, dx: p.x - drag.startX, dy: p.y - drag.startY });
+    const box = bounds(Object.values(drag.frames));
+    const others = doc.layers.filter((l) => l.visible !== false && !drag.ids.includes(l.id)).map((l) => l.frame);
+    const canvasBox = { x: 0, y: 0, w: doc.width, h: doc.height };
+    // Alt turns snapping off for fine moves.
+    const s = e.altKey
+      ? { dx: p.x - drag.startX, dy: p.y - drag.startY, guidesX: [], guidesY: [] }
+      : snapMove(box, p.x - drag.startX, p.y - drag.startY, others, canvasBox, 6 / viewScale);
+    setDrag({ ...drag, ...s });
   };
   const onPointerUp = () => {
     if (brush) {
@@ -255,11 +301,17 @@ export default function App() {
       return;
     }
     if (drag && (Math.abs(drag.dx) > 1 || Math.abs(drag.dy) > 1)) {
-      const f = drag.frame;
       run({
-        op: "update_layer",
-        id: drag.id,
-        patch: { frame: { ...f, x: Math.round(f.x + drag.dx), y: Math.round(f.y + drag.dy) } },
+        op: "batch",
+        label: "Di chuyển",
+        commands: drag.ids.map((id) => {
+          const f = drag.frames[id];
+          return {
+            op: "update_layer",
+            id,
+            patch: { frame: { ...f, x: Math.round(f.x + drag.dx), y: Math.round(f.y + drag.dy) } },
+          } as Command;
+        }),
       });
     }
     setDrag(null);
@@ -541,13 +593,44 @@ export default function App() {
     if (i >= 0 && i < doc.layers.length) run({ op: "move_layer", id: layer.id, index: i });
   };
 
-  const sel = layer
-    ? {
-        ...layer.frame,
-        x: layer.frame.x + (drag?.id === layer.id ? drag.dx : 0),
-        y: layer.frame.y + (drag?.id === layer.id ? drag.dy : 0),
-      }
-    : null;
+  const selBoxes = doc.layers
+    .filter((l) => live.includes(l.id))
+    .map((l) => {
+      const moving = drag?.ids.includes(l.id);
+      return {
+        id: l.id,
+        rotation: l.rotation ?? 0,
+        primary: l.id === selected,
+        x: l.frame.x + (moving ? drag!.dx : 0),
+        y: l.frame.y + (moving ? drag!.dy : 0),
+        w: l.frame.w,
+        h: l.frame.h,
+      };
+    });
+
+  const selLayers = doc.layers.filter((l) => live.includes(l.id));
+  const canvasBox = { x: 0, y: 0, w: doc.width, h: doc.height };
+  const setFrames = (label: string, frames: Frame[]) =>
+    run({
+      op: "batch",
+      label,
+      commands: selLayers.map((l, i) => ({ op: "update_layer", id: l.id, patch: { frame: frames[i] } }) as Command),
+    });
+  const alignSel = (mode: AlignMode) => setFrames("Căn chỉnh", alignFrames(selLayers.map((l) => l.frame), mode, canvasBox));
+  const distributeSel = (axis: "x" | "y") => setFrames("Dàn đều", distribute(selLayers.map((l) => l.frame), axis));
+  const patchAll = (label: string, p: (l: Layer) => LayerPatch) =>
+    run({
+      op: "batch",
+      label,
+      commands: selLayers.map((l) => ({ op: "update_layer", id: l.id, patch: p(l) }) as Command),
+    });
+  const groupSel = () => {
+    const used = new Set(doc.layers.map((l) => l.group).filter(Boolean));
+    let n = 1;
+    while (used.has(`nhom-${n}`)) n++;
+    patchAll("Gom nhóm", () => ({ group: `nhom-${n}` }));
+  };
+  const ungroupSel = () => patchAll("Bỏ nhóm", () => ({ group: "" }));
 
   return (
     <div className="app">
@@ -595,7 +678,11 @@ export default function App() {
         <h3>Layer</h3>
         <ul className="layers">
           {[...doc.layers].reverse().map((l) => (
-            <li key={l.id} className={l.id === selected ? "active" : ""} onClick={() => setSelected(l.id)}>
+            <li
+              key={l.id}
+              className={live.includes(l.id) ? "active" : ""}
+              onClick={(e) => (e.shiftKey ? toggleSelected(l.id) : setSelected(l.id))}
+            >
               <button
                 className="eye"
                 title={l.visible === false ? "Hiện" : "Ẩn"}
@@ -660,18 +747,27 @@ export default function App() {
               )}
             </svg>
           )}
-          {sel && !crop && !brush && (
-            <div
-              className="selection"
-              style={{
-                left: sel.x * viewScale,
-                top: sel.y * viewScale,
-                width: sel.w * viewScale,
-                height: sel.h * viewScale,
-                transform: `rotate(${layer?.rotation ?? 0}deg)`,
-              }}
-            />
-          )}
+          {!crop &&
+            !brush &&
+            selBoxes.map((b) => (
+              <div
+                key={b.id}
+                className={b.primary ? "selection" : "selection secondary"}
+                style={{
+                  left: b.x * viewScale,
+                  top: b.y * viewScale,
+                  width: b.w * viewScale,
+                  height: b.h * viewScale,
+                  transform: `rotate(${b.rotation}deg)`,
+                }}
+              />
+            ))}
+          {drag?.guidesX.map((x) => (
+            <div key={`gx${x}`} className="guide v" style={{ left: x * viewScale }} />
+          ))}
+          {drag?.guidesY.map((y) => (
+            <div key={`gy${y}`} className="guide h" style={{ top: y * viewScale }} />
+          ))}
         </div>
       </main>
 
@@ -717,6 +813,18 @@ export default function App() {
             onEnd={endMerge}
             onDone={() => setCollage(null)}
           />
+        ) : live.length > 1 ? (
+          <ArrangePanel
+            count={live.length}
+            grouped={selLayers.some((l) => l.group)}
+            onAlign={alignSel}
+            onDistribute={distributeSel}
+            onGroup={groupSel}
+            onUngroup={ungroupSel}
+            onFlip={(axis) =>
+              patchAll("Lật", (l) => (axis === "x" ? { flip_x: !l.flip_x } : { flip_y: !l.flip_y }))
+            }
+          />
         ) : layer ? (
           <Properties
             key={layer.id}
@@ -728,6 +836,8 @@ export default function App() {
             onCrop={beginCrop}
             onRemoveBackground={cutOutBackground}
             onBrush={beginBrush}
+            onAlign={alignSel}
+            onUngroup={layer.group ? ungroupSel : undefined}
             busy={!!busy}
             patchMerging={(p, key) => runMerging({ op: "update_layer", id: layer.id, patch: p }, key)}
             endMerge={endMerge}
@@ -800,6 +910,8 @@ function Properties({
   onCrop,
   onRemoveBackground,
   onBrush,
+  onAlign,
+  onUngroup,
   busy,
   patchMerging,
   endMerge,
@@ -812,6 +924,8 @@ function Properties({
   onCrop: () => void;
   onRemoveBackground: () => void;
   onBrush: () => void;
+  onAlign: (m: AlignMode) => void;
+  onUngroup?: () => void;
   busy: boolean;
   patchMerging: (p: LayerPatch, key: string) => void;
   endMerge: () => void;
@@ -856,6 +970,7 @@ function Properties({
               <option value="right">Phải</option>
             </select>
           </Field>
+          <TextEffects layer={layer as Layer & TextContent} patch={patch} patchMerging={patchMerging} endMerge={endMerge} />
         </>
       )}
       {layer.type === "image" && (
@@ -923,6 +1038,23 @@ function Properties({
           onBlur={(e) => patch({ rotation: num(e.target.value, layer.rotation ?? 0) })}
         />
       </Field>
+      <h3>Sắp xếp</h3>
+      <div className="row">
+        <button title="Căn giữa khung theo chiều ngang" onClick={() => onAlign("hcenter")}>
+          Giữa ngang
+        </button>
+        <button title="Căn giữa khung theo chiều dọc" onClick={() => onAlign("vcenter")}>
+          Giữa dọc
+        </button>
+        <button className={layer.flip_x ? "active" : ""} onClick={() => patch({ flip_x: !layer.flip_x })}>
+          Lật ngang
+        </button>
+        <button className={layer.flip_y ? "active" : ""} onClick={() => patch({ flip_y: !layer.flip_y })}>
+          Lật dọc
+        </button>
+        {onUngroup && <button onClick={onUngroup}>Bỏ nhóm</button>}
+      </div>
+      <ShadowControls layer={layer} patch={patch} patchMerging={patchMerging} endMerge={endMerge} />
       <Slider
         label="Độ mờ"
         value={Math.round((layer.opacity ?? 1) * 100)}
@@ -1102,6 +1234,206 @@ function ImageProperties({
           />
         </>
       )}
+    </>
+  );
+}
+
+const TEXT_STYLES: { label: string; content: Partial<TextContent>; shadow: Shadow | null }[] = [
+  { label: "Gốc", content: { stroke: undefined, curve: undefined, letter_spacing: undefined }, shadow: null },
+  {
+    label: "Giá sốc",
+    content: { color: "#FFFFFF", weight: "extra_bold", stroke: { color: "#DC2626", width: 6 }, curve: undefined },
+    shadow: { color: "#00000055", x: 0, y: 6, blur: 4 },
+  },
+  {
+    label: "Khuyến mãi",
+    content: { color: "#FDE047", weight: "extra_bold", stroke: { color: "#1F2937", width: 5 }, curve: undefined },
+    shadow: null,
+  },
+  {
+    label: "Chữ nổi",
+    content: { color: "#FFFFFF", weight: "bold", stroke: undefined },
+    shadow: { color: "#00000088", x: 0, y: 4, blur: 8 },
+  },
+  { label: "Tiêu đề cong", content: { weight: "extra_bold", curve: 0.4 }, shadow: null },
+  { label: "Chữ giãn", content: { weight: "regular", letter_spacing: 0.2, stroke: undefined }, shadow: null },
+];
+
+function TextEffects({
+  layer,
+  patch,
+  patchMerging,
+  endMerge,
+}: {
+  layer: Layer & TextContent;
+  patch: (p: LayerPatch) => unknown;
+  patchMerging: (p: LayerPatch, key: string) => void;
+  endMerge: () => void;
+}) {
+  const content = contentOf(layer) as TextContent;
+  const withContent = (c: Partial<TextContent>): TextContent => {
+    const next: TextContent = { ...content, ...c };
+    if (!next.stroke) delete next.stroke;
+    if (!next.curve) delete next.curve;
+    if (!next.letter_spacing) delete next.letter_spacing;
+    return next;
+  };
+  const stroke = content.stroke;
+  return (
+    <>
+      <h3>Kiểu chữ</h3>
+      <div className="row">
+        {TEXT_STYLES.map((st) => (
+          <button key={st.label} onClick={() => patch({ content: withContent(st.content), shadow: st.shadow })}>
+            {st.label}
+          </button>
+        ))}
+      </div>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!stroke}
+          onChange={(e) =>
+            patch({ content: withContent({ stroke: e.target.checked ? { color: "#FFFFFF", width: 4 } : undefined }) })
+          }
+        />
+        Viền chữ
+      </label>
+      {stroke && (
+        <div className="grid2">
+          <Field label="Màu viền">
+            <input
+              type="color"
+              value={stroke.color.slice(0, 7)}
+              onChange={(e) => patch({ content: withContent({ stroke: { ...stroke, color: e.target.value.toUpperCase() } }) })}
+            />
+          </Field>
+          <Slider
+            label="Dày"
+            value={Math.round(stroke.width)}
+            min={1}
+            max={30}
+            unit=" px"
+            onChange={(v) => patchMerging({ content: withContent({ stroke: { ...stroke, width: v } }) }, `tstroke:${layer.id}`)}
+            onEnd={endMerge}
+          />
+        </div>
+      )}
+      <Slider
+        label="Chữ cong"
+        value={Math.round((content.curve ?? 0) * 100)}
+        min={-100}
+        max={100}
+        onChange={(v) => patchMerging({ content: withContent({ curve: v / 100 }) }, `curve:${layer.id}`)}
+        onEnd={endMerge}
+      />
+      <Slider
+        label="Giãn chữ"
+        value={Math.round((content.letter_spacing ?? 0) * 100)}
+        min={-20}
+        max={100}
+        onChange={(v) => patchMerging({ content: withContent({ letter_spacing: v / 100 }) }, `spacing:${layer.id}`)}
+        onEnd={endMerge}
+      />
+    </>
+  );
+}
+
+function ShadowControls({
+  layer,
+  patch,
+  patchMerging,
+  endMerge,
+}: {
+  layer: Layer;
+  patch: (p: LayerPatch) => unknown;
+  patchMerging: (p: LayerPatch, key: string) => void;
+  endMerge: () => void;
+}) {
+  const sh = layer.shadow;
+  const set = (field: "x" | "y" | "blur") => (v: number) =>
+    sh && patchMerging({ shadow: { ...sh, [field]: v } }, `shadow:${layer.id}:${field}`);
+  return (
+    <>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!sh}
+          onChange={(e) => patch({ shadow: e.target.checked ? { color: "#00000066", x: 0, y: 8, blur: 10 } : null })}
+        />
+        Bóng đổ
+      </label>
+      {sh && (
+        <>
+          <Field label="Màu bóng">
+            <input
+              type="color"
+              value={sh.color.slice(0, 7)}
+              onChange={(e) => patch({ shadow: { ...sh, color: e.target.value.toUpperCase() + sh.color.slice(7) } })}
+            />
+          </Field>
+          <div className="grid2">
+            <Slider label="Lệch ngang" value={Math.round(sh.x)} min={-60} max={60} onChange={set("x")} onEnd={endMerge} />
+            <Slider label="Lệch dọc" value={Math.round(sh.y)} min={-60} max={60} onChange={set("y")} onEnd={endMerge} />
+          </div>
+          <Slider label="Độ nhòe" value={Math.round(sh.blur)} min={0} max={60} unit=" px" onChange={set("blur")} onEnd={endMerge} />
+        </>
+      )}
+    </>
+  );
+}
+
+function ArrangePanel({
+  count,
+  grouped,
+  onAlign,
+  onDistribute,
+  onGroup,
+  onUngroup,
+  onFlip,
+}: {
+  count: number;
+  grouped: boolean;
+  onAlign: (m: AlignMode) => void;
+  onDistribute: (axis: "x" | "y") => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onFlip: (axis: "x" | "y") => void;
+}) {
+  const ALIGN: { m: AlignMode; label: string }[] = [
+    { m: "left", label: "Trái" },
+    { m: "hcenter", label: "Giữa ngang" },
+    { m: "right", label: "Phải" },
+    { m: "top", label: "Trên" },
+    { m: "vcenter", label: "Giữa dọc" },
+    { m: "bottom", label: "Dưới" },
+  ];
+  return (
+    <>
+      <h3>Đang chọn {count} layer</h3>
+      <p className="hint">Giữ Shift khi bấm để chọn thêm hoặc bỏ bớt. Kéo để dời cả nhóm, giữ Alt để tắt bắt dính.</p>
+      <h3>Căn</h3>
+      <div className="row">
+        {ALIGN.map((a) => (
+          <button key={a.m} onClick={() => onAlign(a.m)}>
+            {a.label}
+          </button>
+        ))}
+      </div>
+      <div className="row">
+        <button disabled={count < 3} onClick={() => onDistribute("x")}>
+          Dàn đều ngang
+        </button>
+        <button disabled={count < 3} onClick={() => onDistribute("y")}>
+          Dàn đều dọc
+        </button>
+      </div>
+      <div className="row">
+        <button onClick={onGroup}>Gom nhóm</button>
+        {grouped && <button onClick={onUngroup}>Bỏ nhóm</button>}
+        <button onClick={() => onFlip("x")}>Lật ngang</button>
+        <button onClick={() => onFlip("y")}>Lật dọc</button>
+      </div>
     </>
   );
 }
