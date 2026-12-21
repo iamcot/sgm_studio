@@ -159,3 +159,7 @@ button.active { border-color: var(--accent); color: var(--accent); }
 .template small { color: var(--muted); font-size: 11px; }
 .thumb-empty { width: 100%; height: 110px; background: var(--line); border-radius: 4px; }
 .brand-logo { max-width: 160px; max-height: 100px; object-fit: contain; align-self: flex-start; }
+/* Grid cells may shrink below their content, so number inputs fit the panel. */
+.grid2 > * { min-width: 0; }
+.field input:not([type="checkbox"]):not([type="color"]), .field select { width: 100%; min-width: 0; }
+.panel.right { overflow-x: hidden; }
