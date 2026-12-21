@@ -1,0 +1,6 @@
+[
+  { "op": "update_layer", "id": "title", "patch": { "text": "SALE CUỐI\nNĂM", "color": "#7C3AED" } },
+  { "op": "update_layer", "id": "price", "patch": { "text": "chỉ\n149k" } },
+  { "op": "set_canvas", "background": "#F5F3FF" },
+  { "op": "update_layer", "id": "sun", "patch": { "color": "#C4B5FD" } }
+]

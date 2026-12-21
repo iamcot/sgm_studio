@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "width": 500,
+  "height": 420,
+  "background": "#00000000",
+  "layers": [
+    {
+      "id": "shadow",
+      "type": "shape",
+      "shape": "ellipse",
+      "fill": "#00000022",
+      "frame": {
+        "x": 40,
+        "y": 350,
+        "w": 420,
+        "h": 40
+      }
+    },
+    {
+      "id": "body",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#EF4444",
+      "corner_radius": 40,
+      "frame": {
+        "x": 30,
+        "y": 190,
+        "w": 440,
+        "h": 130
+      }
+    },
+    {
+      "id": "cabin",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#F87171",
+      "corner_radius": 50,
+      "frame": {
+        "x": 130,
+        "y": 100,
+        "w": 240,
+        "h": 130
+      }
+    },
+    {
+      "id": "window",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#BFDBFE",
+      "corner_radius": 30,
+      "frame": {
+        "x": 160,
+        "y": 125,
+        "w": 180,
+        "h": 80
+      }
+    },
+    {
+      "id": "stripe",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#FFFFFF",
+      "corner_radius": 8,
+      "frame": {
+        "x": 60,
+        "y": 245,
+        "w": 380,
+        "h": 16
+      }
+    },
+    {
+      "id": "wheel-l",
+      "type": "shape",
+      "shape": "ellipse",
+      "fill": "#111827",
+      "stroke": {
+        "color": "#6B7280",
+        "width": 14
+      },
+      "frame": {
+        "x": 60,
+        "y": 270,
+        "w": 110,
+        "h": 110
+      }
+    },
+    {
+      "id": "wheel-r",
+      "type": "shape",
+      "shape": "ellipse",
+      "fill": "#111827",
+      "stroke": {
+        "color": "#6B7280",
+        "width": 14
+      },
+      "frame": {
+        "x": 330,
+        "y": 270,
+        "w": 110,
+        "h": 110
+      }
+    },
+    {
+      "id": "antenna",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#111827",
+      "corner_radius": 4,
+      "rotation": 20,
+      "frame": {
+        "x": 330,
+        "y": 40,
+        "w": 8,
+        "h": 80
+      }
+    }
+  ]
+}

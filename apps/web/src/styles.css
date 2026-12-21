@@ -1,0 +1,91 @@
+:root {
+  --bg: #f4f4f5;
+  --panel: #ffffff;
+  --line: #e4e4e7;
+  --ink: #18181b;
+  --muted: #71717a;
+  --accent: #e11d48;
+  font-family: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--bg);
+}
+@font-face {
+  font-family: "Be Vietnam Pro";
+  src: url("../../../assets/fonts/BeVietnamPro-Regular.ttf") format("truetype");
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Be Vietnam Pro";
+  src: url("../../../assets/fonts/BeVietnamPro-Bold.ttf") format("truetype");
+  font-weight: 700;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.loading { display: grid; place-items: center; height: 100vh; color: var(--muted); }
+.app {
+  display: grid;
+  grid-template-columns: 220px 1fr 300px;
+  grid-template-rows: 52px 1fr;
+  height: 100vh;
+}
+.toolbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 700; margin-right: 12px; display: flex; align-items: center; gap: 6px; }
+.logo {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px;
+  background: var(--accent); color: white; font-size: 18px;
+}
+.mode { font-weight: 400; color: var(--muted); }
+.spacer { flex: 1; }
+button, .button {
+  font: inherit; border: 1px solid var(--line); background: white; border-radius: 8px;
+  padding: 6px 12px; cursor: pointer; color: var(--ink);
+}
+button:hover, .button:hover { border-color: #a1a1aa; }
+button:disabled { opacity: 0.4; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: white; }
+button.danger { color: #b91c1c; }
+.panel { background: var(--panel); overflow: auto; padding: 12px; }
+.panel.left { border-right: 1px solid var(--line); }
+.panel.right { border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.panel h3 { margin: 8px 0 4px; font-size: 13px; text-transform: uppercase; color: var(--muted); }
+.hint { margin: 0; color: var(--muted); font-size: 12px; }
+.layers { list-style: none; margin: 0; padding: 0; }
+.layers li {
+  display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 6px; cursor: pointer;
+}
+.layers li.active { background: #ffe4e6; }
+.layers li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layers li small { color: var(--muted); }
+.layers .eye { border: none; padding: 0 4px; background: transparent; }
+.stage { display: grid; place-items: center; overflow: hidden; }
+.canvas-wrap { position: relative; box-shadow: 0 4px 24px rgb(0 0 0 / 0.12); touch-action: none; }
+.canvas-wrap canvas { display: block; }
+.selection {
+  position: absolute; border: 2px solid #2563eb; pointer-events: none; transform-origin: center;
+}
+.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.field input, .field select, .field textarea {
+  font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px;
+}
+.field input[type="color"] { padding: 0; height: 32px; }
+.field textarea { min-height: 72px; resize: vertical; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; }
+textarea.commands {
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; min-height: 180px;
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+}
+.error {
+  position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+  background: #7f1d1d; color: white; padding: 10px 16px; border-radius: 8px; cursor: pointer;
+  max-width: 80vw;
+}

@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "width": 1024,
+  "height": 1024,
+  "background": "#00000000",
+  "layers": [
+    {
+      "id": "bg",
+      "name": "Nền",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#E11D48",
+      "corner_radius": 220,
+      "frame": {
+        "x": 64,
+        "y": 64,
+        "w": 896,
+        "h": 896
+      }
+    },
+    {
+      "id": "top",
+      "name": "Gạch trên",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#FFFFFF",
+      "corner_radius": 10,
+      "frame": {
+        "x": 296,
+        "y": 250,
+        "w": 440,
+        "h": 96
+      }
+    },
+    {
+      "id": "diag-1",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#FFFFFF",
+      "corner_radius": 0,
+      "rotation": 40.39,
+      "frame": {
+        "x": 326.3,
+        "y": 367.0,
+        "w": 319.4,
+        "h": 96
+      }
+    },
+    {
+      "id": "diag-2",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#FFFFFF",
+      "corner_radius": 0,
+      "rotation": 139.61,
+      "frame": {
+        "x": 326.3,
+        "y": 561.0,
+        "w": 319.4,
+        "h": 96
+      }
+    },
+    {
+      "id": "bottom",
+      "name": "Gạch dưới",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#FFFFFF",
+      "corner_radius": 10,
+      "frame": {
+        "x": 296,
+        "y": 678,
+        "w": 440,
+        "h": 96
+      }
+    }
+  ]
+}

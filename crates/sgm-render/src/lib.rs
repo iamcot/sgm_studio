@@ -1,0 +1,385 @@
+//! Turns an SGM Studio document into pixels.
+//!
+//! The same code renders the preview and the exported file, on desktop and in WebAssembly, so
+//! what the user sees is what they export. It is a CPU renderer (tiny-skia + cosmic-text);
+//! a GPU path can come later behind the same API.
+
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use sgm_core::{
+    Color, Content, Document, FontWeight, Image, ImageFit, Layer, Shape, ShapeKind, Text, TextAlign,
+};
+use std::collections::HashMap;
+use tiny_skia::{
+    FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke as SkStroke, Transform,
+};
+
+/// Family name inside the bundled font files.
+pub const DEFAULT_FAMILY: &str = "Be Vietnam Pro";
+
+const FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/BeVietnamPro-Regular.ttf");
+const FONT_BOLD: &[u8] = include_bytes!("../../../assets/fonts/BeVietnamPro-Bold.ttf");
+const FONT_EXTRA_BOLD: &[u8] = include_bytes!("../../../assets/fonts/BeVietnamPro-ExtraBold.ttf");
+
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("could not decode image {0:?}: {1}")]
+    BadImage(String, String),
+    #[error("could not encode PNG: {0}")]
+    Encode(String),
+    #[error("output size {0}x{1} is too large")]
+    TooLarge(u32, u32),
+}
+
+pub struct Renderer {
+    fonts: FontSystem,
+    glyphs: SwashCache,
+    assets: HashMap<String, Pixmap>,
+}
+
+impl Default for Renderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Renderer {
+    /// A renderer with the bundled Vietnamese fonts and no system fonts, so output is the same
+    /// on every platform.
+    pub fn new() -> Self {
+        let mut db = cosmic_text::fontdb::Database::new();
+        for data in [FONT_REGULAR, FONT_BOLD, FONT_EXTRA_BOLD] {
+            db.load_font_data(data.to_vec());
+        }
+        Self {
+            fonts: FontSystem::new_with_locale_and_db("vi-VN".to_string(), db),
+            glyphs: SwashCache::new(),
+            assets: HashMap::new(),
+        }
+    }
+
+    /// Adds an extra font (TTF or OTF).
+    pub fn add_font(&mut self, data: Vec<u8>) {
+        self.fonts.db_mut().load_font_data(data);
+    }
+
+    /// Stores a PNG under `id`, for image layers whose `asset` is that id.
+    pub fn add_png_asset(&mut self, id: &str, png: &[u8]) -> Result<(), RenderError> {
+        let pixmap =
+            Pixmap::decode_png(png).map_err(|e| RenderError::BadImage(id.into(), e.to_string()))?;
+        self.assets.insert(id.to_string(), pixmap);
+        Ok(())
+    }
+
+    pub fn has_asset(&self, id: &str) -> bool {
+        self.assets.contains_key(id)
+    }
+
+    /// Renders the document at `scale` (1.0 = canvas size in pixels).
+    pub fn render(&mut self, doc: &Document, scale: f32) -> Result<Pixmap, RenderError> {
+        let w = ((doc.width as f32) * scale).round().max(1.0) as u32;
+        let h = ((doc.height as f32) * scale).round().max(1.0) as u32;
+        let mut canvas = Pixmap::new(w, h).ok_or(RenderError::TooLarge(w, h))?;
+        canvas.fill(sk_color(doc.background));
+        for layer in doc.layers.iter().filter(|l| l.visible && l.opacity > 0.0) {
+            self.draw_layer(&mut canvas, layer, scale);
+        }
+        Ok(canvas)
+    }
+
+    pub fn render_png(&mut self, doc: &Document, scale: f32) -> Result<Vec<u8>, RenderError> {
+        self.render(doc, scale)?
+            .encode_png()
+            .map_err(|e| RenderError::Encode(e.to_string()))
+    }
+
+    /// Straight (not premultiplied) RGBA bytes, the layout an HTML canvas `ImageData` wants.
+    pub fn render_rgba(&mut self, doc: &Document, scale: f32) -> Result<Vec<u8>, RenderError> {
+        let pixmap = self.render(doc, scale)?;
+        let mut out = Vec::with_capacity(pixmap.data().len());
+        for p in pixmap.pixels() {
+            let c = p.demultiply();
+            out.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+        }
+        Ok(out)
+    }
+
+    fn draw_layer(&mut self, canvas: &mut Pixmap, layer: &Layer, scale: f32) {
+        let f = layer.frame;
+        let lw = (f.w * scale).ceil().max(1.0) as u32;
+        let mut lh = (f.h * scale).ceil().max(1.0) as u32;
+        // Text grows downwards past its frame instead of being cut off, like most design tools.
+        let mut text_buffer = None;
+        if let Content::Text(t) = &layer.content {
+            let buffer = self.layout_text(t, lw as f32, scale);
+            lh = lh.max(buffer_height(&buffer).ceil() as u32);
+            text_buffer = Some((buffer, t.color));
+        }
+        let Some(mut local) = Pixmap::new(lw, lh) else {
+            return;
+        };
+        match &layer.content {
+            Content::Shape(s) => draw_shape(&mut local, s, scale),
+            Content::Text(_) => {
+                if let Some((mut buffer, color)) = text_buffer {
+                    self.draw_text(&mut local, &mut buffer, color);
+                }
+            }
+            Content::Image(i) => self.draw_image(&mut local, i),
+        }
+        let cx = (f.x + f.w / 2.0) * scale;
+        let cy = (f.y + f.h / 2.0) * scale;
+        let transform = Transform::from_translate(f.x * scale, f.y * scale).post_rotate_at(
+            layer.rotation,
+            cx,
+            cy,
+        );
+        let paint = PixmapPaint {
+            opacity: layer.opacity,
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        };
+        canvas.draw_pixmap(0, 0, local.as_ref(), &paint, transform, None);
+    }
+
+    /// Height in canvas pixels that `t` needs when laid out in a box `width` wide.
+    pub fn measure_text_height(&mut self, t: &Text, width: f32) -> f32 {
+        let buffer = self.layout_text(t, width, 1.0);
+        buffer_height(&buffer)
+    }
+
+    fn layout_text(&mut self, t: &Text, width_px: f32, scale: f32) -> Buffer {
+        let size = t.font_size * scale;
+        let metrics = Metrics::new(size, size * t.line_height);
+        let mut buffer = Buffer::new(&mut self.fonts, metrics);
+        buffer.set_size(Some(width_px), None);
+        let weight = match t.weight {
+            FontWeight::Regular => Weight::NORMAL,
+            FontWeight::Bold => Weight::BOLD,
+            FontWeight::ExtraBold => Weight::EXTRA_BOLD,
+        };
+        let attrs = Attrs::new()
+            .family(Family::Name(DEFAULT_FAMILY))
+            .weight(weight);
+        let align = match t.align {
+            TextAlign::Left => cosmic_text::Align::Left,
+            TextAlign::Center => cosmic_text::Align::Center,
+            TextAlign::Right => cosmic_text::Align::Right,
+        };
+        buffer.set_text(&t.text, &attrs, Shaping::Advanced, Some(align));
+        buffer.shape_until_scroll(&mut self.fonts, false);
+        buffer
+    }
+
+    fn draw_text(&mut self, target: &mut Pixmap, buffer: &mut Buffer, c: Color) {
+        let color = cosmic_text::Color::rgba(c.r, c.g, c.b, c.a);
+        let (tw, th) = (target.width() as i32, target.height() as i32);
+        let data = target.data_mut();
+        buffer.draw(&mut self.fonts, &mut self.glyphs, color, |x, y, w, h, c| {
+            for py in y..y + h as i32 {
+                for px in x..x + w as i32 {
+                    if px >= 0 && py >= 0 && px < tw && py < th {
+                        blend_pixel(data, ((py * tw + px) * 4) as usize, c);
+                    }
+                }
+            }
+        });
+    }
+
+    fn draw_image(&mut self, target: &mut Pixmap, img: &Image) {
+        let (tw, th) = (target.width() as f32, target.height() as f32);
+        let Some(src) = self.assets.get(&img.asset) else {
+            draw_missing(target);
+            return;
+        };
+        let (sw, sh) = (src.width() as f32, src.height() as f32);
+        let (sx, sy) = match img.fit {
+            ImageFit::Fill => (tw / sw, th / sh),
+            ImageFit::Cover => {
+                let s = (tw / sw).max(th / sh);
+                (s, s)
+            }
+            ImageFit::Contain => {
+                let s = (tw / sw).min(th / sh);
+                (s, s)
+            }
+        };
+        let tx = (tw - sw * sx) / 2.0;
+        let ty = (th - sh * sy) / 2.0;
+        let paint = PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        };
+        target.draw_pixmap(
+            0,
+            0,
+            src.as_ref(),
+            &paint,
+            Transform::from_row(sx, 0.0, 0.0, sy, tx, ty),
+            None,
+        );
+    }
+}
+
+fn buffer_height(buffer: &Buffer) -> f32 {
+    buffer
+        .layout_runs()
+        .map(|run| run.line_top + run.line_height)
+        .fold(0.0, f32::max)
+}
+
+/// Source-over blend of one glyph coverage pixel into premultiplied RGBA.
+fn blend_pixel(data: &mut [u8], i: usize, c: cosmic_text::Color) {
+    let a = c.a() as u32;
+    if a == 0 {
+        return;
+    }
+    let inv = 255 - a;
+    let src = [c.r() as u32, c.g() as u32, c.b() as u32];
+    for k in 0..3 {
+        data[i + k] = ((src[k] * a + data[i + k] as u32 * inv + 127) / 255) as u8;
+    }
+    data[i + 3] = ((a * 255 + data[i + 3] as u32 * inv + 127) / 255) as u8;
+}
+
+fn draw_shape(target: &mut Pixmap, s: &Shape, scale: f32) {
+    let stroke_w = s.stroke.map(|st| st.width * scale).unwrap_or(0.0);
+    let inset = stroke_w / 2.0;
+    let (w, h) = (target.width() as f32, target.height() as f32);
+    let Some(rect) = Rect::from_xywh(
+        inset,
+        inset,
+        (w - stroke_w).max(0.5),
+        (h - stroke_w).max(0.5),
+    ) else {
+        return;
+    };
+    let path = match s.shape {
+        ShapeKind::Ellipse => PathBuilder::from_oval(rect),
+        ShapeKind::Rect => rounded_rect(rect, s.corner_radius * scale),
+    };
+    let Some(path) = path else { return };
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    paint.set_color(sk_color(s.fill));
+    target.fill_path(
+        &path,
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    if let Some(st) = s.stroke {
+        if st.width > 0.0 {
+            paint.set_color(sk_color(st.color));
+            let stroke = SkStroke {
+                width: stroke_w,
+                ..SkStroke::default()
+            };
+            target.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        }
+    }
+}
+
+fn rounded_rect(r: Rect, radius: f32) -> Option<tiny_skia::Path> {
+    let rad = radius.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
+    if rad <= 0.0 {
+        return Some(PathBuilder::from_rect(r));
+    }
+    // Cubic approximation of a quarter circle.
+    let k = rad * 0.552_284_8;
+    let (l, t, rt, b) = (r.left(), r.top(), r.right(), r.bottom());
+    let mut pb = PathBuilder::new();
+    pb.move_to(l + rad, t);
+    pb.line_to(rt - rad, t);
+    pb.cubic_to(rt - rad + k, t, rt, t + rad - k, rt, t + rad);
+    pb.line_to(rt, b - rad);
+    pb.cubic_to(rt, b - rad + k, rt - rad + k, b, rt - rad, b);
+    pb.line_to(l + rad, b);
+    pb.cubic_to(l + rad - k, b, l, b - rad + k, l, b - rad);
+    pb.line_to(l, t + rad);
+    pb.cubic_to(l, t + rad - k, l + rad - k, t, l + rad, t);
+    pb.close();
+    pb.finish()
+}
+
+/// Grey box with a cross where an image is missing.
+fn draw_missing(target: &mut Pixmap) {
+    target.fill(tiny_skia::Color::from_rgba8(220, 220, 220, 255));
+    let (w, h) = (target.width() as f32, target.height() as f32);
+    let mut pb = PathBuilder::new();
+    pb.move_to(0.0, 0.0);
+    pb.line_to(w, h);
+    pb.move_to(w, 0.0);
+    pb.line_to(0.0, h);
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(150, 150, 150, 255);
+        let stroke = SkStroke {
+            width: 2.0,
+            ..SkStroke::default()
+        };
+        target.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+}
+
+fn sk_color(c: Color) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba8(c.r, c.g, c.b, c.a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sgm_core::{Frame, Layer};
+
+    fn doc_with(layer: Layer) -> Document {
+        let mut d = Document::new(200, 100);
+        d.layers.push(layer);
+        d
+    }
+
+    #[test]
+    fn background_and_size() {
+        let mut d = Document::new(40, 20);
+        d.background = Color::rgb(10, 20, 30);
+        let p = Renderer::new().render(&d, 0.5).unwrap();
+        assert_eq!((p.width(), p.height()), (20, 10));
+        let px = p.pixel(5, 5).unwrap();
+        assert_eq!((px.red(), px.green(), px.blue()), (10, 20, 30));
+    }
+
+    #[test]
+    fn vietnamese_text_draws_ink() {
+        let text = Layer::new(
+            "t",
+            Frame::new(0.0, 0.0, 200.0, 100.0),
+            Content::Text(Text {
+                text: "Tiếng Việt ữ ệ".into(),
+                font_size: 32.0,
+                color: Color::BLACK,
+                weight: FontWeight::Bold,
+                align: TextAlign::Left,
+                line_height: 1.2,
+            }),
+        );
+        let p = Renderer::new().render(&doc_with(text), 1.0).unwrap();
+        let dark = p.pixels().iter().filter(|c| c.red() < 128).count();
+        assert!(dark > 200, "expected glyph pixels, got {dark}");
+    }
+
+    #[test]
+    fn missing_image_draws_placeholder() {
+        let img = Layer::new(
+            "i",
+            Frame::new(0.0, 0.0, 50.0, 50.0),
+            Content::Image(Image {
+                asset: "nope".into(),
+                fit: ImageFit::Cover,
+            }),
+        );
+        let p = Renderer::new().render(&doc_with(img), 1.0).unwrap();
+        let c = p.pixel(25, 5).unwrap();
+        assert!(c.red() < 255, "placeholder should not be white");
+    }
+}

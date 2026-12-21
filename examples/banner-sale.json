@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "width": 1080,
+  "height": 1080,
+  "background": "#FFF4E5",
+  "layers": [
+    {
+      "id": "sun",
+      "name": "Vòng tròn trang trí",
+      "type": "shape",
+      "shape": "ellipse",
+      "fill": "#FFD166",
+      "frame": {
+        "x": 560,
+        "y": -160,
+        "w": 700,
+        "h": 700
+      }
+    },
+    {
+      "id": "product",
+      "name": "Ảnh sản phẩm",
+      "type": "image",
+      "asset": "product",
+      "fit": "contain",
+      "frame": {
+        "x": 520,
+        "y": 330,
+        "w": 500,
+        "h": 420
+      }
+    },
+    {
+      "id": "title",
+      "name": "Tiêu đề",
+      "type": "text",
+      "text": "SIÊU SALE\n12.12",
+      "font_size": 104,
+      "color": "#E11D48",
+      "weight": "extra_bold",
+      "line_height": 1.2,
+      "frame": {
+        "x": 64,
+        "y": 56,
+        "w": 680,
+        "h": 250
+      }
+    },
+    {
+      "id": "subtitle",
+      "name": "Tên sản phẩm",
+      "type": "text",
+      "text": "Xe điều khiển địa hình\nchạy pin sạc, chống va đập",
+      "font_size": 40,
+      "color": "#1F2937",
+      "weight": "bold",
+      "line_height": 1.3,
+      "frame": {
+        "x": 64,
+        "y": 340,
+        "w": 460,
+        "h": 160
+      }
+    },
+    {
+      "id": "badge",
+      "name": "Nền giá",
+      "type": "shape",
+      "shape": "ellipse",
+      "fill": "#E11D48",
+      "stroke": {
+        "color": "#FFFFFF",
+        "width": 10
+      },
+      "frame": {
+        "x": 64,
+        "y": 580,
+        "w": 300,
+        "h": 300
+      }
+    },
+    {
+      "id": "price",
+      "name": "Giá",
+      "type": "text",
+      "text": "chỉ\n199k",
+      "font_size": 84,
+      "color": "#FFFFFF",
+      "weight": "extra_bold",
+      "align": "center",
+      "line_height": 1.15,
+      "frame": {
+        "x": 64,
+        "y": 625,
+        "w": 300,
+        "h": 210
+      }
+    },
+    {
+      "id": "freeship",
+      "name": "Sticker freeship",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#10B981",
+      "corner_radius": 24,
+      "rotation": -8,
+      "frame": {
+        "x": 420,
+        "y": 830,
+        "w": 420,
+        "h": 90
+      }
+    },
+    {
+      "id": "freeship-text",
+      "name": "Chữ freeship",
+      "type": "text",
+      "text": "Freeship toàn quốc",
+      "font_size": 36,
+      "color": "#FFFFFF",
+      "weight": "bold",
+      "align": "center",
+      "rotation": -8,
+      "frame": {
+        "x": 420,
+        "y": 845,
+        "w": 420,
+        "h": 60
+      }
+    },
+    {
+      "id": "footer",
+      "name": "Dải cuối",
+      "type": "shape",
+      "shape": "rect",
+      "fill": "#1F2937",
+      "frame": {
+        "x": 0,
+        "y": 980,
+        "w": 1080,
+        "h": 100
+      }
+    },
+    {
+      "id": "shop",
+      "name": "Tên shop",
+      "type": "text",
+      "text": "Mua ngay tại shop, số lượng có hạn",
+      "font_size": 36,
+      "color": "#FFFFFF",
+      "weight": "regular",
+      "align": "center",
+      "frame": {
+        "x": 0,
+        "y": 1004,
+        "w": 1080,
+        "h": 60
+      }
+    }
+  ]
+}

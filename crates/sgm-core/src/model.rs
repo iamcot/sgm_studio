@@ -1,0 +1,303 @@
+use crate::color::Color;
+use serde::{Deserialize, Serialize};
+
+/// Current document format version.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// One SGM Studio document.
+///
+/// A still image is a document with `duration_ms == 0` (the Cọ mode). A video uses the same
+/// document with a duration and timed layers (the Cuộn mode, not built yet), so a banner can
+/// become a clip without converting formats.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Document {
+    #[serde(default = "default_version")]
+    pub version: u32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub background: Color,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub duration_ms: u64,
+    /// Bottom to top: the last layer is drawn on top.
+    #[serde(default)]
+    pub layers: Vec<Layer>,
+}
+
+fn default_version() -> u32 {
+    FORMAT_VERSION
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+impl Document {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            version: FORMAT_VERSION,
+            width,
+            height,
+            background: Color::WHITE,
+            duration_ms: 0,
+            layers: Vec::new(),
+        }
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, crate::CoreError> {
+        let doc: Document = serde_json::from_str(json)?;
+        doc.validate()?;
+        Ok(doc)
+    }
+
+    pub fn to_json_pretty(&self) -> String {
+        serde_json::to_string_pretty(self).expect("document serialises")
+    }
+
+    pub fn layer(&self, id: &str) -> Option<&Layer> {
+        self.layers.iter().find(|l| l.id == id)
+    }
+
+    pub fn layer_index(&self, id: &str) -> Option<usize> {
+        self.layers.iter().position(|l| l.id == id)
+    }
+
+    /// Returns an id like `text-3` that no layer uses yet.
+    pub fn next_id(&self, prefix: &str) -> String {
+        (1..)
+            .map(|n| format!("{prefix}-{n}"))
+            .find(|id| self.layer(id).is_none())
+            .expect("an unused id exists")
+    }
+
+    /// Topmost visible layer whose frame contains the point (rotation is ignored for now).
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<&Layer> {
+        self.layers
+            .iter()
+            .rev()
+            .find(|l| l.visible && l.frame.contains(x, y))
+    }
+
+    pub fn validate(&self) -> Result<(), crate::CoreError> {
+        use crate::CoreError::Invalid;
+        if self.version > FORMAT_VERSION {
+            return Err(Invalid(format!(
+                "document version {} is newer than this app supports ({FORMAT_VERSION})",
+                self.version
+            )));
+        }
+        if self.width == 0 || self.height == 0 || self.width > 16384 || self.height > 16384 {
+            return Err(Invalid("canvas size must be between 1 and 16384 px".into()));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for layer in &self.layers {
+            if !seen.insert(layer.id.as_str()) {
+                return Err(crate::CoreError::DuplicateLayerId(layer.id.clone()));
+            }
+            layer.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// Position and size of a layer in canvas pixels, before rotation.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Frame {
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn contains(&self, px: f32, py: f32) -> bool {
+        px >= self.x && py >= self.y && px <= self.x + self.w && py <= self.y + self.h
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub frame: Frame,
+    /// Degrees, clockwise, around the frame centre.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub rotation: f32,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub opacity: f32,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub visible: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    #[serde(flatten)]
+    pub content: Content,
+}
+
+fn one() -> f32 {
+    1.0
+}
+fn yes() -> bool {
+    true
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_true(v: &bool) -> bool {
+    *v
+}
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+impl Layer {
+    pub fn new(id: impl Into<String>, frame: Frame, content: Content) -> Self {
+        Self {
+            id: id.into(),
+            name: String::new(),
+            frame,
+            rotation: 0.0,
+            opacity: 1.0,
+            visible: true,
+            locked: false,
+            content,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), crate::CoreError> {
+        use crate::CoreError::Invalid;
+        let bad = |what: &str| Err(Invalid(format!("layer {:?}: {what}", self.id)));
+        if self.id.trim().is_empty() {
+            return Err(Invalid("layer id must not be empty".into()));
+        }
+        let f = self.frame;
+        if ![f.x, f.y, f.w, f.h, self.rotation, self.opacity]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return bad("numbers must be finite");
+        }
+        if f.w < 0.0 || f.h < 0.0 {
+            return bad("width and height must not be negative");
+        }
+        if !(0.0..=1.0).contains(&self.opacity) {
+            return bad("opacity must be between 0 and 1");
+        }
+        match &self.content {
+            Content::Text(t) => {
+                if !(t.font_size > 0.0 && t.font_size <= 2000.0) {
+                    return bad("font_size must be between 0 and 2000");
+                }
+                if !(t.line_height > 0.0 && t.line_height <= 10.0) {
+                    return bad("line_height must be between 0 and 10");
+                }
+            }
+            Content::Shape(s) => {
+                if s.corner_radius < 0.0 || !s.corner_radius.is_finite() {
+                    return bad("corner_radius must not be negative");
+                }
+                if let Some(stroke) = &s.stroke {
+                    if stroke.width < 0.0 || !stroke.width.is_finite() {
+                        return bad("stroke width must not be negative");
+                    }
+                }
+            }
+            Content::Image(i) => {
+                if i.asset.trim().is_empty() {
+                    return bad("image asset must not be empty");
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Shape(Shape),
+    Text(Text),
+    Image(Image),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    pub shape: ShapeKind,
+    pub fill: Color,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub corner_radius: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<Stroke>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    Rect,
+    Ellipse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stroke {
+    pub color: Color,
+    pub width: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Text {
+    pub text: String,
+    pub font_size: f32,
+    pub color: Color,
+    #[serde(default)]
+    pub weight: FontWeight,
+    #[serde(default)]
+    pub align: TextAlign,
+    #[serde(default = "default_line_height")]
+    pub line_height: f32,
+}
+
+fn default_line_height() -> f32 {
+    1.25
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontWeight {
+    #[default]
+    Regular,
+    Bold,
+    ExtraBold,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Image {
+    /// Key of the image in the renderer's asset store.
+    pub asset: String,
+    #[serde(default)]
+    pub fit: ImageFit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFit {
+    #[default]
+    Cover,
+    Contain,
+    Fill,
+}

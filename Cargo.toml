@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/sgm-core", "crates/sgm-render", "crates/sgm-cli", "crates/sgm-wasm", "apps/desktop/src-tauri"]
+# The desktop shell needs system WebView libraries, so plain `cargo build` / `cargo test`
+# at the root skips it. Build it with `cargo build -p sgm-desktop`.
+default-members = ["crates/sgm-core", "crates/sgm-render", "crates/sgm-cli", "crates/sgm-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[profile.release.package.sgm-wasm]
+opt-level = "s"

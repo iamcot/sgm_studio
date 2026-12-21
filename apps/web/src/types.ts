@@ -1,0 +1,70 @@
+// Mirrors the JSON format of crates/sgm-core. Rust is the source of truth.
+
+export type Frame = { x: number; y: number; w: number; h: number };
+
+type LayerBase = {
+  id: string;
+  name?: string;
+  frame: Frame;
+  rotation?: number;
+  opacity?: number;
+  visible?: boolean;
+  locked?: boolean;
+};
+
+export type TextContent = {
+  type: "text";
+  text: string;
+  font_size: number;
+  color: string;
+  weight?: "regular" | "bold" | "extra_bold";
+  align?: "left" | "center" | "right";
+  line_height?: number;
+};
+
+export type ShapeContent = {
+  type: "shape";
+  shape: "rect" | "ellipse";
+  fill: string;
+  corner_radius?: number;
+  stroke?: { color: string; width: number };
+};
+
+export type ImageContent = { type: "image"; asset: string; fit?: "cover" | "contain" | "fill" };
+
+export type Layer = LayerBase & (TextContent | ShapeContent | ImageContent);
+
+export type SgmDocument = {
+  version: number;
+  width: number;
+  height: number;
+  background: string;
+  layers: Layer[];
+};
+
+export type LayerPatch = Partial<{
+  name: string;
+  frame: Frame;
+  rotation: number;
+  opacity: number;
+  visible: boolean;
+  locked: boolean;
+  text: string;
+  color: string;
+  content: TextContent | ShapeContent | ImageContent;
+}>;
+
+export type Command =
+  | { op: "add_layer"; layer: Layer; index?: number }
+  | { op: "remove_layer"; id: string }
+  | { op: "update_layer"; id: string; patch: LayerPatch }
+  | { op: "move_layer"; id: string; index: number }
+  | { op: "set_canvas"; width?: number; height?: number; background?: string }
+  | { op: "batch"; label?: string; commands: Command[] };
+
+/** Splits a layer into its content part, for `update_layer` patches that replace content. */
+export function contentOf(layer: Layer): TextContent | ShapeContent | ImageContent {
+  const { id: _id, name: _n, frame: _f, rotation: _r, opacity: _o, visible: _v, locked: _l, ...content } =
+    layer;
+  return content as TextContent | ShapeContent | ImageContent;
+}
