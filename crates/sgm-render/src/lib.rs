@@ -16,6 +16,7 @@ use tiny_skia::{
 };
 
 pub mod brush;
+pub mod export;
 pub mod project;
 
 /// Family name inside the bundled font files.
@@ -29,7 +30,7 @@ const FONT_EXTRA_BOLD: &[u8] = include_bytes!("../../../assets/fonts/BeVietnamPr
 pub enum RenderError {
     #[error("could not decode image {0:?}: {1}")]
     BadImage(String, String),
-    #[error("could not encode PNG: {0}")]
+    #[error("could not encode the file: {0}")]
     Encode(String),
     #[error("output size {0}x{1} is too large")]
     TooLarge(u32, u32),

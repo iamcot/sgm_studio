@@ -147,3 +147,6 @@ button.active { border-color: var(--accent); color: var(--accent); }
 .guide { position: absolute; pointer-events: none; background: #ec4899; }
 .guide.v { top: 0; bottom: 0; width: 1px; }
 .guide.h { left: 0; right: 0; height: 1px; }
+.preset-list { display: flex; flex-direction: column; gap: 4px; }
+.preset-list button { text-align: left; display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
+.preset-list small { width: 100%; color: var(--muted); font-size: 11px; }

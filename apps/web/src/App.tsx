@@ -26,6 +26,7 @@ import { ADJUSTMENTS, FILTERS, cleanAdjust, sameAdjust } from "./filters";
 import { collageFrames, layoutFor, LAYOUTS, type CollageLayout } from "./collage";
 import { STICKERS } from "./stickers";
 import { alignFrames, bounds, distribute, snapMove, type AlignMode } from "./align";
+import { CANVAS_PRESETS } from "./presets";
 
 type Drag = {
   ids: string[];
@@ -69,6 +70,7 @@ export default function App() {
   const [strokePts, setStrokePts] = useState<number[] | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [stickersOpen, setStickersOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -201,6 +203,7 @@ export default function App() {
       if (typing) return;
       if (collage && e.key === "Escape") return setCollage(null);
       if (stickersOpen && e.key === "Escape") return setStickersOpen(false);
+      if (exportOpen && e.key === "Escape") return setExportOpen(false);
       if (brush) {
         // Undo and redo still work while brushing; other shortcuts don't.
         if (e.key === "Escape" || e.key === "Enter") return setBrush(null);
@@ -546,13 +549,29 @@ export default function App() {
     else run(cmd);
   };
 
-  const exportPng = async () => {
+  const exportDesign = async (format: "png" | "jpg" | "pdf", scale: number, sizes: [number, number][]) => {
+    setBusy(sizes.length ? `Đang xuất ${sizes.length} cỡ…` : "Đang xuất…");
+    // Let the busy note paint before the export blocks the page.
+    await new Promise((r) => setTimeout(r, 30));
     try {
-      const where = await saveBytes(new Uint8Array(studio.renderPng(1)), "sgm-studio.png", "png");
-      if (where) setNotice(`Đã xuất ảnh: ${where}`);
+      const where = sizes.length
+        ? await saveBytes(new Uint8Array(studio.exportSizes(JSON.stringify(sizes), format)), `sgm-studio-${format}.zip`, "zip")
+        : await saveBytes(new Uint8Array(studio.exportFile(format, scale)), `sgm-studio.${format}`, format);
+      if (where) {
+        setNotice(`Đã xuất: ${where}`);
+        setExportOpen(false);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
     }
+  };
+
+  const resizeCanvas = (w: number, h: number, fit: boolean) => {
+    if (w === doc.width && h === doc.height) return;
+    if (fit) run(studio.fitCommand(w, h));
+    else run({ op: "set_canvas", width: w, height: h });
   };
 
   const saveProject = async () => {
@@ -669,8 +688,8 @@ export default function App() {
         <button onClick={redo} disabled={!studio.redoLabel()} title={studio.redoLabel() ?? ""}>
           Làm lại
         </button>
-        <button className="primary" onClick={exportPng}>
-          Xuất PNG
+        <button className="primary" onClick={() => setExportOpen(!exportOpen)}>
+          Xuất file
         </button>
       </header>
 
@@ -804,6 +823,14 @@ export default function App() {
             onChange={setBrush}
             onDone={() => setBrush(null)}
           />
+        ) : exportOpen ? (
+          <ExportPanel
+            width={doc.width}
+            height={doc.height}
+            busy={!!busy}
+            onExport={exportDesign}
+            onClose={() => setExportOpen(false)}
+          />
         ) : stickersOpen ? (
           <StickerPanel onPick={addSticker} onClose={() => setStickersOpen(false)} />
         ) : collage ? (
@@ -855,6 +882,7 @@ export default function App() {
                 onChange={(e) => run({ op: "set_canvas", background: e.target.value.toUpperCase() })}
               />
             </Field>
+            <CanvasSize key={`${doc.width}x${doc.height}`} width={doc.width} height={doc.height} onResize={resizeCanvas} />
           </>
         )}
 
@@ -1433,6 +1461,118 @@ function ArrangePanel({
         {grouped && <button onClick={onUngroup}>Bỏ nhóm</button>}
         <button onClick={() => onFlip("x")}>Lật ngang</button>
         <button onClick={() => onFlip("y")}>Lật dọc</button>
+      </div>
+    </>
+  );
+}
+
+function CanvasSize({
+  width,
+  height,
+  onResize,
+}: {
+  width: number;
+  height: number;
+  onResize: (w: number, h: number, fit: boolean) => void;
+}) {
+  const [w, setW] = useState(width);
+  const [h, setH] = useState(height);
+  const [fit, setFit] = useState(true);
+  const ok = (v: number) => Number.isInteger(v) && v >= 16 && v <= 8000;
+  return (
+    <>
+      <h3>Cỡ khung</h3>
+      <div className="preset-list">
+        {CANVAS_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            className={p.w === width && p.h === height ? "active" : ""}
+            title={p.note}
+            onClick={() => onResize(p.w, p.h, fit)}
+          >
+            <b>{p.label}</b> {p.w}×{p.h}
+            <small>{p.note}</small>
+          </button>
+        ))}
+      </div>
+      <div className="grid2">
+        <Field label="Rộng (px)">
+          <input type="number" value={w} min={16} max={8000} onChange={(e) => setW(Math.round(Number(e.target.value)))} />
+        </Field>
+        <Field label="Cao (px)">
+          <input type="number" value={h} min={16} max={8000} onChange={(e) => setH(Math.round(Number(e.target.value)))} />
+        </Field>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={fit} onChange={(e) => setFit(e.target.checked)} />
+        Co giãn nội dung cho vừa khung mới
+      </label>
+      <button disabled={!ok(w) || !ok(h)} onClick={() => onResize(w, h, fit)}>
+        Đổi cỡ
+      </button>
+    </>
+  );
+}
+
+function ExportPanel({
+  width,
+  height,
+  busy,
+  onExport,
+  onClose,
+}: {
+  width: number;
+  height: number;
+  busy: boolean;
+  onExport: (format: "png" | "jpg" | "pdf", scale: number, sizes: [number, number][]) => void;
+  onClose: () => void;
+}) {
+  const [format, setFormat] = useState<"png" | "jpg" | "pdf">("png");
+  const [scale, setScale] = useState(1);
+  const [many, setMany] = useState<string[]>([]);
+  const sizes = CANVAS_PRESETS.filter((p) => many.includes(p.id)).map((p) => [p.w, p.h] as [number, number]);
+  const FORMATS = [
+    { id: "png", label: "PNG", note: "Nét nhất, giữ nền trong suốt" },
+    { id: "jpg", label: "JPG", note: "Nhẹ, hợp để đăng lên sàn và mạng xã hội" },
+    { id: "pdf", label: "PDF", note: "Để in, ảnh vẽ gấp đôi độ nét" },
+  ] as const;
+  return (
+    <>
+      <h3>Xuất file</h3>
+      <div className="row">
+        {FORMATS.map((f) => (
+          <button key={f.id} className={format === f.id ? "active" : ""} title={f.note} onClick={() => setFormat(f.id)}>
+            {f.label}
+          </button>
+        ))}
+      </div>
+      <p className="hint">{FORMATS.find((f) => f.id === format)!.note}</p>
+      {format !== "pdf" && (
+        <div className="row">
+          {[1, 2].map((s) => (
+            <button key={s} className={scale === s ? "active" : ""} onClick={() => setScale(s)}>
+              {s === 1 ? `Gốc ${width}×${height}` : `Gấp đôi ${width * 2}×${height * 2}`}
+            </button>
+          ))}
+        </div>
+      )}
+      <h3>Xuất nhiều cỡ một lần</h3>
+      <p className="hint">Tích các cỡ cần có: mỗi cỡ là một file trong một tệp ZIP, nội dung co giãn cho vừa.</p>
+      {CANVAS_PRESETS.map((p) => (
+        <label key={p.id} className="check">
+          <input
+            type="checkbox"
+            checked={many.includes(p.id)}
+            onChange={(e) => setMany(e.target.checked ? [...many, p.id] : many.filter((x) => x !== p.id))}
+          />
+          {p.label} {p.w}×{p.h}
+        </label>
+      ))}
+      <div className="row">
+        <button className="primary" disabled={busy} onClick={() => onExport(format, format === "pdf" ? 2 : scale, sizes)}>
+          {sizes.length ? `Xuất ${sizes.length} cỡ (ZIP)` : `Xuất ${format.toUpperCase()}`}
+        </button>
+        <button onClick={onClose}>Đóng</button>
       </div>
     </>
   );

@@ -2,9 +2,15 @@
 // webview can't download, so the bytes go to the native Save dialog (see save_file in
 // apps/desktop/src-tauri/src/lib.rs). Opening uses a file input, which works in both.
 
-export type FileKind = "png" | "sgm";
+export type FileKind = "png" | "jpg" | "pdf" | "zip" | "sgm";
 
-const MIME: Record<FileKind, string> = { png: "image/png", sgm: "application/zip" };
+const MIME: Record<FileKind, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  pdf: "application/pdf",
+  zip: "application/zip",
+  sgm: "application/zip",
+};
 
 export const isDesktop = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 

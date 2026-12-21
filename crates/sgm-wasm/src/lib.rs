@@ -218,6 +218,39 @@ impl Studio {
             .map_err(|e| JsError::new(&e))
     }
 
+    /// The design as `format` ("png", "jpg" or "pdf") at `scale`.
+    #[wasm_bindgen(js_name = exportFile)]
+    pub fn export_file(&mut self, format: &str, scale: f32) -> Result<Vec<u8>, JsError> {
+        let f = sgm_render::export::Format::parse(format)
+            .ok_or_else(|| JsError::new(&format!("unknown format {format:?}")))?;
+        self.renderer
+            .export(self.editor.document(), f, scale)
+            .map_err(js_err)
+    }
+
+    /// The design scaled to fit each size in `sizes_json` (`[[1080,1080],[1080,1920]]`),
+    /// zipped, one file per size.
+    #[wasm_bindgen(js_name = exportSizes)]
+    pub fn export_sizes(&mut self, sizes_json: &str, format: &str) -> Result<Vec<u8>, JsError> {
+        let sizes: Vec<(u32, u32)> = serde_json::from_str(sizes_json).map_err(js_err)?;
+        let f = sgm_render::export::Format::parse(format)
+            .ok_or_else(|| JsError::new(&format!("unknown format {format:?}")))?;
+        self.renderer
+            .export_sizes(self.editor.document(), &sizes, f)
+            .map_err(js_err)
+    }
+
+    /// JSON of the one command that moves the design to a `width` x `height` canvas,
+    /// scaling everything to fit. Apply it with `apply` so it can be undone.
+    #[wasm_bindgen(js_name = fitCommand)]
+    pub fn fit_command(&self, width: u32, height: u32) -> Result<String, JsError> {
+        if width == 0 || height == 0 || width > 16384 || height > 16384 {
+            return Err(JsError::new("canvas size must be between 1 and 16384 px"));
+        }
+        let cmd = sgm_core::resize::fit_to_canvas(self.editor.document(), width, height);
+        serde_json::to_string(&cmd).map_err(js_err)
+    }
+
     /// Whether the photo a cut-out came from is loaded, so the restore brush can work.
     #[wasm_bindgen(js_name = canRestore)]
     pub fn can_restore(&self, asset: &str) -> bool {

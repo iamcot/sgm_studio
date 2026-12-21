@@ -1,6 +1,6 @@
 //! Command-line tool for SGM Studio documents.
 //!
-//!   sgm render <doc.json> -o out.png [--scale 1.0] [--asset id=file.png]...
+//!   sgm render <doc.json> -o out.png|.jpg|.pdf [--scale 1.0] [--asset id=file.png]...
 //!   sgm apply  <doc.json> <commands.json> -o out.json
 //!   sgm remove-bg <photo.png> -o out.png
 //!
@@ -23,7 +23,7 @@ fn main() -> ExitCode {
 }
 
 const USAGE: &str = "usage:
-  sgm render <doc.json> -o out.png [--scale 1.0] [--asset id=file.png]...
+  sgm render <doc.json> -o out.png|.jpg|.pdf [--scale 1.0] [--asset id=file.png]...
   sgm apply  <doc.json> <commands.json> -o out.json
   sgm remove-bg <photo.png> -o out.png";
 
@@ -71,10 +71,18 @@ fn run(args: Vec<String>) -> Result<(), String> {
                     .add_png_asset(&id, &bytes)
                     .map_err(|e| e.to_string())?;
             }
-            let png = renderer
-                .render_png(&doc, scale)
+            // The output's extension picks the format: .png, .jpg or .pdf.
+            let ext = out
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("png")
+                .to_ascii_lowercase();
+            let format = sgm_render::export::Format::parse(&ext)
+                .ok_or_else(|| format!("unknown output format .{ext} (use .png, .jpg or .pdf)"))?;
+            let bytes = renderer
+                .export(&doc, format, scale)
                 .map_err(|e| e.to_string())?;
-            std::fs::write(&out, png).map_err(|e| format!("{}: {e}", out.display()))?;
+            std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("wrote {}", out.display());
             Ok(())
         }

@@ -8,6 +8,7 @@ pub mod command;
 pub mod editor;
 pub mod model;
 pub mod path;
+pub mod resize;
 
 pub use color::Color;
 pub use command::{apply, Command, LayerPatch};

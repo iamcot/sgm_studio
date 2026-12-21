@@ -67,6 +67,20 @@ const restored = studio.brushLayer(id, new Float32Array([150, 150]), 20, 1, "res
 assert.equal(restored, "product-nobg-2");
 assert.throws(() => studio.brushLayer(id, new Float32Array([1, 1]), 5, 1, "paint"), /unknown brush mode/);
 
+// Export formats and canvas resizing.
+const jpg = studio.exportFile("jpg", 1);
+assert.deepEqual([...jpg.slice(0, 3)], [0xff, 0xd8, 0xff]);
+const pdf = studio.exportFile("pdf", 2);
+assert.equal(new TextDecoder().decode(pdf.slice(0, 8)), "%PDF-1.4");
+const zipped = studio.exportSizes("[[1080,1080],[1080,1920]]", "jpg");
+assert.deepEqual([...zipped.slice(0, 2)], [0x50, 0x4b]);
+assert.throws(() => studio.exportFile("gif", 1), /unknown format/);
+const beforeFit = studio.documentJson();
+studio.apply(studio.fitCommand(1080, 1920));
+assert.equal(studio.height(), 1920);
+assert.ok(studio.undo());
+assert.equal(studio.documentJson(), beforeFit);
+
 // Save to a .sgm project and open it again: same document, same pixels.
 const project = studio.saveProject();
 assert.deepEqual([...project.slice(0, 2)], [0x50, 0x4b]); // zip

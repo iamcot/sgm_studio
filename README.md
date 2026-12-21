@@ -36,7 +36,9 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Sticker: 18 sticker vector tự vẽ (đổi màu, phóng to không vỡ), và biến ảnh đã tách nền thành sticker có viền trắng theo hình.
 - [x] Chữ: viền chữ, chữ cong lên hoặc xuống, giãn chữ, 6 kiểu chữ có sẵn (Giá sốc, Khuyến mãi, Chữ nổi…). Bóng đổ cho mọi layer.
 - [x] Sắp xếp: chọn nhiều layer bằng Shift, căn trái, phải, giữa, dàn đều, gom nhóm, lật ngang và dọc; kéo có bắt dính và đường gióng.
-- [ ] Curves (đường cong màu); cỡ khung có sẵn; xuất JPG, PDF; bộ nhận diện và mẫu.
+- [x] Cỡ khung có sẵn (vuông, dọc 4:5, story 9:16, ngang, ảnh bìa, A4) và cỡ tự nhập; đổi cỡ có co giãn nội dung cho vừa.
+- [x] Xuất PNG, JPG, PDF (để in), gấp đôi độ nét; xuất nhiều cỡ một lần thành một tệp ZIP.
+- [ ] Curves (đường cong màu); bộ nhận diện và mẫu.
 - [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
@@ -111,12 +113,13 @@ npm run desktop          # mở app desktop ở chế độ dev, sửa code là 
 Lần build Rust đầu tiên hơi lâu, các lần sau nhanh. App tự build trên máy mình thì không bị cảnh báo
 "chưa ký" như bản tải từ CI.
 
-Dùng lõi từ dòng lệnh:
+Dùng lõi từ dòng lệnh (đuôi file ra quyết định định dạng: .png, .jpg hoặc .pdf):
 
 ```
 cargo run -p sgm-cli -- render examples/banner-sale.json -o banner.png --asset product=examples/product-car.png
 cargo run -p sgm-cli -- apply examples/banner-sale.json examples/ai-edit.json -o edited.json
 cargo run -p sgm-cli -- render examples/frames.json -o khung.png --asset product=examples/product-car.png
+cargo run -p sgm-cli -- render examples/text-effects.json -o chu.pdf --scale 2 --asset product=examples/product-car.png
 cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
 ```
 
@@ -139,7 +142,8 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
 9. Bấm **Ghép ảnh** trên thanh công cụ, chọn 2 đến 9 ảnh cùng lúc. App tự xếp, cột phải cho đổi
    bố cục, khoảng cách, bo góc. Khe hở lấy màu nền khung. Bấm **Xong**, rồi bấm từng ảnh để thêm bộ lọc, khung.
 10. Bấm **Lưu**: ra file `.sgm` có cả ảnh bên trong. Bấm **Mở** để mở lại, mọi thứ y như lúc lưu.
-11. Bấm **Xuất PNG**. Trên app desktop sẽ hiện hộp thoại Lưu của Windows hoặc macOS.
+11. Bấm **Xuất file**, chọn PNG, JPG hoặc PDF rồi bấm **Xuất**. Trên app desktop sẽ hiện hộp thoại
+    Lưu của Windows hoặc macOS. Tích vài cỡ ở mục **Xuất nhiều cỡ một lần** để ra một tệp ZIP.
 12. Với ảnh đã tách nền, bấm **Sửa mép**. Chọn **Tẩy** rồi tô lên chỗ nền còn sót, chọn **Khôi phục**
     rồi tô lên chỗ bị mất (ví dụ mép tóc). Phím [ và ] đổi cỡ cọ, Ctrl+Z bỏ từng nét, Enter hoặc **Xong** để thoát.
 13. Vẫn ảnh đó, tích **Làm sticker**: ảnh có viền trắng chạy theo hình, chỉnh màu và độ dày viền.
@@ -147,7 +151,9 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
     ô **Tô một màu** đổi màu cả sticker.
 15. Chọn một layer chữ, bấm các **Kiểu chữ** (Giá sốc, Khuyến mãi, Tiêu đề cong…), kéo **Chữ cong**,
     **Giãn chữ**, tích **Viền chữ**. Mọi layer đều có **Bóng đổ**, **Lật ngang**, **Lật dọc**, **Giữa ngang**, **Giữa dọc**.
-16. Giữ Shift và bấm vài layer: cột phải hiện các nút căn, **Dàn đều**, **Gom nhóm**. Kéo layer thấy
+16. Bấm ra chỗ trống để bỏ chọn: cột phải có **Cỡ khung**. Bấm **Story 9:16**: cả thiết kế co lại vừa khung
+    dọc. Ctrl+Z để quay lại.
+17. Giữ Shift và bấm vài layer: cột phải hiện các nút căn, **Dàn đều**, **Gom nhóm**. Kéo layer thấy
     đường gióng màu hồng khi bắt dính vào giữa khung hoặc mép layer khác; giữ Alt khi kéo để tắt bắt dính.
 
 Giới hạn đã biết:
@@ -155,6 +161,8 @@ Giới hạn đã biết:
 - Tách nền dùng model nhỏ u2netp: hợp ảnh sản phẩm một vật rõ ràng, mép tóc hay vật mảnh chưa đẹp.
   Chưa có cọ sửa mép; model lớn hơn để sau.
 - Mở lại file `.sgm` thì lịch sử undo bắt đầu lại từ đầu.
+- PDF chứa thiết kế dưới dạng ảnh độ phân giải cao (vẽ gấp đôi), chưa phải chữ và hình vector.
+- Đổi cỡ khung chỉ co giãn cả thiết kế cho vừa, chưa tự sắp lại bố cục theo cỡ mới (việc này để AI làm).
 - Kéo thanh màu trên ảnh rất lớn (trên 12 MP) có thể hơi giật.
 - Khi đang sửa mép, chưa xem được ảnh gốc mờ bên dưới để biết chỗ nào khôi phục được.
 - Mỗi nét cọ lưu một bản ảnh mới trong bộ nhớ, sửa rất nhiều nét trên ảnh lớn sẽ tốn RAM (lưu file chỉ giữ bản đang dùng).
