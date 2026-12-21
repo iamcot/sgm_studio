@@ -131,3 +131,10 @@ button.active { border-color: var(--accent); color: var(--accent); }
 .crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
 .crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
 .crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+.notice {
+  position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); background: #111827; color: white;
+  padding: 8px 14px; border-radius: 8px; font-size: 13px; max-width: 80vw; cursor: pointer;
+}
+.check { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.field b { font-weight: 600; color: var(--text, #111827); margin-left: 4px; }
+.field input[type="range"] { padding: 0; }

@@ -220,6 +220,22 @@ impl Layer {
                         );
                     }
                 }
+                if !i
+                    .adjust
+                    .values()
+                    .iter()
+                    .all(|v| v.is_finite() && (-1.0..=1.0).contains(v))
+                {
+                    return bad("colour adjustments must be between -1 and 1");
+                }
+                if !(i.corner_radius.is_finite() && i.corner_radius >= 0.0) {
+                    return bad("corner_radius must not be negative");
+                }
+                if let Some(b) = &i.border {
+                    if !(b.width.is_finite() && b.width >= 0.0) {
+                        return bad("border width must not be negative");
+                    }
+                }
             }
         }
         Ok(())
@@ -302,6 +318,71 @@ pub struct Image {
     /// `None` shows the whole image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<Crop>,
+    /// Colour adjustments. Filters in the UI are presets of these values.
+    #[serde(default, skip_serializing_if = "Adjust::is_neutral")]
+    pub adjust: Adjust,
+    /// Shape the image is cut to (a frame): rectangle, circle, heart, star, hexagon.
+    #[serde(default, skip_serializing_if = "is_default_mask")]
+    pub mask: ImageMask,
+    /// Corner rounding for the rectangle mask, in canvas pixels.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub corner_radius: f32,
+    /// A line around the mask shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<Stroke>,
+}
+
+impl Image {
+    pub fn new(asset: impl Into<String>) -> Self {
+        Self {
+            asset: asset.into(),
+            fit: ImageFit::Cover,
+            crop: None,
+            adjust: Adjust::default(),
+            mask: ImageMask::Rect,
+            corner_radius: 0.0,
+            border: None,
+        }
+    }
+}
+
+/// Colour adjustments, each from -1 to 1, 0 = unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Adjust {
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub brightness: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub contrast: f32,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub saturation: f32,
+    /// Positive is warmer (more orange), negative is cooler (more blue).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub warmth: f32,
+}
+
+impl Adjust {
+    pub fn is_neutral(&self) -> bool {
+        *self == Adjust::default()
+    }
+
+    fn values(&self) -> [f32; 4] {
+        [self.brightness, self.contrast, self.saturation, self.warmth]
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageMask {
+    #[default]
+    Rect,
+    Ellipse,
+    Heart,
+    Star,
+    Hexagon,
+}
+
+fn is_default_mask(m: &ImageMask) -> bool {
+    *m == ImageMask::Rect
 }
 
 /// A rectangle inside an image, in fractions (0 to 1) of the image's width and height.

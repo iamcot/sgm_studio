@@ -33,11 +33,21 @@ export type ShapeContent = {
 /** Part of an image to show, as fractions (0 to 1) of its width and height. */
 export type Crop = { x: number; y: number; w: number; h: number };
 
+/** Colour adjustments, each from -1 to 1. Missing means 0 (unchanged). */
+export type Adjust = Partial<{ brightness: number; contrast: number; saturation: number; warmth: number }>;
+
+/** Shape an image is cut to. */
+export type ImageMask = "rect" | "ellipse" | "heart" | "star" | "hexagon";
+
 export type ImageContent = {
   type: "image";
   asset: string;
   fit?: "cover" | "contain" | "fill";
   crop?: Crop;
+  adjust?: Adjust;
+  mask?: ImageMask;
+  corner_radius?: number;
+  border?: { color: string; width: number };
 };
 
 export type Layer = LayerBase & (TextContent | ShapeContent | ImageContent);

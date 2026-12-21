@@ -11,9 +11,11 @@ sửa tay và undo được.
 | --- | --- |
 | ![Banner mẫu](docs/images/banner-sale.png) | ![Sau lệnh AI](docs/images/banner-after-ai-edit.png) |
 
-Cả hai ảnh do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
+![Khung hình dạng và bộ lọc](docs/images/frames.png)
 
-## Trạng thái: spike 1 (21/12/2026)
+Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
+
+## Trạng thái (21/12/2026)
 
 - [x] Lõi tài liệu (`sgm-core`): mô hình layer chữ, hình, ảnh; hệ lệnh `add/remove/update/move/set_canvas/batch`; undo, redo; test ngẫu nhiên xác nhận undo luôn trả về đúng trạng thái cũ.
 - [x] Bộ vẽ (`sgm-render`): tiny-skia + cosmic-text, font Be Vietnam Pro đóng gói sẵn, dấu tiếng Việt chuẩn, xoay, độ mờ, bo góc, viền.
@@ -22,7 +24,11 @@ Cả hai ảnh do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong
 - [x] Vỏ desktop Tauri 2 (`apps/desktop`): chạy chung editor web; CI đóng bộ cài cho Windows và macOS.
 - [x] Cắt ảnh (crop): khung cắt kéo góc, cạnh, dời vị trí, chọn tỉ lệ 1:1, 4:5, 3:4, 16:9, 9:16; một bước undo.
 - [x] Tách nền ngay trên máy (`sgm-ai`): model u2netp 4,6 MB chạy bằng tract (Rust thuần), không gửi ảnh đi đâu; một bước undo.
-- [ ] Cọ sửa mép sau khi tách nền, ghép ảnh, sticker, frame, bộ lọc màu.
+- [x] Chỉnh màu (sáng, tương phản, độ rực, ấm lạnh) và 6 bộ lọc: Gốc, Tươi, Ấm, Lạnh, Đen trắng, Cổ điển. Kéo thanh trượt chỉ tính một bước undo.
+- [x] Khung cho ảnh: vuông bo góc, tròn, tim, sao, lục giác, có viền tùy màu và độ dày.
+- [x] Ghép ảnh: chọn 2 đến 9 ảnh, bố cục 2 ngang, 2 dọc, 3, 4, 6, 9; chỉnh khoảng cách và bo góc.
+- [x] Lưu và mở dự án dạng file `.sgm` (gói cả ảnh bên trong). Xuất PNG và lưu dự án trên app desktop qua hộp thoại Lưu của máy.
+- [ ] Sticker, cọ sửa mép sau khi tách nền.
 - [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
@@ -38,7 +44,7 @@ crates/
 apps/
   web          editor React + Vite, chạy lõi qua WebAssembly
   desktop      vỏ Tauri 2 cho Windows và macOS, dùng lại apps/web
-examples/      banner mẫu, lệnh mẫu kiểu AI, logo Σ tạm
+examples/      banner mẫu, lệnh mẫu kiểu AI, mẫu khung và bộ lọc, logo Σ tạm
 assets/fonts/  Be Vietnam Pro (SIL Open Font License)
 assets/models/ u2netp.onnx cho tách nền (Apache-2.0), xem assets/models/README.md
 ```
@@ -91,6 +97,7 @@ npm run desktop          # mở app desktop ở chế độ dev, sửa code là 
 | `node scripts/smoke-wasm.mjs` | Thử nhanh bản WebAssembly (cần chạy `npm run wasm` trước) |
 | `node scripts/smoke-wasm-ai.mjs` | Thử tách nền trong bản WebAssembly |
 | `node scripts/test-crop.mjs` | Test phần tính toán khung cắt của giao diện |
+| `node scripts/test-collage.mjs` | Test bố cục ghép ảnh và bộ lọc |
 
 Lần build Rust đầu tiên hơi lâu, các lần sau nhanh. App tự build trên máy mình thì không bị cảnh báo
 "chưa ký" như bản tải từ CI.
@@ -100,6 +107,7 @@ Dùng lõi từ dòng lệnh:
 ```
 cargo run -p sgm-cli -- render examples/banner-sale.json -o banner.png --asset product=examples/product-car.png
 cargo run -p sgm-cli -- apply examples/banner-sale.json examples/ai-edit.json -o edited.json
+cargo run -p sgm-cli -- render examples/frames.json -o khung.png --asset product=examples/product-car.png
 cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
 ```
 
@@ -114,14 +122,22 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
    thử các tỉ lệ, Enter để xong. Ctrl+Z (Cmd+Z) để quay lại ảnh chưa cắt.
 6. Với ảnh đó, bấm **Tách nền**. Lần đầu app tải model khoảng 5 MB, sau đó mỗi ảnh mất vài giây.
    Ctrl+Z (Cmd+Z) để lấy lại ảnh gốc.
-7. Bấm **Xuất PNG**.
+7. Chọn một ảnh, ở cột phải bấm các **Bộ lọc** (Tươi, Ấm, Đen trắng…), kéo các thanh **Độ sáng**,
+   **Tương phản**, **Độ rực màu**, **Ấm lạnh**. Nhấp đúp vào thanh trượt để về 0. Kéo xong một lần,
+   Ctrl+Z một lần là quay lại.
+8. Mục **Khung**: bấm Tròn, Tim, Sao, Lục giác; với khung Vuông thì kéo **Bo góc**. Tích **Viền**,
+   đổi màu và độ dày viền.
+9. Bấm **Ghép ảnh** trên thanh công cụ, chọn 2 đến 9 ảnh cùng lúc. App tự xếp, cột phải cho đổi
+   bố cục, khoảng cách, bo góc. Khe hở lấy màu nền khung. Bấm **Xong**, rồi bấm từng ảnh để thêm bộ lọc, khung.
+10. Bấm **Lưu**: ra file `.sgm` có cả ảnh bên trong. Bấm **Mở** để mở lại, mọi thứ y như lúc lưu.
+11. Bấm **Xuất PNG**. Trên app desktop sẽ hiện hộp thoại Lưu của Windows hoặc macOS.
 
 Giới hạn đã biết:
 
-- Nút **Xuất PNG** chạy chắc chắn ở bản web. Trong app desktop chưa nối lệnh lưu file riêng, nên có thể chưa lưu ra được.
 - Tách nền dùng model nhỏ u2netp: hợp ảnh sản phẩm một vật rõ ràng, mép tóc hay vật mảnh chưa đẹp.
   Chưa có cọ sửa mép; model lớn hơn để sau.
-- Ảnh đã cắt, đã tách nền và ảnh thêm vào chỉ nằm trong bộ nhớ, chưa lưu được dự án ra file.
+- Mở lại file `.sgm` thì lịch sử undo bắt đầu lại từ đầu.
+- Kéo thanh màu trên ảnh rất lớn (trên 12 MP) có thể hơi giật.
 - Chưa có chế độ Cuộn (video), AI sinh bố cục, MCP server.
 - Logo Σ là bản tạm, ráp bằng hình khối.
 

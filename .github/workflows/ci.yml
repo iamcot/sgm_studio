@@ -40,6 +40,7 @@ jobs:
           cargo run --release -p sgm-cli -- render examples/banner-sale.json -o banner-${{ runner.os }}.png --asset product=examples/product-car.png
           cargo run --release -p sgm-cli -- apply examples/banner-sale.json examples/ai-edit.json -o edited.json
           cargo run --release -p sgm-cli -- render edited.json -o edited-${{ runner.os }}.png --asset product=examples/product-car.png
+          cargo run --release -p sgm-cli -- render examples/frames.json -o frames-${{ runner.os }}.png --asset product=examples/product-car.png
       - uses: actions/upload-artifact@v4
         with:
           name: render-${{ runner.os }}
@@ -64,7 +65,7 @@ jobs:
             for f in *.png; do echo "| $f | \`$(sha256sum "$f" | cut -c1-16)\` |"; done
           } >> "$GITHUB_STEP_SUMMARY"
           status=0
-          for kind in banner edited; do
+          for kind in banner edited frames; do
             n=$(sha256sum ${kind}-*.png | cut -d' ' -f1 | sort -u | wc -l)
             if [ "$n" -eq 1 ]; then
               echo "$kind: identical on Linux, Windows and macOS" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -99,8 +100,10 @@ jobs:
         run: |
           node scripts/smoke-wasm.mjs edited-wasm.png
           node scripts/smoke-wasm-ai.mjs
-      - name: Crop geometry tests
-        run: node scripts/test-crop.mjs
+      - name: Crop, collage and filter tests
+        run: |
+          node scripts/test-crop.mjs
+          node scripts/test-collage.mjs
       - name: Size report
         run: |
           {

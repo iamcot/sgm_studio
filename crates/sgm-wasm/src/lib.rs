@@ -28,10 +28,47 @@ impl Studio {
         })
     }
 
+    /// Opens a `.sgm` project file (document plus its images).
+    #[wasm_bindgen(js_name = fromProject)]
+    pub fn from_project(bytes: &[u8]) -> Result<Studio, JsError> {
+        let project = sgm_render::project::open(bytes).map_err(js_err)?;
+        let mut renderer = Renderer::new();
+        project.load_assets_into(&mut renderer).map_err(js_err)?;
+        Ok(Studio {
+            editor: Editor::new(project.document),
+            renderer,
+        })
+    }
+
+    /// The document and every image it uses, as `.sgm` bytes.
+    #[wasm_bindgen(js_name = saveProject)]
+    pub fn save_project(&self) -> Result<Vec<u8>, JsError> {
+        sgm_render::project::save(self.editor.document(), &self.renderer).map_err(js_err)
+    }
+
+    /// Ids of every stored image.
+    #[wasm_bindgen(js_name = assetIds)]
+    pub fn asset_ids(&self) -> Vec<String> {
+        self.renderer.asset_ids()
+    }
+
     /// Applies one command, or a JSON array of commands as one undo step.
     pub fn apply(&mut self, commands_json: &str) -> Result<(), JsError> {
         let cmd = parse_commands(commands_json).map_err(js_err)?;
         self.editor.apply(&cmd).map_err(js_err)
+    }
+
+    /// Like `apply`, but edits with the same `key` in a row become one undo step
+    /// (for sliders). Call `endMerge` when the drag ends.
+    #[wasm_bindgen(js_name = applyMerging)]
+    pub fn apply_merging(&mut self, commands_json: &str, key: &str) -> Result<(), JsError> {
+        let cmd = parse_commands(commands_json).map_err(js_err)?;
+        self.editor.apply_merging(&cmd, Some(key)).map_err(js_err)
+    }
+
+    #[wasm_bindgen(js_name = endMerge)]
+    pub fn end_merge(&mut self) {
+        self.editor.end_merge()
     }
 
     pub fn undo(&mut self) -> bool {

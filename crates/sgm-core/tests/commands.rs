@@ -290,9 +290,9 @@ fn image_layer(id: &str) -> Layer {
         id,
         Frame::new(0.0, 0.0, 400.0, 300.0),
         Content::Image(Image {
-            asset: "photo".into(),
             fit: ImageFit::Cover,
             crop: None,
+            ..Image::new("photo")
         }),
     )
 }
@@ -311,9 +311,9 @@ fn crop_is_one_undoable_step_with_the_frame() {
         patch: LayerPatch {
             frame: Some(Frame::new(50.0, 40.0, 200.0, 200.0)),
             content: Some(Content::Image(Image {
-                asset: "photo".into(),
                 fit: ImageFit::Fill,
                 crop: Some(Crop::new(0.25, 0.1, 0.5, 0.8)),
+                ..Image::new("photo")
             })),
             ..Default::default()
         },
@@ -344,4 +344,42 @@ fn crop_outside_the_image_is_rejected() {
             "{bad:?} should be rejected"
         );
     }
+}
+
+#[test]
+fn slider_drags_merge_into_one_undo_step() {
+    let mut ed = Editor::new(sample());
+    let start = ed.document().clone();
+    for v in [0.1, 0.2, 0.3, 0.4] {
+        ed.apply_merging(
+            &Command::UpdateLayer {
+                id: "title".into(),
+                patch: LayerPatch {
+                    opacity: Some(1.0 - v),
+                    ..Default::default()
+                },
+            },
+            Some("opacity:title"),
+        )
+        .unwrap();
+    }
+    assert_eq!(ed.document().layer("title").unwrap().opacity, 0.6);
+    ed.end_merge();
+    // A second drag is a new step.
+    ed.apply_merging(
+        &Command::UpdateLayer {
+            id: "title".into(),
+            patch: LayerPatch {
+                opacity: Some(0.2),
+                ..Default::default()
+            },
+        },
+        Some("opacity:title"),
+    )
+    .unwrap();
+    assert!(ed.undo());
+    assert_eq!(ed.document().layer("title").unwrap().opacity, 0.6);
+    assert!(ed.undo());
+    assert_eq!(ed.document(), &start);
+    assert!(!ed.undo());
 }

@@ -3,13 +3,36 @@ import init, { Studio } from "./wasm/sgm_wasm.js";
 import sampleDoc from "../../../examples/banner-sale.json?raw";
 import sampleAiEdit from "../../../examples/ai-edit.json?raw";
 import productCarUrl from "../../../examples/product-car.png?url";
-import type { Command, Frame, ImageContent, Layer, LayerPatch, SgmDocument, ShapeContent, TextContent } from "./types";
+import type {
+  Adjust,
+  Command,
+  Frame,
+  ImageContent,
+  ImageMask,
+  Layer,
+  LayerPatch,
+  SgmDocument,
+  ShapeContent,
+  TextContent,
+} from "./types";
 import { contentOf } from "./types";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
 import { applyRatio, dragBox, finishCrop, startCrop, RATIOS, type CropState, type Handle } from "./crop";
+import { pickFiles, saveBytes } from "./files";
+import { ADJUSTMENTS, FILTERS, cleanAdjust, sameAdjust } from "./filters";
+import { collageFrames, layoutFor, LAYOUTS, type CollageLayout } from "./collage";
 
 type Drag = { id: string; startX: number; startY: number; frame: Frame; dx: number; dy: number };
+type Collage = { ids: string[]; layout: CollageLayout; gap: number; radius: number };
+
+const MASKS: { id: ImageMask; label: string }[] = [
+  { id: "rect", label: "Vuông" },
+  { id: "ellipse", label: "Tròn" },
+  { id: "heart", label: "Tim" },
+  { id: "star", label: "Sao" },
+  { id: "hexagon", label: "Lục giác" },
+];
 
 export default function App() {
   const [studio, setStudio] = useState<Studio | null>(null);
@@ -23,6 +46,8 @@ export default function App() {
   const [crop, setCrop] = useState<CropState | null>(null);
   const [cropDrag, setCropDrag] = useState<{ handle: Handle; x: number; y: number; start: Frame } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [collage, setCollage] = useState<Collage | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -85,6 +110,12 @@ export default function App() {
     }
   }, [studio, version, viewScale, crop?.layerId]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   const run = useCallback(
     (cmd: Command | Command[] | string) => {
       if (!studio) return false;
@@ -100,6 +131,22 @@ export default function App() {
     },
     [studio],
   );
+
+  // For sliders: every change while dragging folds into one undo step.
+  const runMerging = useCallback(
+    (cmd: Command | Command[], key: string) => {
+      if (!studio) return;
+      try {
+        studio.applyMerging(JSON.stringify(cmd), key);
+        setError(null);
+        setVersion((v) => v + 1);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [studio],
+  );
+  const endMerge = useCallback(() => studio?.endMerge(), [studio]);
 
   const patch = (p: LayerPatch) => layer && run({ op: "update_layer", id: layer.id, patch: p });
   const patchContent = (c: Partial<TextContent> | Partial<ShapeContent>) =>
@@ -117,6 +164,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest("input, textarea, select");
       if (typing) return;
+      if (collage && e.key === "Escape") return setCollage(null);
       if (crop) {
         if (e.key === "Enter") {
           e.preventDefault();
@@ -274,27 +322,36 @@ export default function App() {
       fill: "#3B82F6",
       corner_radius: shape === "rect" ? 24 : 0,
     });
+  // The renderer reads PNG, so convert any image the browser can open, and store it.
+  const importImage = async (file: File, taken: Set<string>) => {
+    const bitmap = await createImageBitmap(file);
+    const c = document.createElement("canvas");
+    c.width = bitmap.width;
+    c.height = bitmap.height;
+    c.getContext("2d")!.drawImage(bitmap, 0, 0);
+    const blob = await new Promise<Blob>((ok, fail) =>
+      c.toBlob((b) => (b ? ok(b) : fail(new Error(`Không đọc được ảnh ${file.name}`))), "image/png"),
+    );
+    // Ids handed out in this batch aren't in the document yet, so skip them by hand.
+    let id = studio.freeAssetId(studio.nextId("image"));
+    for (let n = 2; taken.has(id); n++) id = studio.freeAssetId(`${studio.nextId("image")}-${n}`);
+    taken.add(id);
+    studio.addPngAsset(id, new Uint8Array(await blob.arrayBuffer()));
+    const info = { url: URL.createObjectURL(blob), width: bitmap.width, height: bitmap.height };
+    setAssets((a) => ({ ...a, [id]: info }));
+    return { id, name: file.name, ...info };
+  };
+
   const addImage = async (file: File) => {
     try {
-      // The renderer reads PNG, so convert any image the browser can open.
-      const bitmap = await createImageBitmap(file);
-      const c = document.createElement("canvas");
-      c.width = bitmap.width;
-      c.height = bitmap.height;
-      c.getContext("2d")!.drawImage(bitmap, 0, 0);
-      const blob = await new Promise<Blob>((ok, fail) =>
-        c.toBlob((b) => (b ? ok(b) : fail(new Error("Không đọc được ảnh"))), "image/png"),
-      );
-      const id = studio.freeAssetId(studio.nextId("image"));
-      studio.addPngAsset(id, new Uint8Array(await blob.arrayBuffer()));
-      setAssets((a) => ({ ...a, [id]: { url: URL.createObjectURL(blob), width: bitmap.width, height: bitmap.height } }));
-      const s = Math.min(600 / bitmap.width, 600 / bitmap.height, 1);
+      const img = await importImage(file, new Set());
+      const s = Math.min(600 / img.width, 600 / img.height, 1);
       add({
-        id,
-        name: file.name,
-        frame: center(Math.round(bitmap.width * s), Math.round(bitmap.height * s)),
+        id: img.id,
+        name: img.name,
+        frame: center(Math.round(img.width * s), Math.round(img.height * s)),
         type: "image",
-        asset: id,
+        asset: img.id,
         fit: "contain",
       });
     } catch (e) {
@@ -302,14 +359,105 @@ export default function App() {
     }
   };
 
-  const exportPng = () => {
-    const png = studio.renderPng(1);
-    const url = URL.createObjectURL(new Blob([new Uint8Array(png)], { type: "image/png" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "sgm-studio.png";
-    a.click();
-    URL.revokeObjectURL(url);
+  const collageCommands = (c: Collage, current: SgmDocument): Command[] => {
+    const frames = collageFrames(c.layout, current.width, current.height, c.gap);
+    return c.ids.flatMap((id, i): Command[] => {
+      const l = current.layers.find((x) => x.id === id);
+      if (l?.type !== "image") return [];
+      const content: ImageContent = { ...(contentOf(l) as ImageContent), fit: "cover", corner_radius: c.radius };
+      if (!c.radius) delete content.corner_radius;
+      const visible = i < frames.length;
+      return [{ op: "update_layer", id, patch: { frame: frames[i] ?? l.frame, content, visible } }];
+    });
+  };
+
+  const makeCollage = async () => {
+    const files = (await pickFiles("image/*", true)).slice(0, 9);
+    if (files.length < 2) {
+      if (files.length) setError("Chọn từ 2 đến 9 ảnh để ghép");
+      return;
+    }
+    setBusy(`Đang đọc ${files.length} ảnh…`);
+    try {
+      const taken = new Set<string>();
+      const imgs = [];
+      for (const f of files) imgs.push(await importImage(f, taken));
+      const layout = layoutFor(imgs.length, doc.width, doc.height);
+      const c: Collage = { ids: imgs.map((i) => i.id), layout, gap: 16, radius: 0 };
+      const frames = collageFrames(layout, doc.width, doc.height, c.gap);
+      const ok = run({
+        op: "batch",
+        label: "Ghép ảnh",
+        commands: imgs.map((img, i) => ({
+          op: "add_layer",
+          layer: {
+            id: img.id,
+            name: img.name,
+            frame: frames[i] ?? frames[0],
+            visible: i < frames.length,
+            type: "image",
+            asset: img.id,
+            fit: "cover",
+          },
+        })),
+      });
+      if (ok) {
+        setSelected(null);
+        setCollage(c);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const changeCollage = (next: Collage, merge?: string) => {
+    setCollage(next);
+    const cmd: Command = { op: "batch", label: "Đổi bố cục ghép", commands: collageCommands(next, doc) };
+    if (merge) runMerging(cmd, merge);
+    else run(cmd);
+  };
+
+  const exportPng = async () => {
+    try {
+      const where = await saveBytes(new Uint8Array(studio.renderPng(1)), "sgm-studio.png", "png");
+      if (where) setNotice(`Đã xuất ảnh: ${where}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const saveProject = async () => {
+    try {
+      const where = await saveBytes(new Uint8Array(studio.saveProject()), "thiet-ke.sgm", "sgm");
+      if (where) setNotice(`Đã lưu dự án: ${where}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const openProject = async () => {
+    const [file] = await pickFiles(".sgm,application/zip");
+    if (!file) return;
+    try {
+      const next = Studio.fromProject(new Uint8Array(await file.arrayBuffer()));
+      const infos: Record<string, AssetInfo> = {};
+      for (const id of next.assetIds()) {
+        const png = next.assetPng(id);
+        const [width, height] = next.assetSize(id);
+        if (png) infos[id] = { url: pngUrl(png), width, height };
+      }
+      setCrop(null);
+      setCollage(null);
+      setSelected(null);
+      setAssets(infos);
+      setStudio(next);
+      setVersion((v) => v + 1);
+      setNotice(`Đã mở ${file.name}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const moveBy = (delta: number) => {
@@ -348,7 +496,12 @@ export default function App() {
             }}
           />
         </label>
+        <button onClick={makeCollage} disabled={!!busy}>
+          Ghép ảnh
+        </button>
         <span className="spacer" />
+        <button onClick={openProject}>Mở</button>
+        <button onClick={saveProject}>Lưu</button>
         <button onClick={undo} disabled={!studio.undoLabel()} title={studio.undoLabel() ?? ""}>
           Hoàn tác
         </button>
@@ -442,9 +595,16 @@ export default function App() {
               </button>
             </div>
           </>
+        ) : collage ? (
+          <CollagePanel
+            collage={collage}
+            onChange={changeCollage}
+            onEnd={endMerge}
+            onDone={() => setCollage(null)}
+          />
         ) : layer ? (
           <Properties
-            key={layer.id + version}
+            key={layer.id}
             layer={layer}
             patch={patch}
             patchContent={patchContent}
@@ -453,6 +613,8 @@ export default function App() {
             onCrop={beginCrop}
             onRemoveBackground={cutOutBackground}
             busy={!!busy}
+            patchMerging={(p, key) => runMerging({ op: "update_layer", id: layer.id, patch: p }, key)}
+            endMerge={endMerge}
           />
         ) : (
           <>
@@ -490,6 +652,11 @@ export default function App() {
           <span className="spinner" /> {busy}
         </div>
       )}
+      {notice && (
+        <div className="notice" onClick={() => setNotice(null)}>
+          {notice}
+        </div>
+      )}
       {error && (
         <div className="error" onClick={() => setError(null)}>
           {error}
@@ -517,6 +684,8 @@ function Properties({
   onCrop,
   onRemoveBackground,
   busy,
+  patchMerging,
+  endMerge,
 }: {
   layer: Layer;
   patch: (p: LayerPatch) => unknown;
@@ -526,8 +695,9 @@ function Properties({
   onCrop: () => void;
   onRemoveBackground: () => void;
   busy: boolean;
+  patchMerging: (p: LayerPatch, key: string) => void;
+  endMerge: () => void;
 }) {
-  const [text, setText] = useState(layer.type === "text" ? layer.text : "");
   const num = (v: string, fallback: number) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
   const f = layer.frame;
 
@@ -536,15 +706,10 @@ function Properties({
       <h3>{layer.name || layer.id}</h3>
       {layer.type === "text" && (
         <>
-          <Field label="Nội dung">
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onBlur={() => text !== layer.text && patch({ text })}
-            />
-          </Field>
+          <TextBox key={layer.text} value={layer.text} onCommit={(text) => patch({ text })} />
           <Field label="Cỡ chữ">
             <input
+              key={layer.font_size}
               type="number"
               defaultValue={layer.font_size}
               onBlur={(e) => patchContent({ font_size: num(e.target.value, layer.font_size) })}
@@ -576,15 +741,15 @@ function Properties({
         </>
       )}
       {layer.type === "image" && (
-        <>
-          <div className="row">
-            <button onClick={onCrop}>Cắt ảnh</button>
-            <button onClick={onRemoveBackground} disabled={busy}>
-              Tách nền
-            </button>
-          </div>
-          <p className="hint">Nhấp đúp vào ảnh để cắt. Tách nền chạy ngay trên máy, bấm Hoàn tác để lấy lại ảnh gốc.</p>
-        </>
+        <ImageProperties
+          layer={layer as Layer & ImageContent}
+          patch={patch}
+          patchMerging={patchMerging}
+          endMerge={endMerge}
+          onCrop={onCrop}
+          onRemoveBackground={onRemoveBackground}
+          busy={busy}
+        />
       )}
       {layer.type === "shape" && (
         <>
@@ -594,6 +759,7 @@ function Properties({
           {layer.shape === "rect" && (
             <Field label="Bo góc">
               <input
+                key={layer.corner_radius ?? 0}
                 type="number"
                 min={0}
                 defaultValue={layer.corner_radius ?? 0}
@@ -607,6 +773,7 @@ function Properties({
         {(["x", "y", "w", "h"] as const).map((k) => (
           <Field key={k} label={k.toUpperCase()}>
             <input
+              key={f[k]}
               type="number"
               defaultValue={Math.round(f[k])}
               onBlur={(e) => {
@@ -619,21 +786,21 @@ function Properties({
       </div>
       <Field label="Xoay (độ)">
         <input
+          key={layer.rotation ?? 0}
           type="number"
           defaultValue={layer.rotation ?? 0}
           onBlur={(e) => patch({ rotation: num(e.target.value, layer.rotation ?? 0) })}
         />
       </Field>
-      <Field label={`Độ mờ ${Math.round((layer.opacity ?? 1) * 100)}%`}>
-        <input
-          type="range"
-          min={0}
-          max={100}
-          defaultValue={Math.round((layer.opacity ?? 1) * 100)}
-          onPointerUp={(e) => patch({ opacity: Number((e.target as HTMLInputElement).value) / 100 })}
-          onKeyUp={(e) => patch({ opacity: Number((e.target as HTMLInputElement).value) / 100 })}
-        />
-      </Field>
+      <Slider
+        label="Độ mờ"
+        value={Math.round((layer.opacity ?? 1) * 100)}
+        min={0}
+        max={100}
+        unit="%"
+        onChange={(v) => patchMerging({ opacity: v / 100 }, `opacity:${layer.id}`)}
+        onEnd={endMerge}
+      />
       <div className="row">
         <button onClick={() => moveBy(1)}>Đưa lên</button>
         <button onClick={() => moveBy(-1)}>Đưa xuống</button>
@@ -642,6 +809,261 @@ function Properties({
         </button>
       </div>
     </>
+  );
+}
+
+function ImageProperties({
+  layer,
+  patch,
+  patchMerging,
+  endMerge,
+  onCrop,
+  onRemoveBackground,
+  busy,
+}: {
+  layer: Layer & ImageContent;
+  patch: (p: LayerPatch) => unknown;
+  patchMerging: (p: LayerPatch, key: string) => void;
+  endMerge: () => void;
+  onCrop: () => void;
+  onRemoveBackground: () => void;
+  busy: boolean;
+}) {
+  const content = contentOf(layer) as ImageContent;
+  const withContent = (c: Partial<ImageContent>): ImageContent => {
+    const next: ImageContent = { ...content, ...c };
+    if (next.adjust && !Object.keys(cleanAdjust(next.adjust)).length) delete next.adjust;
+    if (!next.corner_radius) delete next.corner_radius;
+    if (next.mask === "rect") delete next.mask;
+    if (!next.border) delete next.border;
+    return next;
+  };
+  const setAdjust = (key: keyof Adjust, v: number) =>
+    patchMerging(
+      { content: withContent({ adjust: cleanAdjust({ ...content.adjust, [key]: v / 100 }) }) },
+      `adjust:${layer.id}:${key}`,
+    );
+  const mask = content.mask ?? "rect";
+  const border = content.border;
+
+  return (
+    <>
+      <div className="row">
+        <button onClick={onCrop}>Cắt ảnh</button>
+        <button onClick={onRemoveBackground} disabled={busy}>
+          Tách nền
+        </button>
+      </div>
+      <p className="hint">Nhấp đúp vào ảnh để cắt. Tách nền chạy ngay trên máy, bấm Hoàn tác để lấy lại ảnh gốc.</p>
+
+      <h3>Bộ lọc</h3>
+      <div className="row">
+        {FILTERS.map((flt) => (
+          <button
+            key={flt.label}
+            className={sameAdjust(content.adjust, flt.adjust) ? "active" : ""}
+            onClick={() => patch({ content: withContent({ adjust: cleanAdjust(flt.adjust) }) })}
+          >
+            {flt.label}
+          </button>
+        ))}
+      </div>
+      {ADJUSTMENTS.map(({ key, label }) => (
+        <Slider
+          key={key}
+          label={label}
+          value={Math.round((content.adjust?.[key] ?? 0) * 100)}
+          min={-100}
+          max={100}
+          onChange={(v) => setAdjust(key, v)}
+          onEnd={endMerge}
+        />
+      ))}
+
+      <h3>Khung</h3>
+      <div className="row">
+        {MASKS.map((m) => (
+          <button
+            key={m.id}
+            className={mask === m.id ? "active" : ""}
+            onClick={() => patch({ content: withContent({ mask: m.id }) })}
+          >
+            {m.label}
+          </button>
+        ))}
+      </div>
+      {mask === "rect" && (
+        <Slider
+          label="Bo góc"
+          value={Math.round(content.corner_radius ?? 0)}
+          min={0}
+          max={Math.round(Math.min(layer.frame.w, layer.frame.h) / 2)}
+          unit=" px"
+          onChange={(v) => patchMerging({ content: withContent({ corner_radius: v }) }, `radius:${layer.id}`)}
+          onEnd={endMerge}
+        />
+      )}
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!border}
+          onChange={(e) =>
+            patch({ content: withContent({ border: e.target.checked ? { color: "#FFFFFF", width: 8 } : undefined }) })
+          }
+        />
+        Viền
+      </label>
+      {border && (
+        <>
+          <Field label="Màu viền">
+            <input
+              type="color"
+              value={border.color.slice(0, 7)}
+              onChange={(e) => patch({ content: withContent({ border: { ...border, color: e.target.value.toUpperCase() } }) })}
+            />
+          </Field>
+          <Slider
+            label="Độ dày viền"
+            value={Math.round(border.width)}
+            min={1}
+            max={60}
+            unit=" px"
+            onChange={(v) => patchMerging({ content: withContent({ border: { ...border, width: v } }) }, `border:${layer.id}`)}
+            onEnd={endMerge}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+function CollagePanel({
+  collage,
+  onChange,
+  onEnd,
+  onDone,
+}: {
+  collage: Collage;
+  onChange: (c: Collage, merge?: string) => void;
+  onEnd: () => void;
+  onDone: () => void;
+}) {
+  return (
+    <>
+      <h3>Ghép ảnh</h3>
+      <p className="hint">
+        {collage.ids.length} ảnh. Chọn bố cục, khoảng cách và bo góc. Ảnh thừa so với bố cục sẽ được ẩn, bật lại ở bảng
+        Layer.
+      </p>
+      <div className="row">
+        {LAYOUTS.map((l) => (
+          <button
+            key={l.id}
+            className={collage.layout === l.id ? "active" : ""}
+            onClick={() => onChange({ ...collage, layout: l.id })}
+          >
+            {l.label}
+          </button>
+        ))}
+      </div>
+      <Slider
+        label="Khoảng cách"
+        value={collage.gap}
+        min={0}
+        max={80}
+        unit=" px"
+        onChange={(gap) => onChange({ ...collage, gap }, "collage:gap")}
+        onEnd={onEnd}
+      />
+      <Slider
+        label="Bo góc"
+        value={collage.radius}
+        min={0}
+        max={120}
+        unit=" px"
+        onChange={(radius) => onChange({ ...collage, radius }, "collage:radius")}
+        onEnd={onEnd}
+      />
+      <p className="hint">Muốn đổi màu khe hở thì đổi màu nền khung. Bấm vào từng ảnh sau khi xong để thêm bộ lọc.</p>
+      <button className="primary" onClick={onDone}>
+        Xong
+      </button>
+    </>
+  );
+}
+
+/** A range slider that sends at most one change per frame and reports when the drag ends. */
+function Slider({
+  label,
+  value,
+  min,
+  max,
+  unit = "",
+  onChange,
+  onEnd,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  unit?: string;
+  onChange: (v: number) => void;
+  onEnd: () => void;
+}) {
+  const [local, setLocal] = useState<number | null>(null);
+  const pending = useRef<number | null>(null);
+  const frame = useRef(0);
+  const shown = local ?? value;
+  const send = (v: number) => {
+    setLocal(v);
+    pending.current = v;
+    if (!frame.current)
+      frame.current = requestAnimationFrame(() => {
+        frame.current = 0;
+        if (pending.current !== null) onChange(pending.current);
+        pending.current = null;
+      });
+  };
+  const end = () => {
+    if (frame.current) {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      if (pending.current !== null) onChange(pending.current);
+      pending.current = null;
+    }
+    setLocal(null);
+    onEnd();
+  };
+  return (
+    <label className="field">
+      <span>
+        {label} <b>{shown > 0 && min < 0 ? `+${shown}` : shown}{unit}</b>
+      </span>
+      <input
+        type="range"
+        min={min}
+        max={Math.max(min + 1, max)}
+        value={shown}
+        onChange={(e) => send(Number(e.target.value))}
+        onPointerUp={end}
+        onKeyUp={end}
+        onBlur={() => local !== null && end()}
+        onDoubleClick={() => {
+          const reset = min < 0 ? 0 : value;
+          onChange(reset);
+          onEnd();
+        }}
+      />
+    </label>
+  );
+}
+
+function TextBox({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  return (
+    <Field label="Nội dung">
+      <textarea value={text} onChange={(e) => setText(e.target.value)} onBlur={() => text !== value && onCommit(text)} />
+    </Field>
   );
 }
 

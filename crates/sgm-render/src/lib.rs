@@ -6,13 +6,15 @@
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use sgm_core::{
-    Color, Content, Crop, Document, FontWeight, Image, ImageFit, Layer, Shape, ShapeKind, Text,
-    TextAlign,
+    Adjust, Color, Content, Crop, Document, FontWeight, Image, ImageFit, ImageMask, Layer, Shape,
+    ShapeKind, Text, TextAlign,
 };
 use std::collections::HashMap;
 use tiny_skia::{
     FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke as SkStroke, Transform,
 };
+
+pub mod project;
 
 /// Family name inside the bundled font files.
 pub const DEFAULT_FAMILY: &str = "Be Vietnam Pro";
@@ -35,6 +37,8 @@ pub struct Renderer {
     fonts: FontSystem,
     glyphs: SwashCache,
     assets: HashMap<String, Pixmap>,
+    /// Cropped and colour-adjusted images, so a re-render doesn't redo the work.
+    prepared: HashMap<String, Pixmap>,
 }
 
 impl Default for Renderer {
@@ -55,6 +59,7 @@ impl Renderer {
             fonts: FontSystem::new_with_locale_and_db("vi-VN".to_string(), db),
             glyphs: SwashCache::new(),
             assets: HashMap::new(),
+            prepared: HashMap::new(),
         }
     }
 
@@ -67,8 +72,21 @@ impl Renderer {
     pub fn add_png_asset(&mut self, id: &str, png: &[u8]) -> Result<(), RenderError> {
         let pixmap =
             Pixmap::decode_png(png).map_err(|e| RenderError::BadImage(id.into(), e.to_string()))?;
-        self.assets.insert(id.to_string(), pixmap);
+        self.insert_asset(id, pixmap);
         Ok(())
+    }
+
+    fn insert_asset(&mut self, id: &str, pixmap: Pixmap) {
+        let prefix = format!("{id}|");
+        self.prepared.retain(|k, _| !k.starts_with(&prefix));
+        self.assets.insert(id.to_string(), pixmap);
+    }
+
+    /// Every stored image id.
+    pub fn asset_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.assets.keys().cloned().collect();
+        ids.sort();
+        ids
     }
 
     pub fn has_asset(&self, id: &str) -> bool {
@@ -102,7 +120,7 @@ impl Renderer {
         for (dst, px) in pixmap.pixels_mut().iter_mut().zip(rgba.as_chunks::<4>().0) {
             *dst = tiny_skia::ColorU8::from_rgba(px[0], px[1], px[2], px[3]).premultiply();
         }
-        self.assets.insert(id.to_string(), pixmap);
+        self.insert_asset(id, pixmap);
         Ok(())
     }
 
@@ -156,7 +174,7 @@ impl Renderer {
                     self.draw_text(&mut local, &mut buffer, color);
                 }
             }
-            Content::Image(i) => self.draw_image(&mut local, i),
+            Content::Image(i) => self.draw_image(&mut local, i, scale),
         }
         let cx = (f.x + f.w / 2.0) * scale;
         let cy = (f.y + f.h / 2.0) * scale;
@@ -217,38 +235,11 @@ impl Renderer {
         });
     }
 
-    fn draw_image(&mut self, target: &mut Pixmap, img: &Image) {
+    fn draw_image(&mut self, target: &mut Pixmap, img: &Image, scale: f32) {
         let (tw, th) = (target.width() as f32, target.height() as f32);
-        let Some(full) = self.assets.get(&img.asset) else {
+        let Some(src) = self.prepared_image(img) else {
             draw_missing(target);
             return;
-        };
-        let cropped;
-        let src = match img.crop {
-            Some(c) if c != Crop::FULL => {
-                let (fw, fh) = (full.width() as f32, full.height() as f32);
-                let x = (c.x * fw).round().clamp(0.0, fw - 1.0);
-                let y = (c.y * fh).round().clamp(0.0, fh - 1.0);
-                let w = (c.w * fw).round().clamp(1.0, fw - x);
-                let h = (c.h * fh).round().clamp(1.0, fh - y);
-                let Some(rect) =
-                    tiny_skia::IntRect::from_xywh(x as i32, y as i32, w as u32, h as u32)
-                else {
-                    draw_missing(target);
-                    return;
-                };
-                match full.clone_rect(rect) {
-                    Some(p) => {
-                        cropped = p;
-                        &cropped
-                    }
-                    None => {
-                        draw_missing(target);
-                        return;
-                    }
-                }
-            }
-            _ => full,
         };
         let (sw, sh) = (src.width() as f32, src.height() as f32);
         let (sx, sy) = match img.fit {
@@ -276,6 +267,177 @@ impl Renderer {
             Transform::from_row(sx, 0.0, 0.0, sy, tx, ty),
             None,
         );
+
+        // Cut to the frame shape, then draw its border.
+        let shaped = img.mask != ImageMask::Rect || img.corner_radius > 0.0;
+        let border_w = img.border.map(|b| b.width * scale).unwrap_or(0.0);
+        if !shaped && border_w <= 0.0 {
+            return;
+        }
+        let Some(full) = Rect::from_xywh(0.0, 0.0, tw, th) else {
+            return;
+        };
+        if shaped {
+            if let Some(path) = mask_path(img.mask, full, img.corner_radius * scale) {
+                if let Some(mut mask) = tiny_skia::Mask::new(target.width(), target.height()) {
+                    mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+                    target.apply_mask(&mask);
+                }
+            }
+        }
+        if let Some(b) = img.border.filter(|_| border_w > 0.0) {
+            let inset = border_w / 2.0;
+            let Some(r) = Rect::from_xywh(
+                inset,
+                inset,
+                (tw - border_w).max(1.0),
+                (th - border_w).max(1.0),
+            ) else {
+                return;
+            };
+            let radius = (img.corner_radius * scale - inset).max(0.0);
+            if let Some(path) = mask_path(img.mask, r, radius) {
+                let mut paint = Paint {
+                    anti_alias: true,
+                    ..Paint::default()
+                };
+                paint.set_color(sk_color(b.color));
+                let stroke = SkStroke {
+                    width: border_w,
+                    line_join: tiny_skia::LineJoin::Round,
+                    ..SkStroke::default()
+                };
+                target.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+    }
+
+    /// The source image with crop and colour adjustments applied, cached between renders.
+    fn prepared_image(&mut self, img: &Image) -> Option<Pixmap> {
+        let crop = img.crop.filter(|c| *c != Crop::FULL);
+        let key = format!(
+            "{}|{:?}|{:?}",
+            img.asset,
+            crop.map(|c| [c.x, c.y, c.w, c.h].map(f32::to_bits)),
+            [
+                img.adjust.brightness,
+                img.adjust.contrast,
+                img.adjust.saturation,
+                img.adjust.warmth
+            ]
+            .map(f32::to_bits)
+        );
+        if let Some(p) = self.prepared.get(&key) {
+            return Some(p.clone());
+        }
+        let full = self.assets.get(&img.asset)?;
+        let mut out = match crop {
+            Some(c) => {
+                let (fw, fh) = (full.width() as f32, full.height() as f32);
+                let x = (c.x * fw).round().clamp(0.0, fw - 1.0);
+                let y = (c.y * fh).round().clamp(0.0, fh - 1.0);
+                let w = (c.w * fw).round().clamp(1.0, fw - x);
+                let h = (c.h * fh).round().clamp(1.0, fh - y);
+                let rect = tiny_skia::IntRect::from_xywh(x as i32, y as i32, w as u32, h as u32)?;
+                full.clone_rect(rect)?
+            }
+            None => full.clone(),
+        };
+        if !img.adjust.is_neutral() {
+            adjust_colors(&mut out, &img.adjust);
+        }
+        if self.prepared.len() >= 24 {
+            self.prepared.clear();
+        }
+        self.prepared.insert(key, out.clone());
+        Some(out)
+    }
+}
+
+/// Brightness, contrast, saturation and warmth on straight colour, then premultiplied again.
+fn adjust_colors(p: &mut Pixmap, a: &Adjust) {
+    let contrast = 1.0 + a.contrast;
+    let saturation = 1.0 + a.saturation;
+    let lift = a.brightness * 0.35;
+    let warm = [a.warmth * 0.08, a.warmth * 0.02, -a.warmth * 0.08];
+    for px in p.pixels_mut() {
+        let c = px.demultiply();
+        if c.alpha() == 0 {
+            continue;
+        }
+        let mut rgb = [c.red(), c.green(), c.blue()].map(|v| v as f32 / 255.0);
+        for (v, w) in rgb.iter_mut().zip(warm) {
+            *v = (*v + lift + w - 0.5) * contrast + 0.5;
+        }
+        let lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        let out =
+            rgb.map(|v| ((lum + (v - lum) * saturation).clamp(0.0, 1.0) * 255.0).round() as u8);
+        *px = tiny_skia::ColorU8::from_rgba(out[0], out[1], out[2], c.alpha()).premultiply();
+    }
+}
+
+/// Outline of a frame shape filling `r`.
+fn mask_path(mask: ImageMask, r: Rect, radius: f32) -> Option<tiny_skia::Path> {
+    let polygon = |pts: &[(f32, f32)]| {
+        // Points are in a unit box; stretch them to fill `r`.
+        let (min_x, max_x) = pts
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let (min_y, max_y) = pts
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+        let map = |p: &(f32, f32)| {
+            (
+                r.left() + (p.0 - min_x) / (max_x - min_x) * r.width(),
+                r.top() + (p.1 - min_y) / (max_y - min_y) * r.height(),
+            )
+        };
+        let mut pb = PathBuilder::new();
+        let first = map(&pts[0]);
+        pb.move_to(first.0, first.1);
+        for p in &pts[1..] {
+            let (x, y) = map(p);
+            pb.line_to(x, y);
+        }
+        pb.close();
+        pb.finish()
+    };
+    match mask {
+        ImageMask::Rect => rounded_rect(r, radius),
+        ImageMask::Ellipse => PathBuilder::from_oval(r),
+        ImageMask::Heart => {
+            let pts: Vec<(f32, f32)> = (0..120)
+                .map(|i| {
+                    let t = i as f32 / 120.0 * std::f32::consts::TAU;
+                    let x = 16.0 * t.sin().powi(3);
+                    let y = 13.0 * t.cos()
+                        - 5.0 * (2.0 * t).cos()
+                        - 2.0 * (3.0 * t).cos()
+                        - (4.0 * t).cos();
+                    (x, -y)
+                })
+                .collect();
+            polygon(&pts)
+        }
+        ImageMask::Star => {
+            let pts: Vec<(f32, f32)> = (0..10)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                    let rad = if i % 2 == 0 { 1.0 } else { 0.45 };
+                    (rad * a.cos(), rad * a.sin())
+                })
+                .collect();
+            polygon(&pts)
+        }
+        ImageMask::Hexagon => {
+            let pts: Vec<(f32, f32)> = (0..6)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 3.0;
+                    (a.cos(), a.sin())
+                })
+                .collect();
+            polygon(&pts)
+        }
     }
 }
 
@@ -456,9 +618,9 @@ mod tests {
             "i",
             Frame::new(0.0, 0.0, 40.0, 40.0),
             Content::Image(Image {
-                asset: "pic".into(),
                 fit: ImageFit::Fill,
                 crop: Some(Crop::new(0.5, 0.0, 0.5, 1.0)),
+                ..Image::new("pic")
             }),
         ));
         let p = r.render(&d, 1.0).unwrap();
@@ -473,15 +635,137 @@ mod tests {
         assert_eq!(r.asset_rgba("pic").unwrap().2, rgba);
     }
 
+    fn grey_photo(r: &mut Renderer) {
+        let rgba: Vec<u8> = std::iter::repeat_n([128u8, 128, 128, 255], 50 * 50)
+            .flatten()
+            .collect();
+        r.add_rgba_asset("grey", 50, 50, &rgba).unwrap();
+    }
+
+    fn photo_doc(img: Image) -> Document {
+        let mut d = Document::new(100, 100);
+        d.background = Color::rgb(0, 255, 0);
+        d.layers.push(Layer::new(
+            "i",
+            Frame::new(0.0, 0.0, 100.0, 100.0),
+            Content::Image(img),
+        ));
+        d
+    }
+
+    #[test]
+    fn frame_shapes_cut_the_image() {
+        let mut r = Renderer::new();
+        grey_photo(&mut r);
+        for mask in [
+            ImageMask::Ellipse,
+            ImageMask::Heart,
+            ImageMask::Star,
+            ImageMask::Hexagon,
+        ] {
+            let p = r
+                .render(
+                    &photo_doc(Image {
+                        mask,
+                        ..Image::new("grey")
+                    }),
+                    1.0,
+                )
+                .unwrap();
+            let corner = p.pixel(1, 1).unwrap();
+            assert_eq!(corner.green(), 255, "{mask:?}: corner shows the background");
+            let centre = p.pixel(50, 55).unwrap();
+            assert_eq!(centre.green(), 128, "{mask:?}: centre shows the photo");
+        }
+        // Rounded rectangle: the very corner is cut, the edge middle is not.
+        let p = r
+            .render(
+                &photo_doc(Image {
+                    corner_radius: 30.0,
+                    ..Image::new("grey")
+                }),
+                1.0,
+            )
+            .unwrap();
+        assert_eq!(p.pixel(1, 1).unwrap().green(), 255);
+        assert_eq!(p.pixel(50, 1).unwrap().green(), 128);
+    }
+
+    #[test]
+    fn border_draws_around_the_shape() {
+        let mut r = Renderer::new();
+        grey_photo(&mut r);
+        let p = r
+            .render(
+                &photo_doc(Image {
+                    mask: ImageMask::Ellipse,
+                    border: Some(sgm_core::Stroke {
+                        color: Color::rgb(255, 0, 0),
+                        width: 8.0,
+                    }),
+                    ..Image::new("grey")
+                }),
+                1.0,
+            )
+            .unwrap();
+        let edge = p.pixel(50, 3).unwrap();
+        assert!(
+            edge.red() > 200 && edge.green() < 60,
+            "top of the circle is red"
+        );
+    }
+
+    #[test]
+    fn colour_adjustments_change_pixels() {
+        let mut r = Renderer::new();
+        grey_photo(&mut r);
+        let px = |r: &mut Renderer, adjust: Adjust| {
+            let p = r
+                .render(
+                    &photo_doc(Image {
+                        adjust,
+                        ..Image::new("grey")
+                    }),
+                    1.0,
+                )
+                .unwrap();
+            let c = p.pixel(50, 50).unwrap();
+            (c.red(), c.green(), c.blue())
+        };
+        assert_eq!(px(&mut r, Adjust::default()), (128, 128, 128));
+        let dark = px(
+            &mut r,
+            Adjust {
+                brightness: -0.5,
+                ..Adjust::default()
+            },
+        );
+        assert!(dark.0 < 100, "darker: {dark:?}");
+        let warm = px(
+            &mut r,
+            Adjust {
+                warmth: 1.0,
+                ..Adjust::default()
+            },
+        );
+        assert!(warm.0 > warm.2 + 20, "warmer is redder: {warm:?}");
+        // Replacing the photo drops cached versions of it.
+        let white: Vec<u8> = std::iter::repeat_n([255u8, 255, 255, 255], 4)
+            .flatten()
+            .collect();
+        r.add_rgba_asset("grey", 2, 2, &white).unwrap();
+        assert_eq!(px(&mut r, Adjust::default()), (255, 255, 255));
+    }
+
     #[test]
     fn missing_image_draws_placeholder() {
         let img = Layer::new(
             "i",
             Frame::new(0.0, 0.0, 50.0, 50.0),
             Content::Image(Image {
-                asset: "nope".into(),
                 fit: ImageFit::Cover,
                 crop: None,
+                ..Image::new("nope")
             }),
         );
         let p = Renderer::new().render(&doc_with(img), 1.0).unwrap();

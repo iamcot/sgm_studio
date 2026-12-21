@@ -28,6 +28,31 @@ const rgba = studio.renderRgba(0.5);
 assert.equal(rgba.length, 540 * 540 * 4);
 const png = studio.renderPng(1);
 assert.deepEqual([...png.slice(1, 4)], [0x50, 0x4e, 0x47]); // "PNG"
+// Slider drags: many changes with one merge key are one undo step.
+const id = studio.nextId("pic");
+studio.apply(JSON.stringify({ op: "add_layer", layer: { id, frame: { x: 0, y: 0, w: 300, h: 300 }, type: "image", asset: "product" } }));
+const withPic = studio.documentJson();
+for (const b of [0.1, 0.2, 0.3]) {
+  studio.applyMerging(
+    JSON.stringify({ op: "update_layer", id, patch: { content: { type: "image", asset: "product", adjust: { brightness: b }, mask: "heart", border: { color: "#FFFFFF", width: 6 } } } }),
+    "adjust:brightness",
+  );
+}
+studio.endMerge();
+assert.match(studio.documentJson(), /"brightness": 0\.3/);
+assert.ok(studio.undo());
+assert.equal(studio.documentJson(), withPic);
+assert.ok(studio.redo());
+
+// Save to a .sgm project and open it again: same document, same pixels.
+const project = studio.saveProject();
+assert.deepEqual([...project.slice(0, 2)], [0x50, 0x4b]); // zip
+const reopened = Studio.fromProject(project);
+assert.equal(reopened.documentJson(), studio.documentJson());
+assert.deepEqual(reopened.assetIds(), ["product"]);
+assert.deepEqual(reopened.renderPng(0.5), studio.renderPng(0.5));
+assert.throws(() => Studio.fromProject(new Uint8Array([1, 2, 3])));
+
 const out = process.argv[2];
 if (out) writeFileSync(out, png);
 console.log(`wasm smoke test passed (${png.length} byte PNG)`);

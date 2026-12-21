@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "width": 1200,
+  "height": 628,
+  "background": "#FFF7ED",
+  "layers": [
+    {
+      "id": "title",
+      "name": "Tiêu đề",
+      "frame": { "x": 40, "y": 28, "w": 1120, "h": 80 },
+      "type": "text",
+      "text": "Khung hình dạng và bộ lọc",
+      "font_size": 56,
+      "color": "#9A3412",
+      "weight": "extra_bold",
+      "align": "center",
+      "line_height": 1.25
+    },
+    {
+      "id": "round",
+      "name": "Bo góc, tươi",
+      "frame": { "x": 40, "y": 150, "w": 260, "h": 260 },
+      "type": "image",
+      "asset": "product",
+      "fit": "cover",
+      "adjust": { "brightness": 0.05, "contrast": 0.15, "saturation": 0.35 },
+      "corner_radius": 40,
+      "border": { "color": "#FB923C", "width": 8 }
+    },
+    {
+      "id": "circle",
+      "name": "Tròn, ấm",
+      "frame": { "x": 330, "y": 150, "w": 260, "h": 260 },
+      "type": "image",
+      "asset": "product",
+      "fit": "cover",
+      "adjust": { "warmth": 0.45, "saturation": 0.1, "brightness": 0.03 },
+      "mask": "ellipse",
+      "border": { "color": "#FFFFFF", "width": 10 }
+    },
+    {
+      "id": "heart",
+      "name": "Tim, đen trắng",
+      "frame": { "x": 620, "y": 150, "w": 260, "h": 260 },
+      "type": "image",
+      "asset": "product",
+      "fit": "cover",
+      "adjust": { "saturation": -1, "contrast": 0.2 },
+      "mask": "heart",
+      "border": { "color": "#E11D48", "width": 6 }
+    },
+    {
+      "id": "star",
+      "name": "Sao, lạnh",
+      "frame": { "x": 910, "y": 150, "w": 260, "h": 260 },
+      "type": "image",
+      "asset": "product",
+      "fit": "cover",
+      "adjust": { "warmth": -0.45, "contrast": 0.05 },
+      "mask": "star"
+    },
+    {
+      "id": "caption",
+      "name": "Chú thích",
+      "frame": { "x": 40, "y": 470, "w": 1120, "h": 60 },
+      "type": "text",
+      "text": "Bo góc · Tròn · Tim · Sao. Tất cả vẽ bằng lõi Rust, giống nhau trên mọi máy.",
+      "font_size": 30,
+      "color": "#431407",
+      "align": "center",
+      "line_height": 1.3
+    }
+  ]
+}
