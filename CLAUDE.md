@@ -6,7 +6,11 @@
   new features add commands (with an inverse) plus tests in `crates/sgm-core/tests`.
 - Renders must stay deterministic: only bundled fonts, no system fonts.
 - Checks before pushing: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test`, `npm run build:web`, `node scripts/smoke-wasm.mjs`.
+  `cargo test`, `npm run wasm`, `node scripts/smoke-wasm.mjs`, `node scripts/smoke-wasm-ai.mjs`,
+  `node scripts/test-crop.mjs`, `npm run typecheck -w apps/web`.
+- AI runs on the device in `sgm-ai` (tract, pure Rust). Its WebAssembly module `sgm-ai-wasm`
+  is large, so the web app loads it lazily in a worker (`apps/web/src/ai.ts`); never import it
+  from the main bundle.
 - `apps/desktop/src-tauri` is a workspace member but not a default member (needs WebView libs);
   build it with `cargo build -p sgm-desktop` or `npm run desktop`.
 - UI text is Vietnamese.

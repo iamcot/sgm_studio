@@ -2,6 +2,7 @@
 //!
 //!   sgm render <doc.json> -o out.png [--scale 1.0] [--asset id=file.png]...
 //!   sgm apply  <doc.json> <commands.json> -o out.json
+//!   sgm remove-bg <photo.png> -o out.png
 //!
 //! `apply` runs the same commands the app and the AI assistant send, so it doubles as a test
 //! harness and as the first step towards the MCP server.
@@ -23,7 +24,10 @@ fn main() -> ExitCode {
 
 const USAGE: &str = "usage:
   sgm render <doc.json> -o out.png [--scale 1.0] [--asset id=file.png]...
-  sgm apply  <doc.json> <commands.json> -o out.json";
+  sgm apply  <doc.json> <commands.json> -o out.json
+  sgm remove-bg <photo.png> -o out.png";
+
+const BG_MODEL: &[u8] = include_bytes!("../../../assets/models/u2netp.onnx");
 
 fn run(args: Vec<String>) -> Result<(), String> {
     let mut it = args.into_iter();
@@ -84,6 +88,27 @@ fn run(args: Vec<String>) -> Result<(), String> {
             editor.apply(&command).map_err(|e| e.to_string())?;
             std::fs::write(&out, editor.document().to_json_pretty())
                 .map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("wrote {}", out.display());
+            Ok(())
+        }
+        "remove-bg" => {
+            let [photo] = positional.as_slice() else {
+                return Err(USAGE.into());
+            };
+            let png = std::fs::read(photo).map_err(|e| format!("{photo}: {e}"))?;
+            let mut store = Renderer::new();
+            store
+                .add_png_asset("photo", &png)
+                .map_err(|e| e.to_string())?;
+            let (w, h, rgba) = store.asset_rgba("photo").expect("just added");
+            let remover =
+                sgm_ai::BackgroundRemover::from_onnx(BG_MODEL).map_err(|e| e.to_string())?;
+            let cut = remover.remove(w, h, &rgba).map_err(|e| e.to_string())?;
+            store
+                .add_rgba_asset("cut", w, h, &cut)
+                .map_err(|e| e.to_string())?;
+            let out_png = store.asset_png("cut").ok_or("could not encode PNG")?;
+            std::fs::write(&out, out_png).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("wrote {}", out.display());
             Ok(())
         }

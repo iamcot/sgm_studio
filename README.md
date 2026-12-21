@@ -20,7 +20,10 @@ Cả hai ảnh do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong
 - [x] Bản WebAssembly (`sgm-wasm`): ảnh render trong trình duyệt **giống từng byte** với bản chạy native.
 - [x] Editor web (`apps/web`): thêm chữ, hình, ảnh; kéo thả; sửa thuộc tính; layer; undo; xuất PNG; ô "Lệnh" để thử đúng lệnh mà AI sẽ gửi.
 - [x] Vỏ desktop Tauri 2 (`apps/desktop`): chạy chung editor web; CI đóng bộ cài cho Windows và macOS.
-- [ ] Chế độ Cuộn (video), AI sinh bố cục, tách nền, MCP server: xem lộ trình trong tài liệu plan.
+- [x] Cắt ảnh (crop): khung cắt kéo góc, cạnh, dời vị trí, chọn tỉ lệ 1:1, 4:5, 3:4, 16:9, 9:16; một bước undo.
+- [x] Tách nền ngay trên máy (`sgm-ai`): model u2netp 4,6 MB chạy bằng tract (Rust thuần), không gửi ảnh đi đâu; một bước undo.
+- [ ] Cọ sửa mép sau khi tách nền, ghép ảnh, sticker, frame, bộ lọc màu.
+- [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
 
@@ -28,13 +31,16 @@ Cả hai ảnh do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong
 crates/
   sgm-core     mô hình tài liệu, hệ lệnh, undo (không phụ thuộc nền tảng)
   sgm-render   vẽ tài liệu ra pixel / PNG
-  sgm-cli      lệnh `sgm render` và `sgm apply`
-  sgm-wasm     cầu nối WebAssembly cho giao diện
+  sgm-ai       AI chạy trên máy (tách nền), Rust thuần, chạy cả native lẫn WebAssembly
+  sgm-cli      lệnh `sgm render`, `sgm apply`, `sgm remove-bg`
+  sgm-wasm     cầu nối WebAssembly cho giao diện (tải ngay khi mở app)
+  sgm-ai-wasm  cầu nối WebAssembly cho AI (chỉ tải khi bấm Tách nền)
 apps/
   web          editor React + Vite, chạy lõi qua WebAssembly
   desktop      vỏ Tauri 2 cho Windows và macOS, dùng lại apps/web
 examples/      banner mẫu, lệnh mẫu kiểu AI, logo Σ tạm
 assets/fonts/  Be Vietnam Pro (SIL Open Font License)
+assets/models/ u2netp.onnx cho tách nền (Apache-2.0), xem assets/models/README.md
 ```
 
 ## Tải bản dựng sẵn
@@ -83,6 +89,8 @@ npm run desktop          # mở app desktop ở chế độ dev, sửa code là 
 | `npm run build:web` | Build bản web tĩnh vào `apps/web/dist` |
 | `cargo test` | Chạy test của lõi và bộ vẽ |
 | `node scripts/smoke-wasm.mjs` | Thử nhanh bản WebAssembly (cần chạy `npm run wasm` trước) |
+| `node scripts/smoke-wasm-ai.mjs` | Thử tách nền trong bản WebAssembly |
+| `node scripts/test-crop.mjs` | Test phần tính toán khung cắt của giao diện |
 
 Lần build Rust đầu tiên hơi lâu, các lần sau nhanh. App tự build trên máy mình thì không bị cảnh báo
 "chưa ký" như bản tải từ CI.
@@ -92,6 +100,7 @@ Dùng lõi từ dòng lệnh:
 ```
 cargo run -p sgm-cli -- render examples/banner-sale.json -o banner.png --asset product=examples/product-car.png
 cargo run -p sgm-cli -- apply examples/banner-sale.json examples/ai-edit.json -o edited.json
+cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
 ```
 
 ## Thử gì trong bản này
@@ -101,12 +110,19 @@ cargo run -p sgm-cli -- apply examples/banner-sale.json examples/ai-edit.json -o
 3. Thêm chữ, hình chữ nhật, hình tròn, ảnh từ máy.
 4. Ô **Lệnh** có sẵn đoạn JSON giống lệnh AI sẽ gửi. Bấm **Áp dụng**: banner đổi thành "Sale cuối năm",
    giá 149k. Bấm Ctrl+Z (Mac: Cmd+Z) một lần là quay về như cũ.
-5. Bấm **Xuất PNG**.
+5. Bấm **Thêm ảnh**, chọn một ảnh sản phẩm. Bấm **Cắt ảnh** (hoặc nhấp đúp vào ảnh), kéo góc,
+   thử các tỉ lệ, Enter để xong. Ctrl+Z (Cmd+Z) để quay lại ảnh chưa cắt.
+6. Với ảnh đó, bấm **Tách nền**. Lần đầu app tải model khoảng 5 MB, sau đó mỗi ảnh mất vài giây.
+   Ctrl+Z (Cmd+Z) để lấy lại ảnh gốc.
+7. Bấm **Xuất PNG**.
 
 Giới hạn đã biết:
 
 - Nút **Xuất PNG** chạy chắc chắn ở bản web. Trong app desktop chưa nối lệnh lưu file riêng, nên có thể chưa lưu ra được.
-- Chưa có chế độ Cuộn (video), AI sinh bố cục, tách nền, MCP server.
+- Tách nền dùng model nhỏ u2netp: hợp ảnh sản phẩm một vật rõ ràng, mép tóc hay vật mảnh chưa đẹp.
+  Chưa có cọ sửa mép; model lớn hơn để sau.
+- Ảnh đã cắt, đã tách nền và ảnh thêm vào chỉ nằm trong bộ nhớ, chưa lưu được dự án ra file.
+- Chưa có chế độ Cuộn (video), AI sinh bố cục, MCP server.
 - Logo Σ là bản tạm, ráp bằng hình khối.
 
 ## Định dạng lệnh

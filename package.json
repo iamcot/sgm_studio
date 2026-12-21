@@ -1,12 +1,16 @@
 {
   "name": "sgm-studio",
   "private": true,
-  "workspaces": ["apps/web", "apps/desktop"],
+  "workspaces": [
+    "apps/web",
+    "apps/desktop"
+  ],
   "scripts": {
     "wasm": "node scripts/build-wasm.mjs",
     "dev": "npm run wasm && npm run dev -w apps/web",
-    "build:web": "npm run wasm && npm run build -w apps/web",
+    "build:web": "npm run wasm:small && npm run build -w apps/web",
     "desktop": "npm run wasm && npm run tauri -w apps/desktop -- dev",
-    "build:desktop": "npm run wasm && npm run tauri -w apps/desktop -- build"
+    "build:desktop": "npm run wasm:small && npm run tauri -w apps/desktop -- build",
+    "wasm:small": "node scripts/build-wasm.mjs --small"
   }
 }

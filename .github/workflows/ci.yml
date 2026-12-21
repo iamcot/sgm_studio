@@ -95,8 +95,12 @@ jobs:
       - run: npm ci
       - run: npm run build:web
       - run: npm run typecheck -w apps/web
-      - name: Smoke test the WebAssembly build
-        run: node scripts/smoke-wasm.mjs edited-wasm.png
+      - name: Smoke test the WebAssembly builds
+        run: |
+          node scripts/smoke-wasm.mjs edited-wasm.png
+          node scripts/smoke-wasm-ai.mjs
+      - name: Crop geometry tests
+        run: node scripts/test-crop.mjs
       - name: Size report
         run: |
           {

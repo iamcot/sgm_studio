@@ -1,0 +1,4 @@
+# WebAssembly SIMD: supported by every current browser, WebView2 and Safari 16.4+.
+# It makes the on-device AI several times faster.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128"]

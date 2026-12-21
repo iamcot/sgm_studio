@@ -30,7 +30,15 @@ export type ShapeContent = {
   stroke?: { color: string; width: number };
 };
 
-export type ImageContent = { type: "image"; asset: string; fit?: "cover" | "contain" | "fill" };
+/** Part of an image to show, as fractions (0 to 1) of its width and height. */
+export type Crop = { x: number; y: number; w: number; h: number };
+
+export type ImageContent = {
+  type: "image";
+  asset: string;
+  fit?: "cover" | "contain" | "fill";
+  crop?: Crop;
+};
 
 export type Layer = LayerBase & (TextContent | ShapeContent | ImageContent);
 

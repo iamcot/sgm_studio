@@ -213,6 +213,13 @@ impl Layer {
                 if i.asset.trim().is_empty() {
                     return bad("image asset must not be empty");
                 }
+                if let Some(c) = &i.crop {
+                    if !c.is_valid() {
+                        return bad(
+                            "crop must lie inside the image (fractions 0 to 1, size above 0)",
+                        );
+                    }
+                }
             }
         }
         Ok(())
@@ -291,6 +298,45 @@ pub struct Image {
     pub asset: String,
     #[serde(default)]
     pub fit: ImageFit,
+    /// Part of the source image to show, as fractions of its width and height.
+    /// `None` shows the whole image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<Crop>,
+}
+
+/// A rectangle inside an image, in fractions (0 to 1) of the image's width and height.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Crop {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Crop {
+    pub const FULL: Crop = Crop {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    };
+
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        const EPS: f32 = 1e-4;
+        [self.x, self.y, self.w, self.h]
+            .iter()
+            .all(|v| v.is_finite())
+            && self.x >= -EPS
+            && self.y >= -EPS
+            && self.w > 0.0
+            && self.h > 0.0
+            && self.x + self.w <= 1.0 + EPS
+            && self.y + self.h <= 1.0 + EPS
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

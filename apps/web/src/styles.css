@@ -89,3 +89,45 @@ textarea.commands {
   background: #7f1d1d; color: white; padding: 10px 16px; border-radius: 8px; cursor: pointer;
   max-width: 80vw;
 }
+button.active { border-color: var(--accent); color: var(--accent); }
+.busy {
+  position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
+  background: var(--ink); color: white; padding: 10px 16px; border-radius: 8px;
+  display: flex; align-items: center; gap: 10px; z-index: 10;
+}
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgb(255 255 255 / 0.3);
+  border-top-color: white; animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.crop-layer { position: absolute; inset: 0; overflow: visible; }
+.crop-full {
+  position: absolute; opacity: 0.35; pointer-events: none; user-select: none;
+  outline: 1px dashed rgb(0 0 0 / 0.3);
+}
+.crop-box {
+  position: absolute; overflow: visible; cursor: move;
+  outline: 2px solid #2563eb; box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.25);
+}
+.crop-clip { position: absolute; inset: 0; overflow: hidden; }
+.crop-clip > img { position: absolute; pointer-events: none; user-select: none; max-width: none; }
+.crop-grid {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(to right, transparent 33.2%, rgb(255 255 255 / 0.6) 33.3%, transparent 33.4%,
+      transparent 66.5%, rgb(255 255 255 / 0.6) 66.6%, transparent 66.7%),
+    linear-gradient(to bottom, transparent 33.2%, rgb(255 255 255 / 0.6) 33.3%, transparent 33.4%,
+      transparent 66.5%, rgb(255 255 255 / 0.6) 66.6%, transparent 66.7%);
+}
+.crop-handle {
+  position: absolute; width: 14px; height: 14px; background: white; border: 2px solid #2563eb;
+  border-radius: 3px; transform: translate(-50%, -50%);
+}
+.crop-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.crop-handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.crop-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }

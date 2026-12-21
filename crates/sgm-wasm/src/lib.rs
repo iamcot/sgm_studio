@@ -84,11 +84,21 @@ impl Studio {
     }
 
     /// Straight RGBA pixels for `ImageData`, at `scale` times the canvas size.
+    /// `hide` leaves one layer out, for example while the crop view draws it.
     #[wasm_bindgen(js_name = renderRgba)]
-    pub fn render_rgba(&mut self, scale: f32) -> Result<Vec<u8>, JsError> {
-        self.renderer
-            .render_rgba(self.editor.document(), scale)
-            .map_err(js_err)
+    pub fn render_rgba(&mut self, scale: f32, hide: Option<String>) -> Result<Vec<u8>, JsError> {
+        let doc = self.editor.document();
+        let result = match hide {
+            Some(id) => {
+                let mut doc = doc.clone();
+                if let Some(l) = doc.layers.iter_mut().find(|l| l.id == id) {
+                    l.visible = false;
+                }
+                self.renderer.render_rgba(&doc, scale)
+            }
+            None => self.renderer.render_rgba(doc, scale),
+        };
+        result.map_err(js_err)
     }
 
     #[wasm_bindgen(js_name = renderPng)]
@@ -96,5 +106,58 @@ impl Studio {
         self.renderer
             .render_png(self.editor.document(), scale)
             .map_err(js_err)
+    }
+
+    /// `[width, height]` of a stored image, or an empty array if there is none.
+    #[wasm_bindgen(js_name = assetSize)]
+    pub fn asset_size(&self, id: &str) -> Vec<u32> {
+        self.renderer
+            .asset_size(id)
+            .map(|(w, h)| vec![w, h])
+            .unwrap_or_default()
+    }
+
+    /// PNG bytes of a stored image (for showing it in the UI or saving it).
+    #[wasm_bindgen(js_name = assetPng)]
+    pub fn asset_png(&self, id: &str) -> Option<Vec<u8>> {
+        self.renderer.asset_png(id)
+    }
+
+    /// Straight RGBA pixels of a stored image (empty if there is none).
+    #[wasm_bindgen(js_name = assetRgba)]
+    pub fn asset_rgba(&self, id: &str) -> Vec<u8> {
+        self.renderer
+            .asset_rgba(id)
+            .map(|(_, _, rgba)| rgba)
+            .unwrap_or_default()
+    }
+
+    /// Stores straight RGBA pixels as an image, for image layers whose `asset` is `id`.
+    #[wasm_bindgen(js_name = addRgbaAsset)]
+    pub fn add_rgba_asset(
+        &mut self,
+        id: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), JsError> {
+        self.renderer
+            .add_rgba_asset(id, width, height, rgba)
+            .map_err(js_err)
+    }
+
+    /// An asset id starting with `base` that is not used yet.
+    #[wasm_bindgen(js_name = freeAssetId)]
+    pub fn free_asset_id(&self, base: &str) -> String {
+        (1..)
+            .map(|n| {
+                if n == 1 {
+                    base.to_string()
+                } else {
+                    format!("{base}-{n}")
+                }
+            })
+            .find(|id| !self.renderer.has_asset(id))
+            .expect("free asset id")
     }
 }

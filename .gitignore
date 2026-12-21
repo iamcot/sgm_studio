@@ -2,6 +2,8 @@
 node_modules/
 dist/
 apps/web/src/wasm/
+apps/web/src/wasm-ai/
 apps/desktop/src-tauri/gen/
 .DS_Store
 *.log
+*.tsbuildinfo

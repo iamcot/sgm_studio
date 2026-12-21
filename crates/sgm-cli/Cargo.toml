@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 serde_json = "1.0.157"
+sgm-ai = { path = "../sgm-ai" }
 sgm-core = { path = "../sgm-core" }
 sgm-render = { path = "../sgm-render" }
 

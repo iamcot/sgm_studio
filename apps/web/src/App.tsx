@@ -3,8 +3,11 @@ import init, { Studio } from "./wasm/sgm_wasm.js";
 import sampleDoc from "../../../examples/banner-sale.json?raw";
 import sampleAiEdit from "../../../examples/ai-edit.json?raw";
 import productCarUrl from "../../../examples/product-car.png?url";
-import type { Command, Frame, Layer, LayerPatch, SgmDocument, ShapeContent, TextContent } from "./types";
+import type { Command, Frame, ImageContent, Layer, LayerPatch, SgmDocument, ShapeContent, TextContent } from "./types";
 import { contentOf } from "./types";
+import { removeBackground } from "./ai";
+import { pngUrl, type AssetInfo } from "./assets";
+import { applyRatio, dragBox, finishCrop, startCrop, RATIOS, type CropState, type Handle } from "./crop";
 
 type Drag = { id: string; startX: number; startY: number; frame: Frame; dx: number; dy: number };
 
@@ -16,6 +19,10 @@ export default function App() {
   const [commandText, setCommandText] = useState(sampleAiEdit.trim());
   const [drag, setDrag] = useState<Drag | null>(null);
   const [viewScale, setViewScale] = useState(0.5);
+  const [assets, setAssets] = useState<Record<string, AssetInfo>>({});
+  const [crop, setCrop] = useState<CropState | null>(null);
+  const [cropDrag, setCropDrag] = useState<{ handle: Handle; x: number; y: number; start: Frame } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
@@ -27,7 +34,11 @@ export default function App() {
       const s = new Studio(sampleDoc);
       const png = new Uint8Array(await (await fetch(productCarUrl)).arrayBuffer());
       s.addPngAsset("product", png);
-      if (!cancelled) setStudio(s);
+      const [w, h] = s.assetSize("product");
+      if (!cancelled) {
+        setAssets({ product: { url: productCarUrl, width: w, height: h } });
+        setStudio(s);
+      }
     })().catch((e) => setError(String(e)));
     return () => {
       cancelled = true;
@@ -59,7 +70,8 @@ export default function App() {
     const dpr = window.devicePixelRatio || 1;
     const scale = viewScale * dpr;
     try {
-      const rgba = studio.renderRgba(scale);
+      // While cropping, the layer is drawn by the crop view instead.
+      const rgba = studio.renderRgba(scale, crop?.layerId);
       const w = Math.max(1, Math.round(studio.width() * scale));
       const h = Math.max(1, Math.round(studio.height() * scale));
       const canvas = canvasRef.current;
@@ -71,7 +83,7 @@ export default function App() {
     } catch (e) {
       setError(String(e));
     }
-  }, [studio, version, viewScale]);
+  }, [studio, version, viewScale, crop?.layerId]);
 
   const run = useCallback(
     (cmd: Command | Command[] | string) => {
@@ -105,6 +117,15 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       const typing = (e.target as HTMLElement).closest("input, textarea, select");
       if (typing) return;
+      if (crop) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyCrop();
+        } else if (e.key === "Escape") {
+          setCrop(null);
+        }
+        return;
+      }
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -119,7 +140,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, run, selected]);
+  });
 
   if (!studio || !doc) {
     return <div className="loading">{error ?? "Đang tải SGM Studio…"}</div>;
@@ -131,6 +152,7 @@ export default function App() {
   };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (crop) return;
     const p = toDoc(e);
     const id = studio.hitTest(p.x, p.y) ?? null;
     setSelected(id);
@@ -155,6 +177,69 @@ export default function App() {
       });
     }
     setDrag(null);
+  };
+
+  const imageLayer = layer?.type === "image" ? (layer as Layer & ImageContent) : null;
+
+  const beginCrop = () => {
+    if (!imageLayer) return;
+    const info = assets[imageLayer.asset];
+    if (!info) return setError("Chưa có ảnh gốc để cắt");
+    if (imageLayer.rotation) return setError("Đưa góc xoay về 0 rồi hãy cắt ảnh");
+    setCrop(startCrop(imageLayer.id, imageLayer.frame, imageLayer, info.width, info.height));
+  };
+
+  function applyCrop() {
+    if (!crop || !studio) return;
+    const target = doc?.layers.find((l) => l.id === crop.layerId);
+    if (target?.type === "image") {
+      const { crop: c, frame } = finishCrop(crop);
+      const full = c.x <= 0 && c.y <= 0 && c.w >= 1 && c.h >= 1;
+      const content: ImageContent = { ...(contentOf(target) as ImageContent), fit: "fill" };
+      if (full) delete content.crop;
+      else content.crop = c;
+      run({ op: "update_layer", id: target.id, patch: { frame, content } });
+    }
+    setCrop(null);
+  }
+
+  const resetCrop = () => crop && setCrop({ ...crop, box: { ...crop.full }, ratio: null });
+
+  const cutOutBackground = async () => {
+    if (!imageLayer || busy) return;
+    const target = imageLayer;
+    const [w, h] = studio.assetSize(target.asset);
+    if (!w) return setError("Chưa có ảnh gốc để tách nền");
+    setBusy("Đang tách nền… lần đầu cần tải model khoảng 5 MB");
+    try {
+      const out = await removeBackground(w, h, studio.assetRgba(target.asset));
+      const id = studio.freeAssetId(`${target.asset.replace(/-nobg(-\d+)?$/, "")}-nobg`);
+      studio.addRgbaAsset(id, w, h, out);
+      const png = studio.assetPng(id);
+      if (png) setAssets((a) => ({ ...a, [id]: { url: pngUrl(png), width: w, height: h } }));
+      run({
+        op: "update_layer",
+        id: target.id,
+        patch: { content: { ...(contentOf(target) as ImageContent), asset: id } },
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onCropPointerDown = (handle: Handle) => (e: React.PointerEvent) => {
+    if (!crop) return;
+    e.stopPropagation();
+    (e.target as Element).setPointerCapture(e.pointerId);
+    setCropDrag({ handle, x: e.clientX, y: e.clientY, start: crop.box });
+  };
+  const onCropPointerMove = (e: React.PointerEvent) => {
+    if (!crop || !cropDrag) return;
+    const dx = (e.clientX - cropDrag.x) / viewScale;
+    const dy = (e.clientY - cropDrag.y) / viewScale;
+    setCrop({ ...crop, box: dragBox(crop, cropDrag.start, cropDrag.handle, dx, dy) });
   };
 
   const add = (l: Layer) => {
@@ -200,8 +285,9 @@ export default function App() {
       const blob = await new Promise<Blob>((ok, fail) =>
         c.toBlob((b) => (b ? ok(b) : fail(new Error("Không đọc được ảnh"))), "image/png"),
       );
-      const id = studio.nextId("image");
+      const id = studio.freeAssetId(studio.nextId("image"));
       studio.addPngAsset(id, new Uint8Array(await blob.arrayBuffer()));
+      setAssets((a) => ({ ...a, [id]: { url: URL.createObjectURL(blob), width: bitmap.width, height: bitmap.height } }));
       const s = Math.min(600 / bitmap.width, 600 / bitmap.height, 1);
       add({
         id,
@@ -302,9 +388,22 @@ export default function App() {
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          onDoubleClick={() => imageLayer && !crop && beginCrop()}
         >
           <canvas ref={canvasRef} />
-          {sel && (
+          {crop && assets[doc.layers.find((l) => l.id === crop.layerId)?.type === "image"
+            ? (doc.layers.find((l) => l.id === crop.layerId) as Layer & ImageContent).asset
+            : ""] && (
+            <CropOverlay
+              crop={crop}
+              url={assets[(doc.layers.find((l) => l.id === crop.layerId) as Layer & ImageContent).asset].url}
+              scale={viewScale}
+              onHandleDown={onCropPointerDown}
+              onMove={onCropPointerMove}
+              onUp={() => setCropDrag(null)}
+            />
+          )}
+          {sel && !crop && (
             <div
               className="selection"
               style={{
@@ -320,7 +419,30 @@ export default function App() {
       </main>
 
       <aside className="panel right">
-        {layer ? (
+        {crop ? (
+          <>
+            <h3>Cắt ảnh</h3>
+            <p className="hint">Kéo các góc hoặc cạnh, kéo bên trong để dời. Enter để xong, Esc để hủy.</p>
+            <div className="row">
+              {RATIOS.map((r) => (
+                <button
+                  key={r.label}
+                  className={crop.ratio === r.value ? "active" : ""}
+                  onClick={() => setCrop(applyRatio(crop, r.value))}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+            <div className="row">
+              <button onClick={resetCrop}>Bỏ cắt</button>
+              <button onClick={() => setCrop(null)}>Hủy</button>
+              <button className="primary" onClick={applyCrop}>
+                Xong
+              </button>
+            </div>
+          </>
+        ) : layer ? (
           <Properties
             key={layer.id + version}
             layer={layer}
@@ -328,6 +450,9 @@ export default function App() {
             patchContent={patchContent}
             remove={() => run({ op: "remove_layer", id: layer.id }) && setSelected(null)}
             moveBy={moveBy}
+            onCrop={beginCrop}
+            onRemoveBackground={cutOutBackground}
+            busy={!!busy}
           />
         ) : (
           <>
@@ -360,6 +485,11 @@ export default function App() {
         </button>
       </aside>
 
+      {busy && (
+        <div className="busy">
+          <span className="spinner" /> {busy}
+        </div>
+      )}
       {error && (
         <div className="error" onClick={() => setError(null)}>
           {error}
@@ -384,12 +514,18 @@ function Properties({
   patchContent,
   remove,
   moveBy,
+  onCrop,
+  onRemoveBackground,
+  busy,
 }: {
   layer: Layer;
   patch: (p: LayerPatch) => unknown;
   patchContent: (c: Partial<TextContent> | Partial<ShapeContent>) => unknown;
   remove: () => unknown;
   moveBy: (d: number) => void;
+  onCrop: () => void;
+  onRemoveBackground: () => void;
+  busy: boolean;
 }) {
   const [text, setText] = useState(layer.type === "text" ? layer.text : "");
   const num = (v: string, fallback: number) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
@@ -437,6 +573,17 @@ function Properties({
               <option value="right">Phải</option>
             </select>
           </Field>
+        </>
+      )}
+      {layer.type === "image" && (
+        <>
+          <div className="row">
+            <button onClick={onCrop}>Cắt ảnh</button>
+            <button onClick={onRemoveBackground} disabled={busy}>
+              Tách nền
+            </button>
+          </div>
+          <p className="hint">Nhấp đúp vào ảnh để cắt. Tách nền chạy ngay trên máy, bấm Hoàn tác để lấy lại ảnh gốc.</p>
         </>
       )}
       {layer.type === "shape" && (
@@ -495,5 +642,42 @@ function Properties({
         </button>
       </div>
     </>
+  );
+}
+
+const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+
+function CropOverlay({
+  crop,
+  url,
+  scale,
+  onHandleDown,
+  onMove,
+  onUp,
+}: {
+  crop: CropState;
+  url: string;
+  scale: number;
+  onHandleDown: (h: Handle) => (e: React.PointerEvent) => void;
+  onMove: (e: React.PointerEvent) => void;
+  onUp: () => void;
+}) {
+  const { full, box } = crop;
+  const px = (f: Frame) => ({ left: f.x * scale, top: f.y * scale, width: f.w * scale, height: f.h * scale });
+  const img = { left: (full.x - box.x) * scale, top: (full.y - box.y) * scale, width: full.w * scale, height: full.h * scale };
+  const handles = crop.ratio ? HANDLES.filter((h) => h.length === 2) : HANDLES;
+  return (
+    <div className="crop-layer" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+      <img className="crop-full" src={url} style={px(full)} alt="" draggable={false} />
+      <div className="crop-box" style={px(box)} onPointerDown={onHandleDown("move")}>
+        <div className="crop-clip">
+          <img src={url} style={img} alt="" draggable={false} />
+        </div>
+        <div className="crop-grid" />
+        {handles.map((h) => (
+          <span key={h} className={`crop-handle ${h}`} onPointerDown={onHandleDown(h)} />
+        ))}
+      </div>
+    </div>
   );
 }

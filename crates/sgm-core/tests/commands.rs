@@ -284,3 +284,64 @@ fn random_sequences_undo_to_start() {
         assert_eq!(ed.document(), &start);
     }
 }
+
+fn image_layer(id: &str) -> Layer {
+    Layer::new(
+        id,
+        Frame::new(0.0, 0.0, 400.0, 300.0),
+        Content::Image(Image {
+            asset: "photo".into(),
+            fit: ImageFit::Cover,
+            crop: None,
+        }),
+    )
+}
+
+#[test]
+fn crop_is_one_undoable_step_with_the_frame() {
+    let mut ed = Editor::new(sample());
+    ed.apply(&Command::AddLayer {
+        layer: image_layer("pic"),
+        index: None,
+    })
+    .unwrap();
+    let before = ed.document().clone();
+    ed.apply(&Command::UpdateLayer {
+        id: "pic".into(),
+        patch: LayerPatch {
+            frame: Some(Frame::new(50.0, 40.0, 200.0, 200.0)),
+            content: Some(Content::Image(Image {
+                asset: "photo".into(),
+                fit: ImageFit::Fill,
+                crop: Some(Crop::new(0.25, 0.1, 0.5, 0.8)),
+            })),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    let json = ed.document().to_json_pretty();
+    assert!(json.contains("\"crop\""));
+    assert_eq!(Document::from_json(&json).unwrap(), *ed.document());
+    assert!(ed.undo());
+    assert_eq!(ed.document(), &before);
+}
+
+#[test]
+fn crop_outside_the_image_is_rejected() {
+    let mut doc = sample();
+    for bad in [
+        Crop::new(0.6, 0.0, 0.5, 1.0),
+        Crop::new(-0.2, 0.0, 0.5, 0.5),
+        Crop::new(0.0, 0.0, 0.0, 0.5),
+        Crop::new(0.0, 0.0, f32::NAN, 0.5),
+    ] {
+        let mut layer = image_layer("pic");
+        if let Content::Image(i) = &mut layer.content {
+            i.crop = Some(bad);
+        }
+        assert!(
+            apply(&mut doc, &Command::AddLayer { layer, index: None }).is_err(),
+            "{bad:?} should be rejected"
+        );
+    }
+}

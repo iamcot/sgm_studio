@@ -6,7 +6,8 @@
 
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use sgm_core::{
-    Color, Content, Document, FontWeight, Image, ImageFit, Layer, Shape, ShapeKind, Text, TextAlign,
+    Color, Content, Crop, Document, FontWeight, Image, ImageFit, Layer, Shape, ShapeKind, Text,
+    TextAlign,
 };
 use std::collections::HashMap;
 use tiny_skia::{
@@ -74,6 +75,42 @@ impl Renderer {
         self.assets.contains_key(id)
     }
 
+    /// Width and height in pixels of a stored image.
+    pub fn asset_size(&self, id: &str) -> Option<(u32, u32)> {
+        self.assets.get(id).map(|p| (p.width(), p.height()))
+    }
+
+    /// Straight RGBA pixels of a stored image.
+    pub fn asset_rgba(&self, id: &str) -> Option<(u32, u32, Vec<u8>)> {
+        let p = self.assets.get(id)?;
+        Some((p.width(), p.height(), demultiply(p)))
+    }
+
+    /// Stores straight RGBA pixels under `id`.
+    pub fn add_rgba_asset(
+        &mut self,
+        id: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), RenderError> {
+        let bad = || RenderError::BadImage(id.into(), "wrong size".into());
+        if rgba.len() != (width as usize) * (height as usize) * 4 {
+            return Err(bad());
+        }
+        let mut pixmap = Pixmap::new(width, height).ok_or_else(bad)?;
+        for (dst, px) in pixmap.pixels_mut().iter_mut().zip(rgba.chunks_exact(4)) {
+            *dst = tiny_skia::ColorU8::from_rgba(px[0], px[1], px[2], px[3]).premultiply();
+        }
+        self.assets.insert(id.to_string(), pixmap);
+        Ok(())
+    }
+
+    /// PNG bytes of a stored image, to save it with the document.
+    pub fn asset_png(&self, id: &str) -> Option<Vec<u8>> {
+        self.assets.get(id)?.encode_png().ok()
+    }
+
     /// Renders the document at `scale` (1.0 = canvas size in pixels).
     pub fn render(&mut self, doc: &Document, scale: f32) -> Result<Pixmap, RenderError> {
         let w = ((doc.width as f32) * scale).round().max(1.0) as u32;
@@ -95,12 +132,7 @@ impl Renderer {
     /// Straight (not premultiplied) RGBA bytes, the layout an HTML canvas `ImageData` wants.
     pub fn render_rgba(&mut self, doc: &Document, scale: f32) -> Result<Vec<u8>, RenderError> {
         let pixmap = self.render(doc, scale)?;
-        let mut out = Vec::with_capacity(pixmap.data().len());
-        for p in pixmap.pixels() {
-            let c = p.demultiply();
-            out.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
-        }
-        Ok(out)
+        Ok(demultiply(&pixmap))
     }
 
     fn draw_layer(&mut self, canvas: &mut Pixmap, layer: &Layer, scale: f32) {
@@ -187,9 +219,36 @@ impl Renderer {
 
     fn draw_image(&mut self, target: &mut Pixmap, img: &Image) {
         let (tw, th) = (target.width() as f32, target.height() as f32);
-        let Some(src) = self.assets.get(&img.asset) else {
+        let Some(full) = self.assets.get(&img.asset) else {
             draw_missing(target);
             return;
+        };
+        let cropped;
+        let src = match img.crop {
+            Some(c) if c != Crop::FULL => {
+                let (fw, fh) = (full.width() as f32, full.height() as f32);
+                let x = (c.x * fw).round().clamp(0.0, fw - 1.0);
+                let y = (c.y * fh).round().clamp(0.0, fh - 1.0);
+                let w = (c.w * fw).round().clamp(1.0, fw - x);
+                let h = (c.h * fh).round().clamp(1.0, fh - y);
+                let Some(rect) =
+                    tiny_skia::IntRect::from_xywh(x as i32, y as i32, w as u32, h as u32)
+                else {
+                    draw_missing(target);
+                    return;
+                };
+                match full.clone_rect(rect) {
+                    Some(p) => {
+                        cropped = p;
+                        &cropped
+                    }
+                    None => {
+                        draw_missing(target);
+                        return;
+                    }
+                }
+            }
+            _ => full,
         };
         let (sw, sh) = (src.width() as f32, src.height() as f32);
         let (sx, sy) = match img.fit {
@@ -218,6 +277,15 @@ impl Renderer {
             None,
         );
     }
+}
+
+fn demultiply(pixmap: &Pixmap) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pixmap.data().len());
+    for p in pixmap.pixels() {
+        let c = p.demultiply();
+        out.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+    }
+    out
 }
 
 fn buffer_height(buffer: &Buffer) -> f32 {
@@ -369,6 +437,43 @@ mod tests {
     }
 
     #[test]
+    fn crop_shows_only_the_chosen_part() {
+        // Left half red, right half blue; crop to the right half.
+        let mut r = Renderer::new();
+        let mut rgba = Vec::new();
+        for _y in 0..10 {
+            for x in 0..20 {
+                rgba.extend_from_slice(if x < 10 {
+                    &[255, 0, 0, 255]
+                } else {
+                    &[0, 0, 255, 255]
+                });
+            }
+        }
+        r.add_rgba_asset("pic", 20, 10, &rgba).unwrap();
+        let mut d = Document::new(40, 40);
+        d.layers.push(Layer::new(
+            "i",
+            Frame::new(0.0, 0.0, 40.0, 40.0),
+            Content::Image(Image {
+                asset: "pic".into(),
+                fit: ImageFit::Fill,
+                crop: Some(Crop::new(0.5, 0.0, 0.5, 1.0)),
+            }),
+        ));
+        let p = r.render(&d, 1.0).unwrap();
+        for (x, y) in [(2, 2), (20, 20), (37, 37)] {
+            let c = p.pixel(x, y).unwrap();
+            assert!(
+                c.blue() > 200 && c.red() < 50,
+                "pixel {x},{y} should be blue"
+            );
+        }
+        assert_eq!(r.asset_size("pic"), Some((20, 10)));
+        assert_eq!(r.asset_rgba("pic").unwrap().2, rgba);
+    }
+
+    #[test]
     fn missing_image_draws_placeholder() {
         let img = Layer::new(
             "i",
@@ -376,6 +481,7 @@ mod tests {
             Content::Image(Image {
                 asset: "nope".into(),
                 fit: ImageFit::Cover,
+                crop: None,
             }),
         );
         let p = Renderer::new().render(&doc_with(img), 1.0).unwrap();
