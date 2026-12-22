@@ -334,6 +334,11 @@ export default function App() {
   }, []);
   // A picture pasted with Ctrl/⌘+V (copied in ChatGPT or anywhere else) comes in the same way.
   const pastedImage = useRef<(f: File) => void>(() => {});
+  // While the product video dialog is open, new pictures go to its photos.
+  const productAdd = useRef<((f: File) => void) | null>(null);
+  const bindProductAdd = useCallback((add: ((f: File) => void) | null) => {
+    productAdd.current = add;
+  }, []);
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
@@ -2013,11 +2018,19 @@ export default function App() {
   };
 
   pastedImage.current = (f: File) => {
+    if (productAdd.current) {
+      productAdd.current(f);
+      return setNotice("Ảnh vừa dán đã vào video sản phẩm.");
+    }
     if (mode === "video") void loadPicked([f]).then(() => setNotice("Ảnh vừa dán đã vào ngăn Video, bấm vào để thêm vào video."));
     else void addImage(f).then(() => setNotice("Đã dán ảnh vào thiết kế."));
   };
 
   chatgptImage.current = (f: File) => {
+    if (productAdd.current) {
+      productAdd.current(f);
+      return setNotice(`Ảnh ${f.name} từ ChatGPT đã vào video sản phẩm.`);
+    }
     if (mode === "video") {
       void loadPicked([f]).then(() => setNotice(`Ảnh ${f.name} từ ChatGPT đã vào ngăn Video, bấm vào để thêm vào video.`));
     } else {
@@ -3095,6 +3108,8 @@ export default function App() {
             onClose={() => setProductOpen(false)}
             onMake={makeProductVideo}
             pickFiles={() => pickFiles("image/*", true)}
+            bindAddPhoto={bindProductAdd}
+            onNotice={setNotice}
           />
         )}
         {notice && (

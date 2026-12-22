@@ -1,7 +1,7 @@
 // The "photos to sales video" dialog: product photos, a few facts, the script to read, and the
 // voice. The parent turns it into a project (see productVideo.ts).
 import { useEffect, useMemo, useState } from "react";
-import { ImagePlus, Mic, RotateCcw, Sparkles, X } from "lucide-react";
+import { Clipboard, ExternalLink, ImagePlus, Mic, RotateCcw, Sparkles, X } from "lucide-react";
 import {
   DEFAULT_CTA,
   PRODUCT_STYLES,
@@ -11,9 +11,12 @@ import {
   writeScript,
 } from "./productVideo";
 import {
+  copyImage,
   draftFromPhotos,
   helpersAvailable,
+  openChatGPT,
   writeScriptWithClaude,
+  type ShotIdea,
 } from "./helpers";
 import {
   loadVoiceSettings,
@@ -49,6 +52,8 @@ export type ProductDraft = {
   edited: boolean;
   cutout: boolean;
   useVoice: boolean;
+  /** Shots Claude suggested adding, each with a ChatGPT prompt. */
+  shots: ShotIdea[];
 };
 
 export const emptyDraft = (): ProductDraft => ({
@@ -58,6 +63,7 @@ export const emptyDraft = (): ProductDraft => ({
   edited: false,
   cutout: true,
   useVoice: voiceReady(loadVoiceSettings()),
+  shots: [],
 });
 
 export function ProductVideoDialog(props: {
@@ -66,6 +72,9 @@ export function ProductVideoDialog(props: {
   onClose: () => void;
   onMake: (r: ProductVideoRequest) => void;
   pickFiles: () => Promise<File[]>;
+  /** Lets the app hand in pictures downloaded in ChatGPT or pasted while the dialog is open. */
+  bindAddPhoto: (add: ((f: File) => void) | null) => void;
+  onNotice: (s: string) => void;
   busy: string | null;
 }) {
   const [photos, setPhotos] = useState<File[]>(props.draft.photos);
@@ -75,11 +84,17 @@ export function ProductVideoDialog(props: {
   const [cutout, setCutout] = useState(props.draft.cutout);
   const [voice, setVoice] = useState<VoiceSettings>(loadVoiceSettings);
   const [useVoice, setUseVoice] = useState(props.draft.useVoice);
+  const [shots, setShots] = useState<ShotIdea[]>(props.draft.shots ?? []);
+  const { bindAddPhoto } = props;
+  useEffect(() => {
+    bindAddPhoto((f) => setPhotos((p) => [...p, f].slice(0, 8)));
+    return () => bindAddPhoto(null);
+  }, [bindAddPhoto]);
   // Everything typed stays with the app, so closing and opening again picks up where it was.
   const { onDraft } = props;
   useEffect(
-    () => onDraft({ photos, info, lines, edited, cutout, useVoice }),
-    [onDraft, photos, info, lines, edited, cutout, useVoice],
+    () => onDraft({ photos, info, lines, edited, cutout, useVoice, shots }),
+    [onDraft, photos, info, lines, edited, cutout, useVoice, shots],
   );
   const startOver = () => {
     const d = emptyDraft();
@@ -88,6 +103,7 @@ export function ProductVideoDialog(props: {
     setLines(d.lines);
     setEdited(false);
     setCutout(true);
+    setShots([]);
   };
   const [claudeBusy, setClaudeBusy] = useState(false);
   const [claudeMsg, setClaudeMsg] = useState<string | null>(null);
@@ -108,8 +124,11 @@ export function ProductVideoDialog(props: {
       }));
       setLines(d.lines);
       setEdited(true);
+      setShots(d.shots);
       setClaudeMsg(
-        "Claude đã điền phần còn trống và viết lời đọc. Anh sửa chỗ nào chưa đúng nhé.",
+        d.shots.length
+          ? `Claude đã điền phần còn trống và viết lời đọc. Video nên có thêm ${d.shots.length} cảnh nữa, prompt ở ngay dưới.`
+          : "Claude đã điền phần còn trống và viết lời đọc. Anh sửa chỗ nào chưa đúng nhé.",
       );
     } catch (e) {
       setClaudeMsg(e instanceof Error ? e.message : String(e));
@@ -217,6 +236,55 @@ export function ProductVideoDialog(props: {
               {claudeBusy ? "Claude đang xem ảnh và viết…" : "AI viết từ ảnh"}
             </button>
             {claudeMsg && <p className="hint">{claudeMsg}</p>}
+            {shots.length > 0 && (
+              <div className="pv-shots">
+                <h5>Nên có thêm ảnh</h5>
+                {shots.map((sh, i) => (
+                  <div key={i} className="pv-shot">
+                    <div>
+                      <b>{sh.title}</b>
+                      <span title={sh.prompt}>{sh.prompt}</span>
+                    </div>
+                    <div className="row">
+                      <button
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(sh.prompt);
+                          } catch {
+                            props.onNotice("Máy chưa cho chép; anh chép prompt bằng tay nhé");
+                          }
+                          await openChatGPT();
+                          props.onNotice("Đã chép prompt. Dán vào ChatGPT, rồi bấm Chép ảnh và dán tiếp ảnh sản phẩm vào cùng tin nhắn.");
+                        }}
+                      >
+                        <ExternalLink size={13} /> Chép prompt
+                      </button>
+                      {(sh.refs ?? [0])
+                        .filter((k) => photos[k])
+                        .map((k) => (
+                          <button
+                            key={k}
+                            title="Chép ảnh này để dán vào ChatGPT cùng prompt"
+                            onClick={() =>
+                              void copyImage(photos[k])
+                                .then(() => props.onNotice(`Đã chép ảnh ${k + 1}. Dán vào ChatGPT cùng prompt.`))
+                                .catch(() => props.onNotice("Máy chưa cho chép ảnh; anh kéo ảnh gốc vào ChatGPT nhé"))
+                            }
+                          >
+                            <Clipboard size={13} /> Chép ảnh {k + 1}
+                          </button>
+                        ))}
+                      <button className="icon" title="Bỏ cảnh này" onClick={() => setShots((x) => x.filter((_, k) => k !== i))}>
+                        <X size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                <p className="hint">
+                  Ảnh tải về trong cửa sổ ChatGPT, hoặc ảnh chép rồi bấm ⌘V hay Ctrl+V, tự vào mục ảnh sản phẩm ở trên.
+                </p>
+              </div>
+            )}
             <label className="check">
               <input
                 type="checkbox"

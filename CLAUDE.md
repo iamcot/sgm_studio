@@ -95,6 +95,11 @@
   attached photos are the real product and the prompt must keep it identical (brand colours only
   for background and props); off, they are style examples and the request decides the content.
   The user attaches the photos in ChatGPT themselves (`copyImage`).
+- `draftFromPhotos` with fewer than 5 photos also asks for `shots` (title, refs = photos to attach,
+  ChatGPT prompt keeping the product). The dialog keeps them in the draft; App routes ChatGPT
+  downloads and pasted pictures to the dialog's photos while it is open (`bindAddPhoto`).
+- The ChatGPT window handles `on_new_window` by opening another window from `chatgpt_window`
+  (same download catching); never script those pages either.
 - Brand colours from a logo: `apps/web/src/logoColors.ts` (`colorsFromPixels` is pure, tested by
   scripts/test-logo-colors.mjs); picking a logo fills the 4 colours, the user can still edit them.
 - Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's

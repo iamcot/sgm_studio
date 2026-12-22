@@ -76,7 +76,9 @@ async function photoForClaude(f: File): Promise<string> {
   return c.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 
-export type PhotoDraft = { name: string; points: string[]; lines: ScriptLine[] };
+/** A shot the video still needs, with a ChatGPT prompt that keeps the real product. */
+export type ShotIdea = { title: string; prompt: string; /** Which photos (0-based) to attach. */ refs: number[] };
+export type PhotoDraft = { name: string; points: string[]; lines: ScriptLine[]; shots: ShotIdea[] };
 
 /**
  * Claude Code looks at the product photos and fills in what the user left empty: the name, the
@@ -95,6 +97,17 @@ export async function draftFromPhotos(photos: File[], info: ProductInfo): Promis
   if (info.offer.trim()) roles.push("offer");
   roles.push("cta");
   const files = photos.slice(0, 8).map((_, i) => `anh-${i + 1}.jpg`);
+  // A good short video wants about five different shots; with fewer photos, Claude says which
+  // shots to add and writes a ChatGPT prompt for each, based on the real product.
+  const missing = Math.max(0, 5 - files.length);
+  const shotsAsk = missing
+    ? `
+
+Video chỉ mới có ${files.length} ảnh, hơi ít cho một video bán hàng. Hiểu ý đồ của bộ ảnh: sản phẩm gì, bán cho ai, muốn khoe điều gì. Ảnh có thể là ảnh ghép nhiều khung hoặc có chữ chú thích (ví dụ "có thể gấp gọn"): đọc kỹ, mỗi điểm hay như vậy nên thành một cảnh riêng. Rồi đề xuất thêm ${missing} cảnh nữa để video đủ ý, mỗi cảnh một ý khác nhau và khác ảnh đã có (ví dụ một tính năng đang được dùng như lúc gấp gọn, cận chi tiết, bé đang chơi, đủ bộ phụ kiện bày ra, góc khác, khung cảnh hợp sản phẩm). Với mỗi cảnh viết:
+- "title": tên cảnh tiếng Việt, tối đa 6 chữ.
+- "refs": số thứ tự các ảnh nên đính kèm cho ChatGPT ở cảnh này (ví dụ [1] hoặc [1, 2]), chọn ảnh thấy sản phẩm rõ nhất cho ý đó.
+- "prompt": prompt tiếng Anh cho ChatGPT tạo ảnh. Mở đầu bằng: người dùng sẽ đính kèm ảnh sản phẩm thật; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn, phụ kiện, tỉ lệ), không vẽ lại, không đổi màu, không thêm bớt bộ phận. Tả lại sản phẩm đúng như ảnh, rồi tả cảnh, góc máy, ánh sáng. Ảnh dọc 9:16 (1080×1920), không chữ, không logo, chừa khoảng trống phía dưới cho phụ đề. Nếu có người thì không thấy rõ mặt.`
+    : "";
   const prompt = `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm của một shop online: ${files.join(", ")}. Dùng công cụ Read xem từng ảnh trước.
 
 Rồi viết nội dung cho một video dọc ngắn bán sản phẩm này trên Shopee, giọng ${style.name.toLowerCase()} (${style.note.toLowerCase()}).
@@ -115,23 +128,34 @@ Quy tắc: chỉ nói điều thấy được trong ảnh hoặc người bán �
 Lời đọc gồm đúng ${roles.length} câu theo thứ tự vai trò: ${roles.join(", ")} (hook: mở đầu gây tò mò, không nêu giá; name: giới thiệu tên; point: mỗi câu một điểm nổi bật theo thứ tự; price: nói giá; offer: nói ưu đãi; cta: kêu gọi bấm giỏ hàng đặt ngay).
 
 Chỉ trả về một đối tượng JSON, không giải thích:
-{"name": "tên sản phẩm", "points": ["điểm 1", ...đủ ${nPoints} điểm theo đúng thứ tự các câu point, gồm cả các điểm người bán đã gõ, mỗi điểm tối đa 8 chữ để hiện trên video], "lines": [{"role": "hook", "text": "..."}, ...]}`;
+{"name": "tên sản phẩm", "points": ["điểm 1", ...đủ ${nPoints} điểm theo đúng thứ tự các câu point, gồm cả các điểm người bán đã gõ, mỗi điểm tối đa 8 chữ để hiện trên video], "lines": [{"role": "hook", "text": "..."}, ...]${missing ? ', "shots": [{"title": "...", "refs": [1], "prompt": "..."}, ...]' : ""}}${shotsAsk}`;
   const { invoke } = await import("@tauri-apps/api/core");
   const images = await Promise.all(photos.slice(0, 8).map(photoForClaude));
   const reply = await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" });
   const a = reply.indexOf("{");
   const b = reply.lastIndexOf("}");
   if (a < 0 || b <= a) throw new Error("Claude Code trả lời không đúng dạng, thử lại nhé");
-  const j = JSON.parse(reply.slice(a, b + 1)) as { name?: unknown; points?: unknown; lines?: unknown };
+  const j = JSON.parse(reply.slice(a, b + 1)) as { name?: unknown; points?: unknown; lines?: unknown; shots?: unknown };
   const texts = (Array.isArray(j.lines) ? j.lines : [])
     .map((x) => (x && typeof x === "object" && "text" in x ? String((x as { text: unknown }).text).trim() : ""))
     .filter(Boolean);
   if (texts.length < roles.length) throw new Error("Claude Code viết thiếu câu, thử lại nhé");
   const points = (Array.isArray(j.points) ? j.points : []).map((p) => String(p).trim()).filter(Boolean);
+  const shots = (Array.isArray(j.shots) ? j.shots : [])
+    .map((x) => (x && typeof x === "object" ? (x as { title?: unknown; prompt?: unknown; refs?: unknown }) : {}))
+    .map((x) => {
+      const refs = (Array.isArray(x.refs) ? x.refs : [])
+        .map((n) => Math.round(Number(n)) - 1)
+        .filter((n, k, all) => n >= 0 && n < files.length && all.indexOf(n) === k);
+      return { title: String(x.title ?? "").trim(), prompt: String(x.prompt ?? "").trim(), refs: refs.length ? refs : [0] };
+    })
+    .filter((x) => x.title && x.prompt)
+    .slice(0, missing);
   return {
     name: typeof j.name === "string" ? j.name.trim() : "",
     points,
     lines: roles.map((role, i) => ({ role, text: texts[i] })),
+    shots,
   };
 }
 
