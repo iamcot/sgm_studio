@@ -96,6 +96,7 @@ fn split_trim_move_and_undo() {
         speed: None,
         zoom: None,
         look: None,
+        asset: None,
     })
     .unwrap();
     assert_eq!(ed.document().timeline_ms(), 4500);
@@ -116,6 +117,7 @@ fn split_trim_move_and_undo() {
             speed: None,
             zoom: None,
             look: None,
+            asset: None,
         })
         .is_err(),
         "shorter than 100 ms"
@@ -198,6 +200,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         speed: None,
         zoom: None,
         look: None,
+        asset: None,
     })
     .unwrap();
     let d = ed.document();
@@ -222,6 +225,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         speed: None,
         zoom: None,
         look: None,
+        asset: None,
     })
     .unwrap();
     let tr = ed.document().transition_at_cut(1).unwrap();
@@ -255,6 +259,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         speed: None,
         zoom: None,
         look: None,
+        asset: None,
     };
     assert!(ed.apply(&too_long).is_err());
 }
@@ -415,6 +420,7 @@ fn music_captions_and_fit_undo() {
         speed: None,
         zoom: None,
         look: None,
+        asset: None,
     })
     .unwrap();
     assert_eq!(ed.document().clips[0].fit, ClipFit::Cover);
@@ -441,6 +447,7 @@ fn speed_changes_length_and_source_time() {
         speed: Some(2.0),
         zoom: Some(Some(ClipZoom::In)),
         look: None,
+        asset: None,
     })
     .unwrap();
     let d = ed.document();
@@ -464,6 +471,7 @@ fn speed_changes_length_and_source_time() {
             speed: Some(0.1),
             zoom: None,
             look: None,
+            asset: None,
         })
         .is_err());
     ed.undo();
@@ -540,6 +548,7 @@ fn clip_look_round_trips_and_is_checked() {
         speed: None,
         zoom: None,
         look: Some(look),
+        asset: None,
     };
     ed.apply(&update(look.clone())).unwrap();
     let d = ed.document();
@@ -611,4 +620,27 @@ fn clip_look_round_trips_and_is_checked() {
     assert!((at(1500) - 0.25).abs() < 1e-6);
     assert!((at(3000) - 0.5).abs() < 1e-6);
     ed.apply(&update(follow)).unwrap();
+}
+
+#[test]
+fn a_clip_can_take_another_file() {
+    let mut ed = video();
+    ed.apply(&Command::UpdateClip {
+        id: "b".into(),
+        in_ms: Some(0),
+        out_ms: Some(1500),
+        volume: None,
+        transition: None,
+        fit: None,
+        speed: None,
+        zoom: None,
+        look: None,
+        asset: Some("photo-1".into()),
+    })
+    .unwrap();
+    assert_eq!(ed.document().clips[1].asset, "photo-1");
+    assert_eq!(ed.document().timeline_ms(), 4500);
+    ed.undo();
+    assert_eq!(ed.document().clips[1].asset, "video-1");
+    assert_eq!(ed.document().timeline_ms(), 5000);
 }

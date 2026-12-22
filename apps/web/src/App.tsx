@@ -29,6 +29,7 @@ import type {
 import { contentOf } from "./types";
 import { CaptionsDrawer, LANGUAGE_NAMES, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
 import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
+import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
@@ -415,6 +416,25 @@ export default function App() {
       drawFrame(ctx, w, h, doc.background, now?.pic ?? null);
     }
     const t = player.time;
+    // An empty scene of a template shows where the user's video or photo will go.
+    const at = clipAt(doc, t);
+    const sceneClip = at ? doc.clips![at.index] : null;
+    if (sceneClip && !mediaRef.current[sceneClip.asset] && isEmptyScene(sceneClip.asset)) {
+      const u = w / 1080;
+      ctx.save();
+      ctx.strokeStyle = "rgb(255 255 255 / 0.55)";
+      ctx.lineWidth = 6 * u;
+      ctx.setLineDash([28 * u, 20 * u]);
+      ctx.strokeRect(60 * u, 60 * u, w - 120 * u, h - 120 * u);
+      ctx.setLineDash([]);
+      ctx.fillStyle = "rgb(255 255 255 / 0.85)";
+      ctx.textAlign = "center";
+      ctx.font = `700 ${64 * u}px "Be Vietnam Pro", sans-serif`;
+      ctx.fillText(`Cảnh ${at!.index + 1}`, w / 2, h * 0.42);
+      ctx.font = `400 ${40 * u}px "Be Vietnam Pro", sans-serif`;
+      ctx.fillText("Thêm video hoặc ảnh vào đây", w / 2, h * 0.42 + 70 * u);
+      ctx.restore();
+    }
     const hide = crop?.layerId ?? editing?.id ?? "";
     try {
       const key = `${version}|${studio.overlayKey(t)}|${w}x${h}|${hide}`;
@@ -1057,6 +1077,52 @@ export default function App() {
     else p.play();
   };
 
+  /** Starts the video over from a template: its empty scenes, text and timing (one undo step). */
+  const applyVideoTemplate = (t: VideoTemplate) => {
+    if (!doc) return;
+    playerRef.current?.pause();
+    const commands = templateCommands(
+      t,
+      { clips: (doc.clips ?? []).map((c) => c.id), audio: (doc.audio ?? []).map((a) => a.id), layers: doc.layers.map((l) => l.id) },
+      { width: doc.width, height: doc.height },
+    );
+    if (run({ op: "batch", label: `Mẫu ${t.name}`, commands })) {
+      setSelectedClip("canh-1");
+      setSelectedAudio(null);
+      setSelection([]);
+      setSelectedCaptions([]);
+      playerRef.current?.seek(0);
+      setNotice(`Mẫu ${t.name}: thêm video hoặc ảnh, chúng lần lượt vào ${t.scenes.length} cảnh trống. Ctrl+Z để bỏ mẫu.`);
+    }
+  };
+
+  /** Commands that put a video or photo into an empty scene, keeping the scene's length when it can. */
+  const fillSceneCommand = (clip: Clip, m: VideoMedia): Command => {
+    const len = clip.out_ms - clip.in_ms;
+    return {
+      op: "update_clip",
+      id: clip.id,
+      asset: m.id,
+      in_ms: 0,
+      out_ms: m.kind === "image" ? len : Math.max(100, Math.min(len, m.duration_ms)),
+    };
+  };
+
+  /** Fills the empty scenes in order with these files; returns the files left over. */
+  const fillScenes = (items: VideoMedia[]): VideoMedia[] => {
+    const empty = (doc?.clips ?? []).filter((c) => isEmptyScene(c.asset) && !mediaRef.current[c.asset]);
+    const usable = items.filter((m) => m.kind === "image" || m.duration_ms >= 100);
+    const n = Math.min(empty.length, usable.length);
+    if (!n) return items;
+    const commands = empty.slice(0, n).map((c, i) => fillSceneCommand(c, usable[i]));
+    if (run({ op: "batch", label: "Thêm vào cảnh", commands })) {
+      const left = empty.length - n;
+      setNotice(left ? `Còn ${left} cảnh trống, thêm tiếp video hoặc ảnh nhé.` : "Đã đủ cảnh. Bấm Phát để xem, sửa chữ trên khung nếu cần.");
+      return usable.slice(n);
+    }
+    return items;
+  };
+
   /** Puts these videos at the end of the main track. */
   const appendClips = (items: VideoMedia[]) => {
     const usable = items.filter((m) => m.duration_ms >= 100);
@@ -1079,25 +1145,47 @@ export default function App() {
     });
   };
 
+  /** Reads picked videos and photos into the media store. */
+  const loadPicked = async (files: File[]): Promise<VideoMedia[]> => {
+    const have = new Set(Object.keys(mediaRef.current));
+    const added: VideoMedia[] = [];
+    for (const f of files) {
+      const photo = (f.type || videoType(f.name)).startsWith("image/");
+      const base = photo ? "photo" : "video";
+      let n = have.size + 1;
+      while (have.has(`${base}-${n}`)) n++;
+      have.add(`${base}-${n}`);
+      added.push(photo ? await loadImage(f, `${base}-${n}`) : await loadVideo(f, `${base}-${n}`));
+    }
+    const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
+    mediaRef.current = next;
+    setMedia(next);
+    return added;
+  };
+
   const addVideos = async () => {
     const files = await pickFiles("video/*,image/*", true);
     if (!files.length) return;
     setBusy("Đang đọc video…");
     try {
-      const have = new Set(Object.keys(mediaRef.current));
-      const added: VideoMedia[] = [];
-      for (const f of files) {
-        const photo = (f.type || videoType(f.name)).startsWith("image/");
-        const base = photo ? "photo" : "video";
-        let n = have.size + 1;
-        while (have.has(`${base}-${n}`)) n++;
-        have.add(`${base}-${n}`);
-        added.push(photo ? await loadImage(f, `${base}-${n}`) : await loadVideo(f, `${base}-${n}`));
-      }
-      const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
-      mediaRef.current = next;
-      setMedia(next);
-      appendClips(added);
+      appendClips(fillScenes(await loadPicked(files)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Puts one picked video or photo into the selected empty scene. */
+  const fillSelectedScene = async () => {
+    const clip = doc?.clips?.find((c) => c.id === selectedClip);
+    if (!clip) return;
+    const files = await pickFiles("video/*,image/*", false);
+    if (!files.length) return;
+    setBusy("Đang đọc video…");
+    try {
+      const [m] = await loadPicked(files.slice(0, 1));
+      if (m) run(fillSceneCommand(clip, m));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1519,6 +1607,11 @@ export default function App() {
   };
 
   const exportVideoFile = async () => {
+    const empty = (doc?.clips ?? []).filter((c) => !mediaRef.current[c.asset] && isEmptyScene(c.asset)).length;
+    if (empty) {
+      setError(`Còn ${empty} cảnh trống trong mẫu. Thêm video hoặc ảnh vào, hoặc bỏ cảnh đó, rồi xuất lại.`);
+      return;
+    }
     playerRef.current?.pause();
     exportCancel.current = false;
     setVideoExport(0);
@@ -2023,11 +2116,40 @@ export default function App() {
                   {Object.values(media)
                     .filter((m) => m.kind !== "audio")
                     .map((m) => (
-                    <button key={m.id} className="photo video-thumb" title={m.name} onClick={() => appendClips([m])}>
+                    <button
+                      key={m.id}
+                      className="photo video-thumb"
+                      title={m.name}
+                      onClick={() => {
+                        // With an empty scene selected, the file goes into it; otherwise to the end.
+                        const sel = (doc.clips ?? []).find((c) => c.id === selectedClip);
+                        if (sel && isEmptyScene(sel.asset) && !media[sel.asset]) run(fillSceneCommand(sel, m));
+                        else appendClips(fillScenes([m]));
+                      }}
+                    >
                       {m.thumb && <img src={m.thumb} alt="" />}
                       <span>{m.kind === "image" ? "Ảnh" : formatTime(m.duration_ms)}</span>
                     </button>
                     ))}
+                </div>
+                <h4 className="subhead">Mẫu video</h4>
+                <p className="hint">Chọn một mẫu rồi thêm video hay ảnh của shop, chúng lần lượt vào các cảnh. Video đang làm sẽ được thay bằng mẫu (Ctrl+Z để lấy lại).</p>
+                <div className="vtpl-list">
+                  {VIDEO_TEMPLATES.map((t) => (
+                    <button
+                      key={t.id}
+                      className="vtpl"
+                      style={{ background: `linear-gradient(135deg, ${t.card[0]}, ${t.card[1]})` }}
+                      onClick={() => applyVideoTemplate(t)}
+                      disabled={!!busy}
+                    >
+                      <b>{t.name}</b>
+                      <span>{t.note}</span>
+                      <small>
+                        {Math.round(templateMs(t) / 1000)} giây · {t.scenes.length} cảnh
+                      </small>
+                    </button>
+                  ))}
                 </div>
               </>
             )}
@@ -2560,6 +2682,7 @@ export default function App() {
                   onSpeed={(speed) => selectedClip && changeSpeed(selectedClip, speed)}
                   onZoom={(zoom) => selectedClip && run({ op: "update_clip", id: selectedClip, zoom })}
                   onFollow={() => selectedClip && void followSubject(selectedClip)}
+                  onFillScene={() => void fillSelectedScene()}
                   onLook={(look, key) =>
                     selectedClip &&
                     (key ? runMerging({ op: "update_clip", id: selectedClip, look }, key) : run({ op: "update_clip", id: selectedClip, look }))
@@ -2897,6 +3020,7 @@ function VideoPanel({
   onZoom,
   onLook,
   onFollow,
+  onFillScene,
   onTransition,
   onEnd,
   onRemove,
@@ -2914,12 +3038,31 @@ function VideoPanel({
   onZoom: (zoom: ClipZoom | null) => void;
   onLook: (look: ClipLook, mergeKey?: string) => void;
   onFollow: () => void;
+  onFillScene: () => void;
   onEnd: () => void;
   onRemove: () => void;
   onSplit: () => void;
   onBackground: (c: string) => void;
   onSize: (w: number, h: number) => void;
 }) {
+  if (clip && !media[clip.asset] && isEmptyScene(clip.asset)) {
+    const index = (doc.clips ?? []).findIndex((c) => c.id === clip.id);
+    return (
+      <>
+        <h3>Cảnh {index + 1} đang trống</h3>
+        <p className="hint">Cảnh này dài {formatTime(clipLen(clip))}. Video dài hơn sẽ được cắt cho vừa; ảnh thì hiện đủ thời gian đó.</p>
+        <button className="primary wide" onClick={onFillScene}>
+          <Plus size={16} /> Chọn video hoặc ảnh cho cảnh này
+        </button>
+        <p className="hint">Hoặc bấm một tệp đã thêm trong ngăn Video bên trái.</p>
+        <div className="row">
+          <button className="danger" onClick={onRemove}>
+            <Trash size={14} /> Bỏ cảnh này
+          </button>
+        </div>
+      </>
+    );
+  }
   if (clip && media[clip.asset]?.kind === "image") {
     return (
       <>

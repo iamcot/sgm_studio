@@ -58,3 +58,6 @@
   `lookAt` in `video.ts` must agree. `findSubject` samples frames and centres on the u2netp cut-out.
 - Beats: `apps/web/src/beats.ts` (`findBeats`, tested in scripts/test-captions.mjs) runs on songs in
   `loadAudio`; beats are not saved, they are found again when a project opens.
+- Video templates: `apps/web/src/videoTemplates.ts`. An empty scene is a clip whose asset is
+  `scene-…` with no media yet; `update_clip` with `asset` fills it. scripts/smoke-wasm.mjs applies
+  every template through the core.

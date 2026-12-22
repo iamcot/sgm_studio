@@ -221,5 +221,23 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   assert.equal(JSON.parse(v.documentJson()).clips.find((c) => c.id === "clip-1").look.follow.length, 2);
   assert.throws(() => v.apply('{"op":"update_clip","id":"clip-1","look":{"follow":[{"t":5,"x":0.5,"y":0.5},{"t":1,"x":0.5,"y":0.5}]}}'));
   v.free();
+
+  // Every video template is a valid edit: it replaces a busy video in one step, and undo brings it back.
+  const { VIDEO_TEMPLATES, templateCommands, templateMs } = await import("../apps/web/src/videoTemplates.ts");
+  for (const t of VIDEO_TEMPLATES) {
+    const tv = new Studio(JSON.stringify({ width: 1080, height: 1920, background: "#000000", layers: [] }));
+    tv.apply(JSON.stringify({ op: "add_clip", clip: { id: "old", asset: "x", in_ms: 0, out_ms: 3000 } }));
+    tv.apply(JSON.stringify({ op: "add_layer", layer: { id: "old-text", frame: { x: 0, y: 0, w: 100, h: 40 }, type: "text", text: "Cũ", font_size: 40, color: "#FFFFFF" } }));
+    const before = tv.documentJson();
+    const d = JSON.parse(before);
+    tv.apply(JSON.stringify({ op: "batch", commands: templateCommands(t, { clips: d.clips.map((c) => c.id), audio: [], layers: d.layers.map((l) => l.id) }, { width: 1080, height: 1920 }) }));
+    assert.equal(tv.timelineMs(), templateMs(t), t.name);
+    assert.equal(JSON.parse(tv.documentJson()).clips.length, t.scenes.length);
+    tv.renderOverlayRgba(0.1, 1000);
+    tv.undo();
+    assert.equal(tv.documentJson(), before);
+    tv.free();
+  }
+
   console.log("video timeline works");
 }

@@ -194,6 +194,7 @@ export type Command =
       speed?: number;
       zoom?: ClipZoom | null;
       look?: ClipLook;
+      asset?: string;
     }
   | { op: "cut_range"; start_ms: number; end_ms: number }
   | { op: "add_audio"; item: AudioItem; index?: number }

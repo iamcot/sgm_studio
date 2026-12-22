@@ -78,6 +78,9 @@ pub enum Command {
         /// Replaces the whole look (colour, crop, rotation, mirroring).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         look: Option<ClipLook>,
+        /// Puts another video or photo in the clip's place (filling a template's empty scene).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asset: Option<String>,
     },
     /// Cuts the stretch `start_ms..end_ms` out of the video (see `Document::cut_range`).
     CutRange {
@@ -365,6 +368,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             speed,
             zoom,
             look,
+            asset,
         } => {
             let at = find_clip(doc, id)?;
             let before = doc.clips[at].clone();
@@ -393,6 +397,9 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             if let Some(v) = look {
                 after.look = v.clone();
             }
+            if let Some(v) = asset {
+                after.asset = v.clone();
+            }
             after.validate()?;
             doc.clips[at] = after;
             Ok(Command::UpdateClip {
@@ -405,6 +412,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 speed: speed.map(|_| before.speed),
                 zoom: zoom.map(|_| before.zoom),
                 look: look.as_ref().map(|_| before.look.clone()),
+                asset: asset.as_ref().map(|_| before.asset.clone()),
             })
         }
         Command::MoveClip { id, index } => {
@@ -463,6 +471,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                         speed: None,
                         zoom: None,
                         look: None,
+                        asset: None,
                     },
                 ],
             })

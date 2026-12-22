@@ -6,6 +6,7 @@ import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, Mic
 import type { Command, Layer, SgmDocument } from "./types";
 import { clipLen, clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
 import { snapToBeat } from "./beats";
+import { isEmptyScene } from "./videoTemplates";
 
 const MIN_MS = 100;
 
@@ -409,14 +410,14 @@ export function Timeline({
               return (
                 <div
                   key={c.id}
-                  className={`tl-clip ${selectedClip === c.id ? "active" : ""} ${dragging ? "dragging" : ""}`}
+                  className={`tl-clip ${!m && isEmptyScene(c.asset) ? "scene" : ""} ${selectedClip === c.id ? "active" : ""} ${dragging ? "dragging" : ""}`}
                   style={{
                     left: px(starts[i]),
                     width: Math.max(4, px(clipLen(c))),
                     backgroundImage: m?.thumb && !m.strip?.length ? `url(${m.thumb})` : undefined,
                     transform: dragging ? `translateX(${dx}px)` : undefined,
                   }}
-                  title={m?.name}
+                  title={m?.name ?? (isEmptyScene(c.asset) ? "Cảnh trống: bấm rồi thêm video hoặc ảnh" : undefined)}
                   onPointerDown={(e) => {
                     onSelectClip(c.id);
                     begin({ kind: "clip", id: c.id, x0: e.clientX, moved: false })(e);
@@ -424,7 +425,7 @@ export function Timeline({
                 >
                   {m?.strip?.length ? <Filmstrip media={m} inMs={c.in_ms} speed={c.speed ?? 1} width={px(clipLen(c))} pxPerSec={k} /> : null}
                   <span className="tl-clip-label">
-                    {m ? "" : "Thiếu tệp · "}
+                    {m ? "" : isEmptyScene(c.asset) ? `Cảnh ${i + 1} trống · ` : "Thiếu tệp · "}
                     {formatTime(clipLen(c))}
                     {(c.speed ?? 1) !== 1 ? ` · ${c.speed}×` : ""}
                   </span>

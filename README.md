@@ -55,6 +55,7 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Dòng thời gian mượt hơn (vạch xem đi theo từng khung hình, tự lật trang khi phát), phím tắt kiểu các app dựng video quen thuộc ghi ngay trên nút: Space, S hoặc Ctrl+B, Q, W, Delete, ← →, Shift+← →, ↑ ↓ tới chỗ nối, Home, End, = và - hoặc Ctrl + lăn chuột để phóng dòng thời gian, Ctrl+D nhân đôi đoạn, phím ? mở bảng phím tắt.
 - [x] Video đợt 5: mỗi đoạn và ảnh có màu riêng (6 bộ lọc giống chế độ Hình, độ sáng, tương phản, độ rực màu, ấm lạnh), xoay 90°, lật ngang, cắt khung 9:16, 1:1, 4:5, 16:9 và chọn phần giữ lại; thu giọng đọc bằng micro ngay trong app (video phát theo, bản thu đặt đúng chỗ bắt đầu, nằm lớp riêng nếu chồng lên nhạc).
 - [x] Video đợt 6: nút **Theo người trong hình** cắt đoạn theo khung của video và cho khung trượt theo người (hay vật chính) suốt đoạn, dùng luôn model tách nền chạy trên máy; tìm nhịp nhạc của bài (hiện chấm xanh trên dòng nhạc), kéo chữ và phụ đề tự bám vào nhịp, nút **Chữ mỗi 1, 2, 4 nhịp** cho các chữ hiện lần lượt theo nhịp, nút **Khớp chỗ nối video với nhịp**.
+- [x] 4 mẫu video dựng sẵn cho shop (Ra mắt sản phẩm 15 giây, Sale chớp nhoáng 10 giây, Đập hộp 20 giây, Kể chuyện 3 cảnh 12 giây): chọn mẫu, thêm video hay ảnh là chúng lần lượt vào các cảnh trống, chữ, chuyển cảnh, nhịp đã sẵn; bấm cảnh trống để chọn tệp riêng cho cảnh đó.
 - [ ] Tiếp theo: xem lộ trình trong tài liệu plan.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
@@ -222,7 +223,9 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
 38. Mở ngăn **Nhạc**, bấm **Thu giọng đọc** (lần đầu máy hỏi quyền dùng micro), đọc theo video rồi bấm Space để dừng.
 39. Thêm một video quay ngang có người đi lại, chọn đoạn, bấm **Theo người trong hình**: khung dọc trượt theo người.
 40. Thêm một bài nhạc có nhịp, thêm vài chữ, bấm vào bài trên dòng nhạc rồi **Chữ mỗi 2 nhịp**.
-41. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+41. Trong ngăn **Video**, bấm mẫu **Ra mắt sản phẩm**, rồi **Thêm video hoặc ảnh** chọn 4 tệp: chúng vào 4 cảnh.
+    Bấm vào chữ trên khung để sửa tên và giá.
+42. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
@@ -280,7 +283,7 @@ Video dùng cùng hệ lệnh: `add_clip`, `remove_clip`, `update_clip` (cắt �
 `anim_in`, `anim_out` (`kind`: `fade`, `rise`, `slide`, `pop`, `zoom`, `type`) để chọn cách hiện và tắt.
 Nhạc: `add_audio`, `remove_audio`, `update_audio` (dời, cắt, âm lượng, `fade_in_ms`, `fade_out_ms`). Phụ đề:
 `set_captions`, `update_caption`, `set_caption_style`. `update_clip` nhận thêm `fit` (`contain` hoặc `cover`),
-`speed` (0.25 đến 4), `zoom` (`in`, `out` hoặc `null`) và `look` (`adjust`, `crop`, `rotate` 0/90/180/270, `flip`, `follow`: các điểm `t`, `x`, `y` cho khung trượt theo). `cut_range` (`start_ms`, `end_ms`) bỏ một khúc của dòng
+`speed` (0.25 đến 4), `zoom` (`in`, `out` hoặc `null`) và `asset` (đổi tệp của đoạn, dùng khi điền cảnh trống của mẫu), `look` (`adjust`, `crop`, `rotate` 0/90/180/270, `flip`, `follow`: các điểm `t`, `x`, `y` cho khung trượt theo). `cut_range` (`start_ms`, `end_ms`) bỏ một khúc của dòng
 thời gian, dời phụ đề và layer phía sau lên.
 
 ```json
