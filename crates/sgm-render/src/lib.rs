@@ -338,7 +338,7 @@ impl Renderer {
 
     /// Draws one subtitle line in the document's caption style, centred across the frame.
     fn draw_caption(&mut self, canvas: &mut Pixmap, doc: &Document, words: &str, scale: f32) {
-        if words.trim().is_empty() {
+        if words.trim().is_empty() || doc.is_hidden(sgm_core::Track::Captions) {
             return;
         }
         let style = doc.caption_style.clone().unwrap_or_default();
@@ -1120,6 +1120,31 @@ mod tests {
         let mut d = Document::new(200, 100);
         d.layers.push(layer);
         d
+    }
+
+    #[test]
+    fn hidden_captions_are_not_drawn() {
+        let mut doc: Document = Document::from_json(
+            r##"{"width":100,"height":100,"background":"#000000","duration_ms":2000,
+              "captions":[{"id":"c","start_ms":0,"end_ms":2000,"text":"Xin chào"}],
+              "caption_style":{"size":0.2,"color":"#FFFFFF","position":0.5},"layers":[]}"##,
+        )
+        .unwrap();
+        let mut r = Renderer::new();
+        let lit = |p: &Pixmap| p.pixels().iter().filter(|c| c.red() > 128).count();
+        assert!(lit(&r.render_frame(&doc, 1.0, Some(500), false).unwrap()) > 0);
+        sgm_core::apply(
+            &mut doc,
+            &sgm_core::Command::SetTrackHidden {
+                track: sgm_core::Track::Captions,
+                hidden: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            lit(&r.render_frame(&doc, 1.0, Some(500), false).unwrap()),
+            0
+        );
     }
 
     #[test]

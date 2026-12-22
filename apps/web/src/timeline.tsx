@@ -2,9 +2,9 @@
 // showing when it appears, the ruler and the playhead. Every change is a core command, so it
 // can be undone; a whole drag is one undo step.
 import { memo, useEffect, useRef, useState } from "react";
-import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, Mic, ArrowLeftToLine, ArrowRightToLine, Keyboard } from "lucide-react";
-import type { Command, Layer, SgmDocument } from "./types";
-import { clipLen, clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
+import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, Mic, ArrowLeftToLine, ArrowRightToLine, Keyboard, Eye, EyeOff, Volume2, VolumeX } from "lucide-react";
+import type { Command, Layer, SgmDocument, Track } from "./types";
+import { clipLen, clipStarts, formatTime, isHidden, timelineMs, type VideoMedia } from "./video";
 import { snapToBeat } from "./beats";
 import { isEmptyScene } from "./videoTemplates";
 
@@ -101,6 +101,7 @@ export function Timeline({
 }) {
   const clips = doc.clips ?? [];
   const total = timelineMs(doc);
+  const toggleTrack = (track: Track) => run({ op: "set_track_hidden", track, hidden: !isHidden(doc, track) });
   const starts = clipStarts(clips);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Pixels per second. Until the user zooms, the whole video fits the visible width.
@@ -398,7 +399,13 @@ export function Timeline({
               </span>
             ))}
           </div>
-          <div className="tl-row main" onPointerDown={begin({ kind: "seek" })}>
+          <div className={`tl-row main ${isHidden(doc, "video") ? "row-off" : ""}`} onPointerDown={begin({ kind: "seek" })}>
+            {clips.length > 0 && (
+              <div className="tl-switches">
+                <RowSwitch on={!isHidden(doc, "video")} kind="eye" label="hình video" onToggle={() => toggleTrack("video")} />
+                <RowSwitch on={!isHidden(doc, "video_sound")} kind="sound" label="tiếng của video" onToggle={() => toggleTrack("video_sound")} />
+              </div>
+            )}
             {!clips.length && (
               <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={onAddVideo}>
                 <Film size={16} /> Thêm video để bắt đầu
@@ -465,7 +472,14 @@ export function Timeline({
             )}
           </div>
           {(doc.audio ?? []).length > 0 && (
-            <div className="tl-row music" style={{ height: lanes.count * 30 }} onPointerDown={begin({ kind: "seek" })}>
+            <div
+              className={`tl-row music ${isHidden(doc, "audio") ? "row-off" : ""}`}
+              style={{ height: lanes.count * 30 }}
+              onPointerDown={begin({ kind: "seek" })}
+            >
+              <div className="tl-switches">
+                <RowSwitch on={!isHidden(doc, "audio")} kind="sound" label="nhạc và giọng đọc" onToggle={() => toggleTrack("audio")} />
+              </div>
               {(doc.audio ?? []).map((a) => {
                 const m = media[a.asset];
                 const len = a.out_ms - a.in_ms;
@@ -510,12 +524,15 @@ export function Timeline({
           )}
           {(doc.captions ?? []).length > 0 && (
             <div
-              className="tl-row captions"
+              className={`tl-row captions ${isHidden(doc, "captions") ? "row-off" : ""}`}
               onPointerDown={(e) => {
                 const at = msAt(e.clientX);
                 begin({ kind: "cap-select", x0: e.clientX, from: at, to: at, additive: e.shiftKey, base: selectedCaptions })(e);
               }}
             >
+              <div className="tl-switches">
+                <RowSwitch on={!isHidden(doc, "captions")} kind="eye" label="phụ đề" onToggle={() => toggleTrack("captions")} />
+              </div>
               {drag?.kind === "cap-select" && (
                 <div
                   className="tl-marquee"
@@ -560,7 +577,15 @@ export function Timeline({
               begin({ kind, id: l.id, x0: e.clientX, start0: s, end0: en, key: `time:${l.id}:${Date.now()}` })(e);
             };
             return (
-              <div key={l.id} className="tl-row" onPointerDown={begin({ kind: "seek" })}>
+              <div key={l.id} className={`tl-row ${l.visible === false ? "row-off" : ""}`} onPointerDown={begin({ kind: "seek" })}>
+                <div className="tl-switches">
+                  <RowSwitch
+                    on={l.visible !== false}
+                    kind="eye"
+                    label={name}
+                    onToggle={() => run({ op: "update_layer", id: l.id, patch: { visible: l.visible === false } })}
+                  />
+                </div>
                 <div
                   className={`tl-layer kind-${l.type} ${selectedLayers.includes(l.id) ? "active" : ""} ${l.time ? "" : "always"}`}
                   style={{ left: px(s), width: Math.max(6, px(en - s)) }}
@@ -597,4 +622,19 @@ function FilmstripTiles({ media, inMs, speed, width, pxPerSec }: { media: VideoM
     tiles.push(<span key={i} className="tl-frame" style={{ left: i * tileW, width: tileW, backgroundImage: `url(${best.src})` }} />);
   }
   return <div className="tl-strip">{tiles}</div>;
+}
+
+/** The small switches pinned to the left of a timeline row: show or hide it, sound on or off. */
+function RowSwitch({ on, kind, label, onToggle }: { on: boolean; kind: "eye" | "sound"; label: string; onToggle: () => void }) {
+  const Icon = kind === "eye" ? (on ? Eye : EyeOff) : on ? Volume2 : VolumeX;
+  return (
+    <button
+      className={`tl-switch ${on ? "" : "off"}`}
+      title={`${on ? (kind === "eye" ? "Ẩn" : "Tắt tiếng") : kind === "eye" ? "Hiện" : "Bật tiếng"} ${label}`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={onToggle}
+    >
+      <Icon size={13} />
+    </button>
+  );
 }

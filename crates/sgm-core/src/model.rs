@@ -31,9 +31,26 @@ pub struct Document {
     /// How subtitles look; `None` uses the default style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caption_style: Option<crate::CaptionStyle>,
+    /// Whole rows of the timeline switched off, for the preview and the exported file alike.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<Track>,
     /// Bottom to top: the last layer is drawn on top.
     #[serde(default)]
     pub layers: Vec<Layer>,
+}
+
+/// A row of the timeline that can be switched off as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Track {
+    /// The picture of the main video track.
+    Video,
+    /// The sound of the main video track.
+    VideoSound,
+    /// Music and voice.
+    Audio,
+    /// Subtitles.
+    Captions,
 }
 
 fn default_version() -> u32 {
@@ -56,8 +73,14 @@ impl Document {
             audio: Vec::new(),
             captions: Vec::new(),
             caption_style: None,
+            hidden: Vec::new(),
             layers: Vec::new(),
         }
+    }
+
+    /// Whether a whole row of the timeline is switched off.
+    pub fn is_hidden(&self, track: Track) -> bool {
+        self.hidden.contains(&track)
     }
 
     pub fn from_json(json: &str) -> Result<Self, crate::CoreError> {

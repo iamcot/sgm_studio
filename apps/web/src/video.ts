@@ -21,7 +21,7 @@ import {
   getFirstEncodableVideoCodec,
 } from "mediabunny";
 import { findBeats } from "./beats";
-import type { Adjust, AudioItem, Clip, ClipFit, ClipLook, FollowPoint, SgmDocument, TransitionKind } from "./types";
+import type { Adjust, AudioItem, Clip, ClipFit, ClipLook, FollowPoint, SgmDocument, Track, TransitionKind } from "./types";
 
 export type VideoMedia = {
   id: string;
@@ -278,6 +278,9 @@ function songBeats(sound: AudioBuffer): { beats: number[]; bpm: number } {
 }
 
 /** Same rule as `AudioItem::level_at` in sgm-core. */
+/** Whether a whole timeline row is switched off. */
+export const isHidden = (doc: SgmDocument, track: Track) => (doc.hidden ?? []).includes(track);
+
 export function audioLevel(a: AudioItem, t: number): number {
   const end = a.start_ms + a.out_ms - a.in_ms;
   if (t < a.start_ms || t >= end) return 0;
@@ -608,7 +611,12 @@ export class Player {
   time = 0;
   playing = false;
   private els = new Map<string, HTMLVideoElement>();
-  private sounds = new Map<string, HTMLAudioElement>();
+  private ctx: AudioContext | null = null;
+  private buffers = new Map<string, AudioBuffer | Promise<AudioBuffer | null>>();
+  private nodes: AudioBufferSourceNode[] = [];
+  private soundKey = "";
+  private soundStartCtx = 0;
+  private soundStartTime = 0;
   private box: HTMLDivElement;
   private raf = 0;
   private active = -1;
@@ -629,67 +637,124 @@ export class Player {
   dispose() {
     this.pause();
     for (const [, el] of this.els) el.removeAttribute("src");
-    for (const [, el] of this.sounds) el.removeAttribute("src");
+    this.stopSounds();
+    void this.ctx?.close();
     this.box.remove();
   }
 
-  private soundElement(item: AudioItem): HTMLAudioElement | null {
-    const m = this.getMedia(item.asset);
-    if (!m) return null;
-    let el = this.sounds.get(item.id);
-    if (el && el.dataset.asset !== item.asset) {
-      el.remove();
-      el = undefined;
+  /** Decodes each sound file once, for the mixer. */
+  private buffer(asset: string): AudioBuffer | null {
+    const got = this.buffers.get(asset);
+    if (got) return got instanceof AudioBuffer ? got : null;
+    const m = this.getMedia(asset);
+    if (m?.sound) {
+      this.buffers.set(asset, m.sound);
+      return m.sound;
     }
-    if (!el) {
-      el = document.createElement("audio");
-      el.dataset.asset = item.asset;
-      el.src = m.url;
-      el.preload = "auto";
-      this.box.appendChild(el);
-      this.sounds.set(item.id, el);
-    }
-    return el;
+    if (!m?.file) return null;
+    const ctx = this.audioCtx();
+    this.buffers.set(
+      asset,
+      m.file
+        .arrayBuffer()
+        .then((b) => ctx.decodeAudioData(b))
+        .then((buf) => {
+          this.buffers.set(asset, buf);
+          // It arrived while playing: put it in at the right place.
+          if (this.playing) this.syncSounds(true);
+          return buf;
+        })
+        .catch(() => {
+          this.buffers.delete(asset);
+          return null;
+        }),
+    );
+    return null;
   }
 
-  /** Starts, stops and sets the level of the music to match the timeline at `this.time`. */
-  private syncSounds(seeked: boolean) {
-    const d = this.getDoc();
-    const items = d.audio ?? [];
-    for (const [id, el] of this.sounds) {
-      if (!items.some((a) => a.id === id)) {
-        el.pause();
-        el.remove();
-        this.sounds.delete(id);
+  private audioCtx(): AudioContext {
+    if (!this.ctx) this.ctx = new AudioContext({ latencyHint: "playback" });
+    return this.ctx;
+  }
+
+  private stopSounds() {
+    for (const n of this.nodes) {
+      try {
+        n.stop();
+      } catch {
+        /* already stopped */
       }
+      n.disconnect();
     }
+    this.nodes = [];
+  }
+
+  /**
+   * Plays the music and voice through Web Audio, each sound scheduled on the audio clock from
+   * where the timeline is. Media elements had to be nudged into sync, and every nudge on an mp3
+   * was an audible gap; scheduled buffers play straight through. They are scheduled again only
+   * when the timeline jumps, the sounds change, or the picture's clock drifts away.
+   */
+  private syncSounds(seeked: boolean) {
+    const doc = this.getDoc();
+    const items = isHidden(doc, "audio") ? [] : (doc.audio ?? []);
+    for (const a of items) this.buffer(a.asset);
+    if (!this.playing) {
+      this.stopSounds();
+      return;
+    }
+    const ctx = this.audioCtx();
+    if (ctx.state === "suspended") void ctx.resume();
+    const key = JSON.stringify(items) + [...this.buffers.values()].filter((b) => b instanceof AudioBuffer).length;
+    const expected = this.soundStartTime + (ctx.currentTime - this.soundStartCtx) * 1000;
+    const drift = Math.abs(expected - this.time);
+    if (!seeked && key === this.soundKey && drift < 200) return;
+    this.stopSounds();
+    this.soundKey = key;
+    // A little ahead, so every sound starts on time instead of late.
+    const lead = 0.05;
+    const at0 = ctx.currentTime + lead;
+    this.soundStartCtx = at0;
+    this.soundStartTime = this.time;
     for (const a of items) {
-      const el = this.soundElement(a);
-      if (!el) continue;
-      const level = audioLevel(a, this.time);
-      const inside = this.time >= a.start_ms && this.time < a.start_ms + a.out_ms - a.in_ms;
-      if (!this.playing || !inside) {
-        if (!el.paused) el.pause();
-        continue;
+      const buf = this.buffer(a.asset);
+      if (!buf) continue;
+      const len = a.out_ms - a.in_ms;
+      const end = a.start_ms + len;
+      if (end <= this.time) continue;
+      const from = Math.max(this.time, a.start_ms);
+      const when = at0 + (from - this.time) / 1000;
+      const offset = (a.in_ms + from - a.start_ms) / 1000;
+      const dur = (end - from) / 1000;
+      if (offset >= buf.duration || dur <= 0) continue;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const gain = ctx.createGain();
+      // Volume and fades as gain steps along the way (the same curve as audioLevel).
+      const steps = 24;
+      gain.gain.setValueAtTime(audioLevel(a, from), when);
+      for (let i = 1; i <= steps; i++) {
+        const t = from + ((end - from) * i) / steps;
+        const inFade = a.fade_in_ms && t - a.start_ms <= a.fade_in_ms;
+        const outFade = a.fade_out_ms && end - t <= a.fade_out_ms;
+        if (inFade || outFade || i === steps) gain.gain.linearRampToValueAtTime(Math.max(0, audioLevel(a, Math.min(t, end - 1))), when + (t - from) / 1000);
       }
-      el.volume = Math.min(1, Math.max(0, level));
-      const want = (a.in_ms + this.time - a.start_ms) / 1000;
-      if (el.paused || seeked || Math.abs(el.currentTime - want) > 0.3) {
-        el.currentTime = want;
-        if (el.paused) void el.play().catch(() => {});
-      }
+      src.connect(gain).connect(ctx.destination);
+      src.start(when, offset, dur);
+      this.nodes.push(src);
     }
   }
 
   /** Forgets every element, after the media changed (a project was opened). */
   reset() {
     this.pause();
-    for (const [, el] of [...this.els, ...this.sounds]) {
+    for (const [, el] of this.els) {
       el.removeAttribute("src");
       el.remove();
     }
     this.els.clear();
-    this.sounds.clear();
+    this.stopSounds();
+    this.buffers.clear();
     this.time = 0;
   }
 
@@ -770,6 +835,8 @@ export class Player {
         const el = this.element(doc.clips![index]);
         if (el) el.currentTime = source / 1000;
       }
+      // Decode the sounds now, so playing starts with them ready.
+      this.syncSounds(true);
     }
     this.onChange();
   }
@@ -792,7 +859,8 @@ export class Player {
   }
 
   private setVolume(el: HTMLVideoElement, clip: Clip, k: number) {
-    const v = Math.min(1, Math.max(0, (clip.volume ?? 1) * k));
+    const off = isHidden(this.getDoc(), "video_sound");
+    const v = off ? 0 : Math.min(1, Math.max(0, (clip.volume ?? 1) * k));
     el.volume = v;
     el.muted = v === 0;
     // Faster or slower; the voice goes higher or lower with it, as it does in the exported file.
@@ -898,7 +966,7 @@ export class Player {
     this.playing = false;
     cancelAnimationFrame(this.raf);
     for (const [, el] of this.els) el.pause();
-    for (const [, el] of this.sounds) el.pause();
+    this.stopSounds();
     this.onChange();
   }
 }
@@ -960,8 +1028,8 @@ export async function exportVideo(opts: {
   if (!videoCodec) throw new Error("Máy này chưa xuất được video (trình duyệt thiếu bộ mã hóa)");
   const clips = doc.clips ?? [];
   const wantsSound =
-    clips.some((c) => (c.volume ?? 1) > 0 && opts.media(c.asset)?.hasAudio) ||
-    (doc.audio ?? []).some((a) => (a.volume ?? 1) > 0 && opts.media(a.asset)?.sound);
+    (!isHidden(doc, "video_sound") && clips.some((c) => (c.volume ?? 1) > 0 && opts.media(c.asset)?.hasAudio)) ||
+    (!isHidden(doc, "audio") && (doc.audio ?? []).some((a) => (a.volume ?? 1) > 0 && opts.media(a.asset)?.sound));
   const audioCodec = wantsSound
     ? await getFirstEncodableAudioCodec(["aac", "opus"], { numberOfChannels: 2, sampleRate: 48000 })
     : null;
@@ -1067,7 +1135,7 @@ export async function exportVideo(opts: {
       if (opts.cancelled()) throw new Error("Đã hủy xuất video");
     };
 
-    if (!clips.length) {
+    if (!clips.length || isHidden(doc, "video")) {
       while (frame < frames) {
         drawVideoFrame(ctx, W, H, doc.background, null, 0, 0);
         await addFrame();
@@ -1075,7 +1143,7 @@ export async function exportVideo(opts: {
     }
     // Frames of the old clip that run past its end, kept for the transition into the next one.
     let tail: Picture[] = [];
-    for (let i = 0; i < clips.length; i++) {
+    for (let i = 0; i < (isHidden(doc, "video") ? 0 : clips.length); i++) {
       const into = transitionAtCut(doc, i, starts);
       const out = transitionAtCut(doc, i + 1, starts);
       const end = i + 1 < clips.length ? starts[i + 1] : total;
@@ -1165,7 +1233,7 @@ async function mixSound(
   const starts = clipStarts(clips);
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
-    const volume = ignoreVolume ? 1 : (clip.volume ?? 1);
+    const volume = ignoreVolume ? 1 : isHidden(doc, "video_sound") ? 0 : (clip.volume ?? 1);
     const m = media(clip.asset);
     if (!m?.hasAudio || volume <= 0) continue;
     const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
@@ -1226,7 +1294,7 @@ async function mixSound(
     }
   }
   // The music track: each piece trimmed, placed and faded as on the timeline.
-  for (const a of music ? (doc.audio ?? []) : []) {
+  for (const a of music && !isHidden(doc, "audio") ? (doc.audio ?? []) : []) {
     const sound = media(a.asset)?.sound;
     const volume = a.volume ?? 1;
     if (!sound || volume <= 0 || a.start_ms >= totalMs) continue;

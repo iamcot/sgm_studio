@@ -32,19 +32,51 @@ export type ProductVideoRequest = {
 
 const EMPTY: ProductInfo = { name: "", price: "", oldPrice: "", points: ["", "", ""], offer: "", cta: DEFAULT_CTA, style: "nang-dong" };
 
+/** What the dialog holds, kept by the app between openings so a video can be made again. */
+export type ProductDraft = {
+  photos: File[];
+  info: ProductInfo;
+  lines: ScriptLine[];
+  edited: boolean;
+  cutout: boolean;
+  useVoice: boolean;
+};
+
+export const emptyDraft = (): ProductDraft => ({
+  photos: [],
+  info: EMPTY,
+  lines: writeScript(EMPTY),
+  edited: false,
+  cutout: true,
+  useVoice: voiceReady(loadVoiceSettings()),
+});
+
 export function ProductVideoDialog(props: {
+  draft: ProductDraft;
+  onDraft: (d: ProductDraft) => void;
   onClose: () => void;
   onMake: (r: ProductVideoRequest) => void;
   pickFiles: () => Promise<File[]>;
   busy: string | null;
 }) {
-  const [photos, setPhotos] = useState<File[]>([]);
-  const [info, setInfo] = useState<ProductInfo>(EMPTY);
-  const [lines, setLines] = useState<ScriptLine[]>(() => writeScript(EMPTY));
-  const [edited, setEdited] = useState(false);
-  const [cutout, setCutout] = useState(true);
+  const [photos, setPhotos] = useState<File[]>(props.draft.photos);
+  const [info, setInfo] = useState<ProductInfo>(props.draft.info);
+  const [lines, setLines] = useState<ScriptLine[]>(props.draft.lines);
+  const [edited, setEdited] = useState(props.draft.edited);
+  const [cutout, setCutout] = useState(props.draft.cutout);
   const [voice, setVoice] = useState<VoiceSettings>(loadVoiceSettings);
-  const [useVoice, setUseVoice] = useState(() => voiceReady(loadVoiceSettings()));
+  const [useVoice, setUseVoice] = useState(props.draft.useVoice);
+  // Everything typed stays with the app, so closing and opening again picks up where it was.
+  const { onDraft } = props;
+  useEffect(() => onDraft({ photos, info, lines, edited, cutout, useVoice }), [onDraft, photos, info, lines, edited, cutout, useVoice]);
+  const startOver = () => {
+    const d = emptyDraft();
+    setPhotos(d.photos);
+    setInfo(d.info);
+    setLines(d.lines);
+    setEdited(false);
+    setCutout(true);
+  };
   const [voices, setVoices] = useState<{ id: string; name: string; note: string }[]>([]);
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
@@ -306,7 +338,10 @@ export function ProductVideoDialog(props: {
           </section>
         </div>
         <footer>
-          <span className="hint">{props.busy ?? (ready ? "Video dọc 9:16, thay video đang làm (Ctrl+Z để lấy lại)." : "Cần ít nhất 1 ảnh và tên sản phẩm.")}</span>
+          <button className="ghost" onClick={startOver} disabled={!!props.busy} title="Xóa ảnh, thông tin và lời đọc để làm sản phẩm khác">
+            <RotateCcw size={14} /> Làm sản phẩm mới
+          </button>
+          <span className="hint pv-status">{props.busy ?? (ready ? "Video dọc 9:16, thay video đang làm (Ctrl+Z để lấy lại)." : "Cần ít nhất 1 ảnh và tên sản phẩm.")}</span>
           <button
             className="primary"
             disabled={!ready || !!props.busy || (useVoice && !voiceOk)}

@@ -417,3 +417,22 @@ fn flip_shadow_and_group_patch_and_undo() {
     .unwrap();
     assert!(ed.apply(&bad).is_err());
 }
+
+#[test]
+fn track_hiding_round_trips() {
+    let mut doc = Document::new(100, 100);
+    let hide = Command::SetTrackHidden {
+        track: Track::Audio,
+        hidden: true,
+    };
+    let undo = apply(&mut doc, &hide).unwrap();
+    assert!(doc.is_hidden(Track::Audio));
+    // Hiding twice keeps one entry.
+    apply(&mut doc, &hide).unwrap();
+    assert_eq!(doc.hidden, vec![Track::Audio]);
+    let json = serde_json::to_string(&doc).unwrap();
+    assert!(json.contains("\"hidden\":[\"audio\"]"), "{json}");
+    apply(&mut doc, &undo).unwrap();
+    assert!(!doc.is_hidden(Track::Audio));
+    assert!(!doc.to_json_pretty().contains("hidden"));
+}

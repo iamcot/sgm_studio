@@ -136,6 +136,11 @@ pub enum Command {
     SetCaptionStyle {
         style: Option<CaptionStyle>,
     },
+    /// Switches a whole row of the timeline off or back on.
+    SetTrackHidden {
+        track: crate::Track,
+        hidden: bool,
+    },
     /// Moves a clip to a new place on the main track (0 = first).
     MoveClip {
         id: String,
@@ -251,6 +256,8 @@ impl Command {
             Command::SetCaptions { .. } => "Đặt phụ đề".to_string(),
             Command::UpdateCaption { .. } => "Sửa phụ đề".to_string(),
             Command::SetCaptionStyle { .. } => "Kiểu phụ đề".to_string(),
+            Command::SetTrackHidden { hidden: true, .. } => "Ẩn dòng".to_string(),
+            Command::SetTrackHidden { hidden: false, .. } => "Hiện dòng".to_string(),
             Command::SetDuration { .. } => "Đổi thời lượng".to_string(),
             Command::Batch { label, commands } => label
                 .clone()
@@ -644,6 +651,17 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             }
             let before = std::mem::replace(&mut doc.caption_style, style.clone());
             Ok(Command::SetCaptionStyle { style: before })
+        }
+        Command::SetTrackHidden { track, hidden } => {
+            let before = doc.is_hidden(*track);
+            doc.hidden.retain(|t| t != track);
+            if *hidden {
+                doc.hidden.push(*track);
+            }
+            Ok(Command::SetTrackHidden {
+                track: *track,
+                hidden: before,
+            })
         }
         Command::SetDuration { duration_ms } => {
             let before = doc.duration_ms;

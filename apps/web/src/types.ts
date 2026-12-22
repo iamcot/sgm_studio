@@ -153,8 +153,11 @@ export type SgmDocument = {
   audio?: AudioItem[];
   captions?: Caption[];
   caption_style?: CaptionStyle;
+  /** Whole timeline rows switched off, in the preview and the exported file. */
+  hidden?: Track[];
   layers: Layer[];
 };
+export type Track = "video" | "video_sound" | "audio" | "captions";
 
 export type LayerPatch = Partial<{
   name: string;
@@ -212,6 +215,7 @@ export type Command =
   | { op: "set_captions"; captions: Caption[] }
   | { op: "update_caption"; id: string; start_ms?: number; end_ms?: number; text?: string }
   | { op: "set_caption_style"; style: CaptionStyle | null }
+  | { op: "set_track_hidden"; track: Track; hidden: boolean }
   | { op: "move_clip"; id: string; index: number }
   | { op: "split_clip"; id: string; at_ms: number; new_id: string }
   | { op: "set_duration"; duration_ms: number }

@@ -31,7 +31,7 @@ import { CaptionsDrawer, LANGUAGE_NAMES, MusicDrawer, MusicPanel, type AutoState
 import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
 import { estimateMs, framePhoto, productStyle, productVideoCommands } from "./productVideo";
-import { ProductVideoDialog, type ProductVideoRequest } from "./productVideoPanel";
+import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
 import { speak } from "./voice";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
@@ -108,6 +108,7 @@ import {
   findSubject,
   formatTime,
   loadAudio,
+  isHidden,
   loadImage,
   PHOTO_MS,
   loadVideo,
@@ -305,6 +306,12 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeId>(() => (localStorage.getItem("sgm-theme") as ThemeId) || "co-ban");
   const [themeOpen, setThemeOpen] = useState(false);
   const [productOpen, setProductOpen] = useState(false);
+  // The sales-video dialog's inputs, and what was already made from them, kept for the next try.
+  const productDraft = useRef<ProductDraft | null>(null);
+  const keepDraft = useCallback((d: ProductDraft) => {
+    productDraft.current = d;
+  }, []);
+  const productCache = useRef({ framed: new Map<string, string>(), cut: new Map<string, ImageBitmap>(), voice: new Map<string, string>() });
   useEffect(() => {
     if (theme === "co-ban") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
@@ -423,7 +430,8 @@ export default function App() {
     canvas.style.width = `${doc.width * viewScale}px`;
     canvas.style.height = `${doc.height * viewScale}px`;
     const ctx = canvas.getContext("2d")!;
-    const now = player.frame();
+    // A hidden video row shows only the background under the layers.
+    const now = isHidden(doc, "video") ? null : player.frame();
     if (now && "tr" in now) {
       drawTransitionFrame(ctx, w, h, doc.background, now.tr.kind, now.p, now.a, now.b);
     } else {
@@ -1109,29 +1117,43 @@ export default function App() {
     };
     const added: VideoMedia[] = [];
     try {
-      // 1. Photos, framed for the vertical video.
+      // 1. Photos, framed for the vertical video. A photo framed before in the same way is reused.
+      const cache = productCache.current;
+      const fileKey = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
       const photos: string[] = [];
       for (let i = 0; i < r.photos.length; i++) {
+        const f = r.photos[i];
+        const key = `${fileKey(f)}|${style.id}|${r.cutout}`;
+        const had = cache.framed.get(key);
+        if (had && mediaRef.current[had]) {
+          photos.push(had);
+          continue;
+        }
         setBusy(`Đang dựng ảnh ${i + 1}/${r.photos.length}${r.cutout ? " (tách nền, lần đầu tải model khoảng 5 MB)" : ""}…`);
-        const bitmap = await createImageBitmap(r.photos[i], { imageOrientation: "from-image" });
+        const bitmap = await createImageBitmap(f, { imageOrientation: "from-image" });
         let cut: ImageBitmap | undefined;
         if (r.cutout) {
-          // The cut-out runs on a copy no bigger than 1024 px, then is trimmed to the product.
-          const k = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
-          const w = Math.max(1, Math.round(bitmap.width * k));
-          const h = Math.max(1, Math.round(bitmap.height * k));
-          const c = document.createElement("canvas");
-          c.width = w;
-          c.height = h;
-          const g = c.getContext("2d")!;
-          g.drawImage(bitmap, 0, 0, w, h);
-          const px = g.getImageData(0, 0, w, h);
-          const out = await removeBackground(w, h, new Uint8Array(px.data.buffer.slice(0)));
-          cut = await trimmedBitmap(out, w, h);
+          cut = cache.cut.get(fileKey(f));
+          if (!cut) {
+            // The cut-out runs on a copy no bigger than 1024 px, then is trimmed to the product.
+            const k = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+            const w = Math.max(1, Math.round(bitmap.width * k));
+            const h = Math.max(1, Math.round(bitmap.height * k));
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            const g = c.getContext("2d")!;
+            g.drawImage(bitmap, 0, 0, w, h);
+            const px = g.getImageData(0, 0, w, h);
+            const out = await removeBackground(w, h, new Uint8Array(px.data.buffer.slice(0)));
+            cut = await trimmedBitmap(out, w, h);
+            cache.cut.set(fileKey(f), cut);
+          }
         }
         const blob = await framePhoto(bitmap, style, cut);
         const id = freeMedia("photo");
         added.push(await loadImage(new File([blob], `san-pham-${i + 1}.png`, { type: "image/png" }), id));
+        cache.framed.set(key, id);
         photos.push(id);
       }
       // 2. The voice, one line at a time, so each line's length is known.
@@ -1142,11 +1164,22 @@ export default function App() {
           lens.push(estimateMs(r.lines[i].text));
           continue;
         }
+        // The same sentence in the same voice is read once; trying again costs nothing.
+        const { elKey: _a, fptKey: _b, googleKey: _c, elVoiceName: _d, ...how } = r.voice;
+        const vkey = JSON.stringify([how, r.lines[i].text.trim()]);
+        const had = cache.voice.get(vkey);
+        const old = had ? (mediaRef.current[had] ?? added.find((m) => m.id === had)) : undefined;
+        if (old) {
+          voices.push(old.id);
+          lens.push(Math.max(400, old.duration_ms));
+          continue;
+        }
         setBusy(`Đang tạo giọng đọc câu ${i + 1}/${r.lines.length}…`);
         const blob = await speak(r.lines[i].text, r.voice);
         const id = freeMedia("voice");
         const m = await loadAudio(new File([blob], `loi-doc-${i + 1}.mp3`, { type: "audio/mpeg" }), id);
         added.push(m);
+        cache.voice.set(vkey, id);
         voices.push(id);
         lens.push(Math.max(400, m.duration_ms));
       }
@@ -2859,6 +2892,8 @@ export default function App() {
         )}
         {productOpen && (
           <ProductVideoDialog
+            draft={productDraft.current ?? emptyDraft()}
+            onDraft={keepDraft}
             busy={busy}
             onClose={() => setProductOpen(false)}
             onMake={makeProductVideo}
