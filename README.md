@@ -58,6 +58,10 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] 4 mẫu video dựng sẵn cho shop (Ra mắt sản phẩm 15 giây, Sale chớp nhoáng 10 giây, Đập hộp 20 giây, Kể chuyện 3 cảnh 12 giây): chọn mẫu, thêm video hay ảnh là chúng lần lượt vào các cảnh trống, chữ, chuyển cảnh, nhịp đã sẵn; bấm cảnh trống để chọn tệp riêng cho cảnh đó.
 - [x] 3 giao diện để chọn ở nút **Giao diện** trên thanh trên cùng: **Đêm** (tối, thiết kế phát sáng ở giữa), **Kem** (sáng ấm, chữ kiểu tạp chí, bảng nổi), **Pop** (màu rực, viền đậm, bóng cứng), hoặc **Như cũ**. App nhớ lựa chọn cho lần mở sau.
 - [x] **Ảnh sản phẩm thành video** (ngăn Video): chọn 1 đến 8 ảnh, nhập tên, giá, giá gốc, điểm nổi bật, ưu đãi, chọn phong cách Năng động, Sang trọng hoặc Dễ thương. App tách nền cho sản phẩm nổi trên nền màu, viết lời đọc (sửa được từng câu), đọc bằng giọng ElevenLabs (hoặc FPT.AI, Google) và dựng video dọc 9:16 có chữ giá, phần trăm giảm, ưu đãi, lời kêu gọi và phụ đề. Khóa API dán trong bảng đó, chỉ lưu trên máy.
+- [x] Dòng thời gian có nút ẩn hiện và tắt tiếng ở đầu mỗi dòng (hình video, tiếng video, nhạc và giọng, phụ đề, từng layer), tính cả khi xuất. Giọng đọc và nhạc phát liền mạch khi xem trước.
+- [x] Bảng **Ảnh sản phẩm thành video** giữ nguyên ảnh, chữ, lời đọc sau khi tạo để sửa và tạo lại; câu nào không đổi thì dùng lại giọng cũ. Nút **Làm sản phẩm mới** xóa hết.
+- [x] Dùng **Claude Code** đã đăng nhập trên máy (chỉ app máy tính): nút **Viết lời bằng Claude** trong bảng video sản phẩm, **Viết prompt bằng Claude** trong ngăn Ảnh. Claude Code chạy không có công cụ, trong thư mục trống, chỉ trả lời chữ.
+- [x] **Tạo ảnh bằng ChatGPT** (ngăn Ảnh): app viết prompt, chép vào bộ nhớ tạm và mở ChatGPT trong cửa sổ riêng; anh tự đăng nhập, dán, bấm gửi. Ảnh tải về trong cửa sổ đó (lưu ở Tải về / SGM Studio) tự vào thiết kế. App không tự gõ hay tự lấy ảnh vì điều khoản OpenAI cấm.
 - [ ] Tiếp theo: AI dựng bố cục ảnh theo yêu cầu (ô ảnh trống để kéo ảnh vào, kèm prompt cho ChatGPT), MCP; xem lộ trình trong tài liệu plan.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.

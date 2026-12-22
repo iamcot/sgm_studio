@@ -78,3 +78,14 @@
   sales videos.
 - Don't automate the ChatGPT website (OpenAI terms forbid extracting output programmatically);
   image generation goes through a copied prompt the user pastes, or the OpenAI image API.
+- Hidden rows: `Document.hidden` (core `Track`: video, video_sound, audio, captions) via the
+  `set_track_hidden` command; the renderer skips hidden captions, `video.ts` skips hidden picture
+  and sound in the preview and export. Layers use their own `visible`.
+- Preview music and voice play through Web Audio (`Player.syncSounds`), scheduled once per
+  play or seek. Don't go back to seeking <audio> elements to chase drift: mp3s stutter.
+- The user's AI tools (desktop only), `apps/desktop/src-tauri/src/helpers.rs` and
+  `apps/web/src/helpers.ts`: `claude_ask` runs `claude -p --output-format json --tools ""` through
+  the login shell (macOS PATH) or cmd (Windows), in an empty temp folder; `open_chatgpt` opens
+  chatgpt.com in its own window with no app permissions and only watches downloads, which go to
+  Downloads/SGM Studio and reach the editor through `read_chatgpt_file` (that folder only).
+  Never script the ChatGPT page.

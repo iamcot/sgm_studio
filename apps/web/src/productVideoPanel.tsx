@@ -10,6 +10,7 @@ import {
   type ScriptLine,
   writeScript,
 } from "./productVideo";
+import { helpersAvailable, writeScriptWithClaude } from "./helpers";
 import {
   EL_MODELS,
   FPT_VOICES,
@@ -80,6 +81,21 @@ export function ProductVideoDialog(props: {
   const [voices, setVoices] = useState<{ id: string; name: string; note: string }[]>([]);
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
+  const [claudeBusy, setClaudeBusy] = useState(false);
+  const [claudeMsg, setClaudeMsg] = useState<string | null>(null);
+
+  const claudeWrite = async () => {
+    setClaudeBusy(true);
+    setClaudeMsg(null);
+    try {
+      setLines(await writeScriptWithClaude(info));
+      setEdited(true);
+    } catch (e) {
+      setClaudeMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setClaudeBusy(false);
+    }
+  };
 
   // The script follows the facts until the user edits a line by hand.
   useEffect(() => {
@@ -218,6 +234,15 @@ export function ProductVideoDialog(props: {
                 </button>
               )}
             </h4>
+            <button
+              className="wide pv-claude"
+              onClick={claudeWrite}
+              disabled={claudeBusy || !info.name.trim() || !helpersAvailable()}
+              title={helpersAvailable() ? "Claude Code trên máy anh viết lời từ thông tin bên trái" : "Chỉ có trong app SGM Studio trên máy tính"}
+            >
+              <Sparkles size={14} /> {claudeBusy ? "Claude đang viết…" : "Viết lời bằng Claude"}
+            </button>
+            {claudeMsg && <p className="hint pv-error">{claudeMsg}</p>}
             <p className="hint">Mỗi dòng là một câu, hiện thành phụ đề và chữ trên video. Sửa thoải mái.</p>
             <div className="pv-lines">
               {lines.map((l, i) => (

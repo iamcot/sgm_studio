@@ -4,6 +4,8 @@
 //! A webview can't save a download to disk the way a browser does, so saving goes through
 //! the native Save dialog here. Later: video encoding with ffmpeg and on-device AI models.
 
+mod helpers;
+
 use tauri::ipc::{InvokeBody, Request};
 use tauri_plugin_dialog::DialogExt;
 
@@ -136,7 +138,14 @@ fn percent_decode(s: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![save_file, voice_request])
+        .manage(helpers::Downloads::default())
+        .invoke_handler(tauri::generate_handler![
+            save_file,
+            voice_request,
+            helpers::claude_ask,
+            helpers::open_chatgpt,
+            helpers::read_chatgpt_file
+        ])
         .run(tauri::generate_context!())
         .expect("error while running SGM Studio");
 }

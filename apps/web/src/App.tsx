@@ -33,6 +33,8 @@ import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type Video
 import { estimateMs, framePhoto, productStyle, productVideoCommands } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
 import { speak } from "./voice";
+import { onChatGPTImage } from "./helpers";
+import { ChatGPTImagePanel } from "./chatgptPanel";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
@@ -310,6 +312,13 @@ export default function App() {
   const productDraft = useRef<ProductDraft | null>(null);
   const keepDraft = useCallback((d: ProductDraft) => {
     productDraft.current = d;
+  }, []);
+  // Images the user downloads in the ChatGPT window come into the design (or the video's files).
+  const chatgptImage = useRef<(f: File) => void>(() => {});
+  useEffect(() => {
+    let stop = () => {};
+    void onChatGPTImage((f) => chatgptImage.current(f)).then((s) => (stop = s));
+    return () => stop();
   }, []);
   const productCache = useRef({ framed: new Map<string, string>(), cut: new Map<string, ImageBitmap>(), voice: new Map<string, string>() });
   useEffect(() => {
@@ -1869,6 +1878,14 @@ export default function App() {
     }
   };
 
+  chatgptImage.current = (f: File) => {
+    if (mode === "video") {
+      void loadPicked([f]).then(() => setNotice(`Ảnh ${f.name} từ ChatGPT đã vào ngăn Video, bấm vào để thêm vào video.`));
+    } else {
+      void addImage(f).then(() => setNotice(`Đã thêm ảnh ${f.name} từ ChatGPT vào thiết kế.`));
+    }
+  };
+
   const collageCommands = (c: Collage, current: SgmDocument): Command[] => {
     const frames = collageFrames(c.layout, current.width, current.height, c.gap);
     return c.ids.flatMap((id, i): Command[] => {
@@ -2399,6 +2416,13 @@ export default function App() {
                   <Plus size={16} /> Tải ảnh lên
                 </button>
                 <p className="hint">Ảnh nằm ngay trên máy, không gửi đi đâu. Bấm vào ảnh bên dưới để thêm lại vào thiết kế.</p>
+                <ChatGPTImagePanel
+                  width={doc.width}
+                  height={doc.height}
+                  colors={[brand.primary, brand.accent, brand.light].filter(Boolean)}
+                  onNotice={setNotice}
+                  onError={setError}
+                />
                 <div className="photo-grid">
                   {photoAssets.map(([id, a]) => (
                     <button
