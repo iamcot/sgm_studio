@@ -67,8 +67,8 @@ assets/models/ u2netp.onnx cho tách nền (Apache-2.0), xem assets/models/READM
 
 ## Tải bản dựng sẵn
 
-Mỗi lần đẩy code lên `main`, CI đóng bộ cài và để ở mục **Artifacts** của lần chạy trong tab
-[Actions](https://github.com/iamcot/sgm_studio/actions) (cần đăng nhập GitHub):
+CI không tự chạy khi đẩy code. Muốn có bộ cài mới: vào tab [Actions](https://github.com/iamcot/sgm_studio/actions),
+chọn **CI**, bấm **Run workflow**. Chạy xong, bộ cài nằm ở mục **Artifacts** của lần chạy đó (cần đăng nhập GitHub):
 
 - **Windows:** tải `installer-Windows`, giải nén, chạy file `setup.exe` (hoặc `.msi`).
 - **macOS:** tải `installer-macOS`, mở file `.dmg`. Bản này chỉ chạy trên Mac chip Apple (M1 trở lên).

@@ -19,3 +19,6 @@
 - `apps/desktop/src-tauri` is a workspace member but not a default member (needs WebView libs);
   build it with `cargo build -p sgm-desktop` or `npm run desktop`.
 - UI text is Vietnamese.
+- CI only runs by hand (workflow_dispatch), because the owner found the run mails too noisy. Run
+  fmt, clippy, tests and the web scripts locally before pushing; start CI by hand only when a
+  build for every OS is needed.

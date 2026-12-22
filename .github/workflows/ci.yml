@@ -1,9 +1,7 @@
 name: CI
 
+# Runs only when started by hand (Actions tab, CI, Run workflow), so pushes to main send no mail.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
