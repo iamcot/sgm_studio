@@ -108,6 +108,10 @@
   server in `claude mcp list`, runs claude with no built-in tools and only the speech tools of that
   server allowed, gets signed links back and downloads them itself, only from ElevenLabs hosts.
   Web side: voice.ts `viaClaude`, `speakViaClaude`; App `prefetchVoices` batches a video's lines.
+- ChatGPT tab: `chatgpt_tab` (helpers.rs) adds a child webview "chatgpt-tab" to the main window
+  (tauri feature `unstable`) over the box App's `.gpt-tab-view` reports (ResizeObserver), hides it
+  when leaving the tab. The capability file grants permissions to webview "main" only, so the
+  ChatGPT page gets none; keep it that way. `openChatGPT()` on desktop fires OPEN_CHATGPT_EVENT.
 - Brand colours from a logo: `apps/web/src/logoColors.ts` (`colorsFromPixels` is pure, tested by
   scripts/test-logo-colors.mjs); picking a logo fills the 4 colours, the user can still edit them.
 - Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's

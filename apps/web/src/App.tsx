@@ -34,7 +34,7 @@ import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type Video
 import { estimateMs, framePhoto, productStyle, productVideoCommands } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
 import { speak, speakViaClaude, viaClaude } from "./voice";
-import { onChatGPTImage } from "./helpers";
+import { OPEN_CHATGPT_EVENT, helpersAvailable, onChatGPTImage, placeChatGPT } from "./helpers";
 import { ChatGPTImagePanel } from "./chatgptPanel";
 import { VoiceOverPanel } from "./voicePanel";
 import { LIB_FOLDERS, readLibrary, saveToLibrary, slug, type LibEntry } from "./library";
@@ -333,6 +333,37 @@ export default function App() {
     void onChatGPTImage((f) => chatgptImage.current(f)).then((s) => (stop = s));
     return () => stop();
   }, []);
+  // The ChatGPT tab (desktop app): ChatGPT's page laid over the area under the top bar.
+  const [gptTab, setGptTab] = useState(false);
+  const [gptGot, setGptGot] = useState<string[]>([]);
+  const gptView = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const open = () => setGptTab(true);
+    window.addEventListener(OPEN_CHATGPT_EVENT, open);
+    return () => window.removeEventListener(OPEN_CHATGPT_EVENT, open);
+  }, []);
+  useEffect(() => {
+    if (!gptTab) {
+      if (helpersAvailable()) void placeChatGPT(null).catch(() => {});
+      return;
+    }
+    const el = gptView.current;
+    if (!el) return;
+    const bar = document.querySelector<HTMLElement>(".topbar");
+    if (bar) document.documentElement.style.setProperty("--topbar-h", `${bar.offsetHeight}px`);
+    const place = () => {
+      const r = el.getBoundingClientRect();
+      void placeChatGPT({ x: r.left, y: r.top, width: r.width, height: r.height }).catch((e) => setError(String(e)));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    window.addEventListener("resize", place);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [gptTab]);
   // A picture pasted with Ctrl/⌘+V (copied in ChatGPT or anywhere else) comes in the same way.
   const pastedImage = useRef<(f: File) => void>(() => {});
   // While the product video dialog is open, new pictures go to its photos.
@@ -2073,6 +2104,7 @@ export default function App() {
   };
 
   chatgptImage.current = (f: File) => {
+    setGptGot((g) => [...g, f.name].slice(-5));
     if (productAdd.current) {
       productAdd.current(f);
       return setNotice(`Ảnh ${f.name} từ ChatGPT đã vào video sản phẩm.`);
@@ -2402,12 +2434,29 @@ export default function App() {
             <span className="brand-name">SGM Studio</span>
           </div>
           <div className="modes">
-            <button className={`mode ${mode === "image" ? "active" : ""}`} onClick={() => switchMode("image")}>
+            <button
+              className={`mode ${mode === "image" && !gptTab ? "active" : ""}`}
+              onClick={() => {
+                setGptTab(false);
+                switchMode("image");
+              }}
+            >
               Hình
             </button>
-            <button className={`mode ${mode === "video" ? "active" : ""}`} onClick={() => switchMode("video")}>
+            <button
+              className={`mode ${mode === "video" && !gptTab ? "active" : ""}`}
+              onClick={() => {
+                setGptTab(false);
+                switchMode("video");
+              }}
+            >
               Video
             </button>
+            {helpersAvailable() && (
+              <button className={`mode ${gptTab ? "active" : ""}`} onClick={() => setGptTab(true)} title="ChatGPT ngay trong app">
+                ChatGPT
+              </button>
+            )}
           </div>
           <span className="spacer" />
           <button
@@ -3163,6 +3212,22 @@ export default function App() {
             bindAddPhoto={bindProductAdd}
             onNotice={setNotice}
           />
+        )}
+        {gptTab && (
+          <div className="gpt-tab">
+            <div className="gpt-tab-bar">
+              <span>
+                Đăng nhập, dán prompt và ảnh, bấm gửi như bình thường. Ảnh anh tải về tự vào {productOpen ? "video sản phẩm" : mode === "video" ? "ngăn Video" : "thiết kế"}
+                {gptGot.length ? `. Đã nhận: ${gptGot.join(", ")}` : "."}
+              </span>
+              <button className="primary" onClick={() => setGptTab(false)}>
+                Về {mode === "video" ? "Video" : "Hình"}
+              </button>
+            </div>
+            <div className="gpt-tab-view" ref={gptView}>
+              Đang mở ChatGPT…
+            </div>
+          </div>
         )}
         {notice && (
           <div className="notice" onClick={() => setNotice(null)}>

@@ -263,14 +263,23 @@ export async function copyImage(f: File): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 
-/** Opens ChatGPT: a window of its own in the desktop app, a new tab in a browser. */
+/** The event that asks the editor to show its ChatGPT tab. */
+export const OPEN_CHATGPT_EVENT = "sgm-open-chatgpt";
+
+/** Opens ChatGPT: the ChatGPT tab of the desktop app, a new browser tab otherwise. */
 export async function openChatGPT() {
-  if (isDesktop()) {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("open_chatgpt");
-  } else {
-    window.open("https://chatgpt.com/", "_blank", "noopener");
-  }
+  if (isDesktop()) window.dispatchEvent(new Event(OPEN_CHATGPT_EVENT));
+  else window.open("https://chatgpt.com/", "_blank", "noopener");
+}
+
+/**
+ * Puts the ChatGPT page over `box` (CSS pixels in the window), or hides it with null. It is a
+ * webview of its own inside the app's window, with no access to the app; the page and the
+ * sign-in stay while it is hidden.
+ */
+export async function placeChatGPT(box: { x: number; y: number; width: number; height: number } | null) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("chatgpt_tab", box ? { ...box, visible: true } : { x: 0, y: 0, width: 100, height: 100, visible: false });
 }
 
 /**

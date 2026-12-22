@@ -340,6 +340,72 @@ pub async fn open_chatgpt(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Shows ChatGPT as a tab inside the editor's window: a webview of its own (no app permissions)
+/// laid over the box the editor leaves for it, in logical pixels. `visible: false` hides it and
+/// keeps the page (and the sign-in) for next time.
+#[tauri::command]
+pub async fn chatgpt_tab(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+) -> Result<(), String> {
+    use tauri::{LogicalPosition, LogicalSize};
+    let at = LogicalPosition::new(x.max(0.0), y.max(0.0));
+    let size = LogicalSize::new(width.max(100.0), height.max(100.0));
+    if let Some(tab) = app.get_webview("chatgpt-tab") {
+        if !visible {
+            return tab.hide().map_err(|e| e.to_string());
+        }
+        tab.set_position(at).map_err(|e| e.to_string())?;
+        tab.set_size(size).map_err(|e| e.to_string())?;
+        tab.show().map_err(|e| e.to_string())?;
+        return tab.set_focus().map_err(|e| e.to_string());
+    }
+    if !visible {
+        return Ok(());
+    }
+    let window = app.get_window("main").ok_or("không thấy cửa sổ chính")?;
+    let url: tauri::Url = "https://chatgpt.com/".parse().map_err(|e| format!("{e}"))?;
+    chatgpt_folder(&app)?;
+    let main = app.clone();
+    let opener = app.clone();
+    let builder =
+        tauri::webview::WebviewBuilder::new("chatgpt-tab", tauri::WebviewUrl::External(url))
+            .on_download(move |_webview, event| {
+                catch_download(&main, event);
+                true
+            })
+            .on_new_window(move |url, features| new_chatgpt_window(&opener, url, features));
+    window
+        .add_child(builder, at, size)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// A page ChatGPT opens in a new window (an image's own page, say) gets a ChatGPT window of
+/// its own, which catches downloads too.
+fn new_chatgpt_window(
+    app: &tauri::AppHandle,
+    url: tauri::Url,
+    features: tauri::webview::NewWindowFeatures,
+) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    if !matches!(url.scheme(), "https" | "http" | "about" | "blob") {
+        return tauri::webview::NewWindowResponse::Deny;
+    }
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    match chatgpt_window(app, &format!("chatgpt-{n}"), url, Some(features))
+        .title(format!("ChatGPT · SGM Studio ({n})"))
+        .build()
+    {
+        Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+        Err(_) => tauri::webview::NewWindowResponse::Deny,
+    }
+}
+
 /// A ChatGPT window: downloads go to the library (or Downloads/SGM Studio) and reach the editor,
 /// and a link or button that opens a new window (an image's own page, say) gets one more window
 /// of the same kind instead of being dropped, so its downloads are caught too.
@@ -357,21 +423,7 @@ fn chatgpt_window<'a>(
                 catch_download(&main, event);
                 true
             })
-            .on_new_window(move |url, features| {
-                if !matches!(url.scheme(), "https" | "http" | "about" | "blob") {
-                    return tauri::webview::NewWindowResponse::Deny;
-                }
-                static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
-                let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let title = format!("ChatGPT · SGM Studio ({n})");
-                match chatgpt_window(&opener, &format!("chatgpt-{n}"), url, Some(features))
-                    .title(title)
-                    .build()
-                {
-                    Ok(window) => tauri::webview::NewWindowResponse::Create { window },
-                    Err(_) => tauri::webview::NewWindowResponse::Deny,
-                }
-            });
+            .on_new_window(move |url, features| new_chatgpt_window(&opener, url, features));
     if let Some(f) = features {
         builder = builder.window_features(f);
     } else {

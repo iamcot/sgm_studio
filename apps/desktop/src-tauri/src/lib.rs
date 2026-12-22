@@ -158,6 +158,7 @@ pub fn run() {
             eleven::eleven_claude_voices,
             eleven::eleven_claude_speak,
             helpers::open_chatgpt,
+            helpers::chatgpt_tab,
             helpers::read_chatgpt_file,
             library::library_root,
             library::library_pick,
