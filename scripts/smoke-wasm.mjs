@@ -217,6 +217,9 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   v.apply(JSON.stringify({ op: "update_clip", id: "clip-1", look: { adjust: { saturation: -1 }, crop: { x: 0.2, y: 0, w: 0.5, h: 1 }, rotate: 90, flip: true } }));
   assert.equal(JSON.parse(v.documentJson()).clips.find((c) => c.id === "clip-1").look.rotate, 90);
   assert.throws(() => v.apply('{"op":"update_clip","id":"clip-1","look":{"rotate":45}}'));
+  v.apply(JSON.stringify({ op: "update_clip", id: "clip-1", look: { crop: { x: 0, y: 0, w: 0.5, h: 1 }, follow: [{ t: 0, x: 0.2, y: 0.5 }, { t: 1000, x: 0.8, y: 0.5 }] } }));
+  assert.equal(JSON.parse(v.documentJson()).clips.find((c) => c.id === "clip-1").look.follow.length, 2);
+  assert.throws(() => v.apply('{"op":"update_clip","id":"clip-1","look":{"follow":[{"t":5,"x":0.5,"y":0.5},{"t":1,"x":0.5,"y":0.5}]}}'));
   v.free();
   console.log("video timeline works");
 }

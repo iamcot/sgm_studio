@@ -41,7 +41,7 @@ pub struct Clip {
 /// How a clip's picture is changed before it is placed in the frame: cut to `crop` (fractions of
 /// the source picture), turned by `rotate` degrees clockwise, mirrored left to right when `flip`,
 /// then coloured by `adjust` (the same adjustments as photos in Hình mode).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ClipLook {
     #[serde(default, skip_serializing_if = "Adjust::is_neutral")]
     pub adjust: Adjust,
@@ -51,7 +51,22 @@ pub struct ClipLook {
     pub rotate: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub flip: bool,
+    /// Where the crop's centre goes over time, so the crop keeps a moving subject in view.
+    /// Sorted by source time; empty keeps the crop still.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub follow: Vec<FollowPoint>,
 }
+
+/// The centre of a following crop at source moment `t` (ms), in fractions of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FollowPoint {
+    pub t: u64,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// At most this many follow points on one clip (one every half second of a 45-minute clip).
+pub const MAX_FOLLOW_POINTS: usize = 5400;
 
 fn is_zero_u16(v: &u16) -> bool {
     *v == 0
@@ -74,7 +89,39 @@ impl ClipLook {
         if !matches!(self.rotate, 0 | 90 | 180 | 270) {
             return Err("rotate must be 0, 90, 180 or 270");
         }
+        if self.follow.len() > MAX_FOLLOW_POINTS {
+            return Err("too many follow points");
+        }
+        let in_range = |v: f32| v.is_finite() && (0.0..=1.0).contains(&v);
+        if !self.follow.iter().all(|p| in_range(p.x) && in_range(p.y)) {
+            return Err("follow points must lie inside the picture (0 to 1)");
+        }
+        if self.follow.windows(2).any(|w| w[1].t <= w[0].t) {
+            return Err("follow points must be in time order");
+        }
         Ok(())
+    }
+
+    /// The crop at source moment `t`: moved so its centre follows the subject, kept inside the
+    /// picture. Without follow points it is the crop as set.
+    pub fn crop_at(&self, t: u64) -> Option<Crop> {
+        let mut c = self.crop?;
+        let (Some(first), Some(last)) = (self.follow.first(), self.follow.last()) else {
+            return Some(c);
+        };
+        let (x, y) = if t <= first.t {
+            (first.x, first.y)
+        } else if t >= last.t {
+            (last.x, last.y)
+        } else {
+            let i = self.follow.partition_point(|p| p.t <= t);
+            let (a, b) = (self.follow[i - 1], self.follow[i]);
+            let k = (t - a.t) as f32 / (b.t - a.t) as f32;
+            (a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k)
+        };
+        c.x = (x - c.w / 2.0).clamp(0.0, 1.0 - c.w);
+        c.y = (y - c.h / 2.0).clamp(0.0, 1.0 - c.h);
+        Some(c)
     }
 }
 

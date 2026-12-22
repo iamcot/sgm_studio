@@ -391,7 +391,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 after.zoom = *v;
             }
             if let Some(v) = look {
-                after.look = *v;
+                after.look = v.clone();
             }
             after.validate()?;
             doc.clips[at] = after;
@@ -404,7 +404,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 fit: fit.map(|_| before.fit),
                 speed: speed.map(|_| before.speed),
                 zoom: zoom.map(|_| before.zoom),
-                look: look.map(|_| before.look),
+                look: look.as_ref().map(|_| before.look.clone()),
             })
         }
         Command::MoveClip { id, index } => {

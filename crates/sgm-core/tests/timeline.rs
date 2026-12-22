@@ -528,6 +528,7 @@ fn clip_look_round_trips_and_is_checked() {
         crop: Some(Crop::new(0.1, 0.0, 0.5, 1.0)),
         rotate: 90,
         flip: true,
+        follow: vec![],
     };
     let update = |look| Command::UpdateClip {
         id: "a".into(),
@@ -540,28 +541,74 @@ fn clip_look_round_trips_and_is_checked() {
         zoom: None,
         look: Some(look),
     };
-    ed.apply(&update(look)).unwrap();
+    ed.apply(&update(look.clone())).unwrap();
     let d = ed.document();
     assert_eq!(d.clips[0].look, look);
     assert_eq!(&Document::from_json(&d.to_json_pretty()).unwrap(), d);
     // Plain clips write no look at all.
     assert!(!serde_json::to_string(&d.clips[1]).unwrap().contains("look"));
     for bad in [
-        ClipLook { rotate: 45, ..look },
+        ClipLook {
+            rotate: 45,
+            ..look.clone()
+        },
         ClipLook {
             crop: Some(Crop::new(0.6, 0.0, 0.5, 1.0)),
-            ..look
+            ..look.clone()
         },
         ClipLook {
             adjust: Adjust {
                 contrast: 2.0,
                 ..Adjust::default()
             },
-            ..look
+            ..look.clone()
+        },
+        ClipLook {
+            follow: vec![
+                FollowPoint {
+                    t: 500,
+                    x: 0.5,
+                    y: 0.5,
+                },
+                FollowPoint {
+                    t: 100,
+                    x: 0.5,
+                    y: 0.5,
+                },
+            ],
+            ..look.clone()
         },
     ] {
         assert!(ed.apply(&update(bad)).is_err());
     }
     ed.undo();
     assert!(ed.document().clips[0].look.is_plain());
+
+    // A following crop moves its centre along the points and stays inside the picture.
+    let follow = ClipLook {
+        crop: Some(Crop::new(0.0, 0.0, 0.5, 1.0)),
+        follow: vec![
+            FollowPoint {
+                t: 1000,
+                x: 0.3,
+                y: 0.5,
+            },
+            FollowPoint {
+                t: 2000,
+                x: 0.7,
+                y: 0.5,
+            },
+            FollowPoint {
+                t: 3000,
+                x: 0.95,
+                y: 0.5,
+            },
+        ],
+        ..ClipLook::default()
+    };
+    let at = |t| follow.crop_at(t).unwrap().x;
+    assert!((at(0) - 0.05).abs() < 1e-6);
+    assert!((at(1500) - 0.25).abs() < 1e-6);
+    assert!((at(3000) - 0.5).abs() < 1e-6);
+    ed.apply(&update(follow)).unwrap();
 }

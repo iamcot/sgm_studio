@@ -5,6 +5,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, Mic, ArrowLeftToLine, ArrowRightToLine, Keyboard } from "lucide-react";
 import type { Command, Layer, SgmDocument } from "./types";
 import { clipLen, clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
+import { snapToBeat } from "./beats";
 
 const MIN_MS = 100;
 
@@ -117,6 +118,11 @@ export function Timeline({
   }, [total, userZoom]);
   const k = pps || 60;
   const px = (ms: number) => (ms / 1000) * k;
+  // Beats of the music on the timeline, for the markers and for snapping (within 8 pixels).
+  const beatTimes = (doc.audio ?? []).flatMap((a) =>
+    (media[a.asset]?.beats ?? []).filter((b) => b >= a.in_ms && b < a.out_ms).map((b) => a.start_ms + b - a.in_ms),
+  );
+  const snap = (t: number) => (beatTimes.length ? snapToBeat(t, beatTimes, (8 / k) * 1000) : t);
   const zoomIn = () => (setUserZoom(true), setPps(Math.min(400, k * 1.5)));
   const zoomOut = () => (setUserZoom(true), setPps(Math.max(8, k / 1.5)));
   // = and - zoom the timeline, as in other video editors.
@@ -233,11 +239,13 @@ export function Timeline({
     } else if (drag.kind === "layer" || drag.kind === "layer-start" || drag.kind === "layer-end") {
       let { start0: s, end0: en } = drag;
       if (drag.kind === "layer") {
-        const shift = Math.max(-s, dms);
+        let shift = Math.max(-s, dms);
+        // The start lands on a beat of the music when it comes close to one.
+        shift = snap(s + shift) - s;
         s += shift;
         en += shift;
-      } else if (drag.kind === "layer-start") s = Math.min(Math.max(0, s + dms), en - MIN_MS);
-      else en = Math.max(s + MIN_MS, en + dms);
+      } else if (drag.kind === "layer-start") s = Math.min(Math.max(0, snap(s + dms)), en - MIN_MS);
+      else en = Math.max(s + MIN_MS, snap(en + dms));
       runMerging({ op: "update_layer", id: drag.id, patch: { time: { start_ms: s, end_ms: en } } }, drag.key);
     } else if (drag.kind === "audio") {
       runMerging({ op: "update_audio", id: drag.id, start_ms: Math.max(0, drag.start0 + dms) }, drag.key);
@@ -269,11 +277,12 @@ export function Timeline({
       }
       let { start0: s, end0: en } = drag;
       if (drag.kind === "cap") {
-        const shift = Math.max(-s, dms);
+        let shift = Math.max(-s, dms);
+        shift = snap(s + shift) - s;
         s += shift;
         en += shift;
-      } else if (drag.kind === "cap-start") s = Math.min(Math.max(0, s + dms), en - MIN_MS);
-      else en = Math.max(s + MIN_MS, en + dms);
+      } else if (drag.kind === "cap-start") s = Math.min(Math.max(0, snap(s + dms)), en - MIN_MS);
+      else en = Math.max(s + MIN_MS, snap(en + dms));
       runMerging({ op: "update_caption", id: drag.id, start_ms: s, end_ms: en }, drag.key);
     }
   };
@@ -483,6 +492,11 @@ export function Timeline({
                         return <i key={i} style={{ height: `${Math.max(8, p * 100)}%` }} />;
                       })}
                     </span>
+                    {(m?.beats ?? [])
+                      .filter((b) => b >= a.in_ms && b < a.out_ms)
+                      .map((b) => (
+                        <i key={b} className="tl-beat" style={{ left: px(b - a.in_ms) }} />
+                      ))}
                     <span className="tl-layer-label">
                       {m?.id.startsWith("voice-") ? <Mic size={11} /> : <AudioLines size={11} />} {m?.name ?? "Thiếu tệp nhạc"}
                     </span>

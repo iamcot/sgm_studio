@@ -88,6 +88,7 @@ import {
   Captions,
   RotateCw,
   FlipHorizontal,
+  ScanFace,
 } from "lucide-react";
 import { Timeline } from "./timeline";
 import {
@@ -99,6 +100,7 @@ import {
   drawFrame,
   exportVideo,
   filmstrip,
+  findSubject,
   formatTime,
   loadAudio,
   loadImage,
@@ -294,6 +296,8 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // Set to stop a running search for the person in a clip.
+  const followCancel = useRef(false);
   // The voice-over being recorded, if any.
   const recorder = useRef<{ rec: MediaRecorder; stream: MediaStream; at: number; chunks: Blob[] } | null>(null);
   const [recording, setRecording] = useState<{ since: number } | null>(null);
@@ -530,6 +534,10 @@ export default function App() {
       const typing = (e.target as HTMLElement).closest("input, textarea, select");
       if (typing) return;
       const mod = e.ctrlKey || e.metaKey;
+      if (e.key === "Escape" && busy?.startsWith("Đang tìm người")) {
+        followCancel.current = true;
+        return;
+      }
       if (collage && e.key === "Escape") return setCollage(null);
       if (exportOpen && e.key === "Escape") return setExportOpen(false);
       if (mod && e.key.toLowerCase() === "d" && live.length) {
@@ -1347,6 +1355,124 @@ export default function App() {
     if (i < 0) return;
     const copy = { ...clips[i], id: freeIds("doan", 1)[0], transition: undefined };
     if (run({ op: "add_clip", clip: copy, index: i + 1 })) setSelectedClip(copy.id);
+  };
+
+  /**
+   * Crops a clip to the video's shape and lets the crop follow the person (or main subject)
+   * through the clip, found by the on-device cut-out model.
+   */
+  const followSubject = async (id: string) => {
+    const clip = doc?.clips?.find((c) => c.id === id);
+    const m = clip && mediaRef.current[clip.asset];
+    if (!doc || !clip || !m || m.kind === "image") return;
+    const look: ClipLook = { ...(clip.look ?? {}) };
+    const crop = look.crop ?? cropFor(m.width, m.height, look, doc.width / doc.height, 0.5);
+    if (!crop) {
+      setNotice("Đoạn này đã vừa khung video, không cần đặt khung theo người");
+      return;
+    }
+    playerRef.current?.pause();
+    followCancel.current = false;
+    setBusy("Đang tìm người trong hình…");
+    try {
+      const points = await findSubject(
+        m,
+        clip.in_ms,
+        clip.out_ms,
+        removeBackground,
+        (done, total) => setBusy(`Đang tìm người trong hình: ${done}/${total} (Esc để dừng)`),
+        () => followCancel.current,
+      );
+      if (!points.length) {
+        setNotice("Không thấy người hay vật nào rõ trong đoạn này, khung giữ ở giữa");
+        run({ op: "update_clip", id, look: { ...look, crop, follow: undefined } });
+        return;
+      }
+      if (run({ op: "batch", label: "Đặt khung theo người", commands: [{ op: "update_clip", id, look: { ...look, crop, follow: points } }] })) {
+        setNotice("Khung đã bám theo người trong đoạn này. Ctrl+Z để bỏ.");
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg !== "cancelled") setError(msg);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Beats of one sound on the timeline (ms), from where it starts on the track. */
+  const timelineBeats = (audioId: string) => {
+    const a = doc?.audio?.find((x) => x.id === audioId);
+    const beats = a ? (mediaRef.current[a.asset]?.beats ?? []) : [];
+    return a ? beats.filter((b) => b >= a.in_ms && b < a.out_ms).map((b) => a.start_ms + b - a.in_ms) : [];
+  };
+
+  /** Text layers take turns, each showing for `every` beats, popping in on its beat. */
+  const textOnBeats = (audioId: string, every: number) => {
+    if (!doc) return;
+    const beats = timelineBeats(audioId);
+    const texts = doc.layers
+      .map((l, i) => ({ l, i }))
+      .filter(({ l }) => l.type === "text")
+      .sort((x, y) => (x.l.time?.start_ms ?? 0) - (y.l.time?.start_ms ?? 0) || y.i - x.i)
+      .map(({ l }) => l);
+    if (!texts.length) {
+      setNotice("Thêm chữ trước (ngăn Chữ), rồi bấm lại để chữ hiện theo nhịp");
+      return;
+    }
+    const t0 = playerRef.current?.time ?? 0;
+    const from = Math.max(0, beats.findIndex((b) => b >= t0 - 1));
+    const total = timelineMs(doc);
+    const commands: Command[] = [];
+    texts.forEach((l, k) => {
+      const a = beats[from + k * every];
+      if (a === undefined) return;
+      const b = beats[from + (k + 1) * every] ?? Math.min(total, a + 2000);
+      if (b - a < 100) return;
+      commands.push({
+        op: "update_layer",
+        id: l.id,
+        patch: { time: { start_ms: a, end_ms: b }, anim_in: l.anim_in ?? { kind: "pop", duration_ms: 200 } },
+      });
+    });
+    if (!commands.length) {
+      setNotice("Từ vạch xem tới hết bài không còn nhịp nào");
+      return;
+    }
+    if (run({ op: "batch", label: "Chữ theo nhịp", commands })) {
+      setNotice(`${commands.length} chữ hiện lần lượt theo nhịp, mỗi chữ ${every} nhịp. Ctrl+Z để bỏ.`);
+    }
+  };
+
+  /** Each cut between clips moves to the nearest beat, by trimming the clip before it. */
+  const cutsOnBeats = (audioId: string) => {
+    if (!doc) return;
+    const beats = timelineBeats(audioId);
+    const clips = (doc.clips ?? []).map((c) => ({ ...c }));
+    const commands: Command[] = [];
+    let start = 0;
+    for (let i = 0; i + 1 < clips.length; i++) {
+      const c = clips[i];
+      const sp = c.speed ?? 1;
+      const end = start + clipLen(c);
+      const target = beats.reduce((best, b) => (Math.abs(b - end) < Math.abs(best - end) ? b : best), Infinity);
+      const max = mediaRef.current[c.asset]?.duration_ms ?? c.out_ms;
+      // Only cuts where the song plays, moved by at most about a beat.
+      if (Number.isFinite(target) && Math.abs(target - end) <= 600) {
+        const out = Math.round(c.out_ms + (target - end) * sp);
+        if (out <= max && out - c.in_ms >= 100 * Math.max(1, sp) && out !== c.out_ms) {
+          c.out_ms = out;
+          commands.push({ op: "update_clip", id: c.id, out_ms: out });
+        }
+      }
+      start += clipLen(c);
+    }
+    if (!commands.length) {
+      setNotice(clips.length < 2 ? "Cần ít nhất hai đoạn video để khớp chỗ nối" : "Các chỗ nối đã nằm trên nhịp");
+      return;
+    }
+    if (run({ op: "batch", label: "Khớp chỗ nối với nhịp", commands })) {
+      setNotice(`Đã dời ${commands.length} chỗ nối vào nhịp nhạc. Ctrl+Z để bỏ.`);
+    }
   };
 
   /** Cuts these stretches of the timeline out, in one undo step. */
@@ -2421,6 +2547,8 @@ export default function App() {
                   onChange={(p, key) => runMerging({ op: "update_audio", id: selectedAudio, ...p }, key)}
                   onEnd={endMerge}
                   onRemove={removeAudio}
+                  onTextOnBeats={(n) => textOnBeats(selectedAudio, n)}
+                  onCutsOnBeats={() => cutsOnBeats(selectedAudio)}
                 />
               ) : mode === "video" ? (
                 <VideoPanel
@@ -2431,6 +2559,7 @@ export default function App() {
                   onFit={(fit) => selectedClip && run({ op: "update_clip", id: selectedClip, fit })}
                   onSpeed={(speed) => selectedClip && changeSpeed(selectedClip, speed)}
                   onZoom={(zoom) => selectedClip && run({ op: "update_clip", id: selectedClip, zoom })}
+                  onFollow={() => selectedClip && void followSubject(selectedClip)}
                   onLook={(look, key) =>
                     selectedClip &&
                     (key ? runMerging({ op: "update_clip", id: selectedClip, look }, key) : run({ op: "update_clip", id: selectedClip, look }))
@@ -2653,11 +2782,14 @@ function ClipLookControls({
   clip,
   media,
   onLook,
+  onFollow,
   onEnd,
 }: {
   clip: Clip;
   media?: VideoMedia;
   onLook: (look: ClipLook, mergeKey?: string) => void;
+  /** Videos only: crop to the frame's shape and follow the person in it. */
+  onFollow?: () => void;
   onEnd: () => void;
 }) {
   const look = clip.look ?? {};
@@ -2666,6 +2798,7 @@ function ClipLookControls({
     const adj = cleanAdjust(l.adjust);
     if (Object.keys(adj).length) out.adjust = adj;
     if (l.crop) out.crop = l.crop;
+    if (l.crop && l.follow?.length) out.follow = l.follow;
     if (l.rotate) out.rotate = l.rotate;
     if (l.flip) out.flip = true;
     onLook(out, key);
@@ -2698,11 +2831,11 @@ function ClipLookControls({
       <div className="row">
         <button
           title="Xoay 90 độ theo chiều kim đồng hồ"
-          onClick={() => set({ ...look, crop: undefined, rotate: (((look.rotate ?? 0) + 90) % 360) as ClipLook["rotate"] })}
+          onClick={() => set({ ...look, crop: undefined, follow: undefined, rotate: (((look.rotate ?? 0) + 90) % 360) as ClipLook["rotate"] })}
         >
           <RotateCw size={14} /> Xoay 90°
         </button>
-        <button className={look.flip ? "active" : ""} onClick={() => set({ ...look, crop: undefined, flip: !look.flip })}>
+        <button className={look.flip ? "active" : ""} onClick={() => set({ ...look, crop: undefined, follow: undefined, flip: !look.flip })}>
           <FlipHorizontal size={14} /> Lật ngang
         </button>
       </div>
@@ -2712,20 +2845,34 @@ function ClipLookControls({
           <button
             key={x.label}
             className={crop.r === x.r || (x.r && crop.r && Math.abs(crop.r - x.r) < 0.02) ? "active" : ""}
-            onClick={() => set({ ...look, crop: x.r ? cropFor(w, h, look, x.r, 0.5) : undefined })}
+            onClick={() => set({ ...look, follow: undefined, crop: x.r ? cropFor(w, h, look, x.r, 0.5) : undefined })}
           >
             {x.label}
           </button>
         ))}
       </div>
-      {look.crop && crop.r && (
+      {onFollow && (
+        <div className="row">
+          {look.follow?.length ? (
+            <>
+              <span className="hint">Khung đang bám theo người trong hình.</span>
+              <button onClick={() => set({ ...look, follow: undefined })}>Bỏ bám theo</button>
+            </>
+          ) : (
+            <button title="Cắt theo khung của video và để khung đi theo người trong hình" onClick={onFollow}>
+              <ScanFace size={14} /> Theo người trong hình
+            </button>
+          )}
+        </div>
+      )}
+      {look.crop && crop.r && !look.follow?.length && (
         <Slider
           label="Giữ phần nào"
           value={Math.round(crop.pan * 100)}
           min={0}
           max={100}
           unit="%"
-          onChange={(v) => set({ ...look, crop: cropFor(w, h, look, crop.r!, v / 100) }, `look:${clip.id}:pan`)}
+          onChange={(v) => set({ ...look, follow: undefined, crop: cropFor(w, h, look, crop.r!, v / 100) }, `look:${clip.id}:pan`)}
           onEnd={onEnd}
         />
       )}
@@ -2749,6 +2896,7 @@ function VideoPanel({
   onSpeed,
   onZoom,
   onLook,
+  onFollow,
   onTransition,
   onEnd,
   onRemove,
@@ -2765,6 +2913,7 @@ function VideoPanel({
   onSpeed: (speed: number) => void;
   onZoom: (zoom: ClipZoom | null) => void;
   onLook: (look: ClipLook, mergeKey?: string) => void;
+  onFollow: () => void;
   onEnd: () => void;
   onRemove: () => void;
   onSplit: () => void;
@@ -2863,7 +3012,7 @@ function VideoPanel({
             </button>
           ))}
         </div>
-        <ClipLookControls clip={clip} media={m} onLook={onLook} onEnd={onEnd} />
+        <ClipLookControls clip={clip} media={m} onLook={onLook} onFollow={onFollow} onEnd={onEnd} />
         {(doc.clips ?? []).findIndex((c) => c.id === clip.id) > 0 ? (
           <>
             <label className="field-label">Chuyển cảnh từ đoạn trước</label>

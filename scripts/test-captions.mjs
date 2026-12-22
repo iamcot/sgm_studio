@@ -86,3 +86,26 @@ assert.deepEqual(cutCommands([[1000, 2000], [1500, 2500], [5000, 6000], [9000, 1
   assert.deepEqual(quietStretches(new Float32Array(rate), rate), []);
 }
 console.log("cutting: ok");
+
+// Beats: a click track at 128 beats a minute over a quiet hum is found, on time.
+{
+  const { findBeats, snapToBeat } = await import("../apps/web/src/beats.ts");
+  const rate = 22050;
+  const secs = 12;
+  const a = new Float32Array(rate * secs);
+  const period = 60 / 128;
+  for (let i = 0; i < a.length; i++) {
+    const t = i / rate;
+    const since = (t - 0.25) % period;
+    const click = t >= 0.25 && since < 0.03 ? Math.sin(2 * Math.PI * 1500 * t) * Math.exp(-since * 120) * 0.8 : 0;
+    a[i] = click + 0.05 * Math.sin(2 * Math.PI * 110 * t);
+  }
+  const { beats, bpm } = findBeats([a], rate);
+  assert.ok(Math.abs(bpm - 128) <= 2, `bpm ${bpm}`);
+  const expected = Array.from({ length: Math.floor((secs - 0.25) / period) + 1 }, (_, k) => 250 + k * period * 1000);
+  const hits = expected.filter((e) => beats.some((b) => Math.abs(b - e) <= 30)).length;
+  assert.ok(hits >= expected.length - 2, `${hits} of ${expected.length} beats`);
+  assert.equal(snapToBeat(1000, [500, 980, 1500], 50), 980);
+  assert.equal(snapToBeat(1200, [500, 980, 1500], 50), 1200);
+  console.log(`beats: ${bpm} bpm, ${hits}/${expected.length}`);
+}

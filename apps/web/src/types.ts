@@ -44,7 +44,15 @@ export type Clip = {
   look?: ClipLook;
 };
 /** Crop (fractions of the source picture), then turn clockwise, then mirror, then colour. */
-export type ClipLook = { adjust?: Adjust; crop?: Crop; rotate?: 0 | 90 | 180 | 270; flip?: boolean };
+export type ClipLook = {
+  adjust?: Adjust;
+  crop?: Crop;
+  rotate?: 0 | 90 | 180 | 270;
+  flip?: boolean;
+  /** Where the crop's centre goes over source time (ms), to keep a moving subject in view. */
+  follow?: FollowPoint[];
+};
+export type FollowPoint = { t: number; x: number; y: number };
 export type ClipZoom = "in" | "out";
 export type AudioItem = {
   id: string;

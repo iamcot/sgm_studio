@@ -1,7 +1,7 @@
 // Panels for Video mode's sound and subtitles: the music drawer, the selected music piece, and
 // the subtitle list with its style. Every change is a core command, so it can be undone.
 import { useState } from "react";
-import { Download, Mic, Plus, Scissors, Square, Trash, Upload, Volume2, VolumeX, WandSparkles } from "lucide-react";
+import { Download, Mic, Plus, Scissors, Square, Trash, Type, Upload, Volume2, VolumeX, WandSparkles } from "lucide-react";
 import { FONTS } from "./brand";
 import { ColorField, Slider } from "./panels";
 import type { AudioItem, Caption, CaptionStyle, Command, SgmDocument } from "./types";
@@ -83,14 +83,22 @@ export function MusicPanel({
   onChange,
   onEnd,
   onRemove,
+  onTextOnBeats,
+  onCutsOnBeats,
 }: {
   item: AudioItem;
   media: Record<string, VideoMedia>;
   onChange: (patch: Partial<AudioItem>, key: string) => void;
   onEnd: () => void;
   onRemove: () => void;
+  /** Shows the text layers one after another, each for `every` beats of this song. */
+  onTextOnBeats: (every: number) => void;
+  /** Moves every cut between clips onto the nearest beat. */
+  onCutsOnBeats: () => void;
 }) {
   const len = item.out_ms - item.in_ms;
+  const song = media[item.asset];
+  const beats = (song?.beats ?? []).filter((b) => b >= item.in_ms && b < item.out_ms).length;
   const maxFade = (other: number) => Math.max(0, Math.min(5000, len - other));
   return (
     <>
@@ -126,8 +134,28 @@ export function MusicPanel({
         onChange={(v) => onChange({ fade_out_ms: v }, `music-fade-out:${item.id}`)}
         onEnd={onEnd}
       />
+      {beats > 1 ? (
+        <>
+          <label className="field-label">
+            Theo nhịp nhạc ({song?.bpm} nhịp một phút, chấm xanh trên dòng nhạc)
+          </label>
+          <div className="row">
+            {[1, 2, 4].map((n) => (
+              <button key={n} title={`Mỗi chữ hiện ${n} nhịp rồi tới chữ sau`} onClick={() => onTextOnBeats(n)}>
+                <Type size={14} /> Chữ mỗi {n} nhịp
+              </button>
+            ))}
+          </div>
+          <button className="wide" onClick={onCutsOnBeats}>
+            <Scissors size={14} /> Khớp chỗ nối video với nhịp
+          </button>
+          <p className="hint">Kéo chữ, phụ đề trên dòng thời gian thì chúng tự bám vào nhịp gần nhất.</p>
+        </>
+      ) : (
+        !item.asset.startsWith("voice-") && <p className="hint">Bài này không có nhịp rõ để bám theo.</p>
+      )}
       <button className="danger" onClick={onRemove}>
-        <Trash size={14} /> Xóa nhạc
+        <Trash size={14} /> {item.asset.startsWith("voice-") ? "Xóa giọng đọc" : "Xóa nhạc"}
       </button>
     </>
   );

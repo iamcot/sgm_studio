@@ -456,6 +456,7 @@ button.wide { width: 100%; padding: 10px; }
 .tl-music, .tl-caption { position: absolute; top: 0; bottom: 0; border-radius: 6px; overflow: hidden; cursor: grab;
   display: flex; align-items: center; }
 .tl-music { background: #dcfce7; border: 1px solid #86efac; color: #166534; }
+.tl-beat { position: absolute; bottom: 2px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: #15803d; pointer-events: none; }
 .tl-music.voice { background: #ede9fe; border-color: #c4b5fd; color: #5b21b6; }
 .tl-music.active { border-color: #16a34a; box-shadow: 0 0 0 2px #16a34a55; }
 .tl-wave { position: absolute; inset: 3px 4px; display: flex; align-items: center; gap: 1px; pointer-events: none; opacity: 0.55; }

@@ -54,3 +54,7 @@
 - Voice-over: MediaRecorder in `App.tsx` (`startRecording`), saved as a sound media `voice-n`
   on the audio track; overlapping sounds get lanes in the timeline. macOS needs the
   NSMicrophoneUsageDescription in `apps/desktop/src-tauri/Info.plist`.
+- Following crop: `ClipLook.follow` points (source ms, centre fractions); `ClipLook::crop_at` and
+  `lookAt` in `video.ts` must agree. `findSubject` samples frames and centres on the u2netp cut-out.
+- Beats: `apps/web/src/beats.ts` (`findBeats`, tested in scripts/test-captions.mjs) runs on songs in
+  `loadAudio`; beats are not saved, they are found again when a project opens.

@@ -20,7 +20,8 @@ import {
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
 } from "mediabunny";
-import type { Adjust, AudioItem, Clip, ClipFit, ClipLook, SgmDocument, TransitionKind } from "./types";
+import { findBeats } from "./beats";
+import type { Adjust, AudioItem, Clip, ClipFit, ClipLook, FollowPoint, SgmDocument, TransitionKind } from "./types";
 
 export type VideoMedia = {
   id: string;
@@ -30,6 +31,9 @@ export type VideoMedia = {
   bitmap?: ImageBitmap;
   /** Loudness outline of a sound, 0 to 1, for the timeline. */
   peaks?: number[];
+  /** Beats of a song in ms from its start, and its tempo, for snapping and text on the beat. */
+  beats?: number[];
+  bpm?: number;
   /** A sound, decoded once, for the export. */
   sound?: AudioBuffer;
   name: string;
@@ -112,6 +116,84 @@ export async function loadVideo(file: File, id: string): Promise<VideoMedia> {
   }
 }
 
+/**
+ * Where the main subject (usually a person) is in a video over time, from the same on-device
+ * cut-out model as background removal: the centre of what the model keeps, every second
+ * (or less often on long clips), smoothed so the crop glides instead of shaking.
+ */
+export async function findSubject(
+  m: VideoMedia,
+  inMs: number,
+  outMs: number,
+  cutout: (w: number, h: number, rgba: Uint8Array) => Promise<Uint8Array>,
+  onProgress: (done: number, total: number) => void,
+  cancelled: () => boolean,
+): Promise<FollowPoint[]> {
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) throw new Error("Máy này chưa đọc được video này");
+    const first = await track.getFirstTimestamp();
+    const step = Math.max(1000, (outMs - inMs) / 300);
+    const times: number[] = [];
+    for (let t = inMs + step / 2; t < outMs; t += step) times.push(t);
+    if (!times.length) times.push((inMs + outMs) / 2);
+    const sink = new CanvasSink(track, { width: 256, height: Math.max(16, Math.round((256 * track.displayHeight) / track.displayWidth)), fit: "fill" });
+    const raw: ({ t: number; x: number; y: number } | null)[] = [];
+    const c = document.createElement("canvas");
+    let n = 0;
+    for await (const w of sink.canvasesAtTimestamps(times.map((t) => first + t / 1000))) {
+      if (cancelled()) throw new Error("cancelled");
+      const t = Math.round(times[n++]);
+      onProgress(n, times.length);
+      if (!w) {
+        raw.push(null);
+        continue;
+      }
+      c.width = w.canvas.width;
+      c.height = w.canvas.height;
+      const x = c.getContext("2d", { willReadFrequently: true })!;
+      x.drawImage(w.canvas, 0, 0);
+      const rgba = new Uint8Array(x.getImageData(0, 0, c.width, c.height).data.buffer);
+      const out = await cutout(c.width, c.height, rgba);
+      // The centre of what the model kept, weighted so faint edges count little.
+      let sum = 0;
+      let sx = 0;
+      let sy = 0;
+      for (let y = 0; y < c.height; y++) {
+        for (let i = 0; i < c.width; i++) {
+          const a = out[(y * c.width + i) * 4 + 3] / 255;
+          const k = a * a;
+          sum += k;
+          sx += k * i;
+          sy += k * y;
+        }
+      }
+      raw.push(sum > c.width * c.height * 0.01 ? { t, x: (sx / sum + 0.5) / c.width, y: (sy / sum + 0.5) / c.height } : null);
+    }
+    // Moments with no clear subject take the nearest one that has one; none at all stays centred.
+    const known = raw.filter((p): p is FollowPoint => !!p);
+    if (!known.length) return [];
+    const filled = raw.map((p, i) => p ?? { ...known.reduce((b, q) => (Math.abs(q.t - times[i]) < Math.abs(b.t - times[i]) ? q : b)), t: Math.round(times[i]) });
+    // A moving average over about three seconds, so the crop glides.
+    const half = Math.max(1, Math.round(1000 / step));
+    return filled.map((p, i) => {
+      const from = Math.max(0, i - half);
+      const to = Math.min(filled.length - 1, i + half);
+      let x = 0;
+      let y = 0;
+      for (let j = from; j <= to; j++) {
+        x += filled[j].x;
+        y += filled[j].y;
+      }
+      const k = to - from + 1;
+      return { t: p.t, x: Math.round((x / k) * 1000) / 1000, y: Math.round((y / k) * 1000) / 1000 };
+    });
+  } finally {
+    input.dispose();
+  }
+}
+
 /** How long a photo can be stretched on the main track. */
 export const PHOTO_MAX_MS = 60_000;
 /** How long a photo shows when it is added. */
@@ -179,7 +261,20 @@ export async function loadAudio(file: File, id: string): Promise<VideoMedia> {
     hasAudio: true,
     peaks: peaks.map((p) => p / top),
     sound,
+    // A recorded voice has no beat to find.
+    ...(id.startsWith("voice-") ? {} : songBeats(sound)),
   };
+}
+
+/** The beats of a decoded song, read at half rate to keep it quick. */
+function songBeats(sound: AudioBuffer): { beats: number[]; bpm: number } {
+  const half = (c: Float32Array) => {
+    const out = new Float32Array(c.length >> 1);
+    for (let i = 0; i < out.length; i++) out[i] = (c[2 * i] + c[2 * i + 1]) / 2;
+    return out;
+  };
+  const channels = Array.from({ length: Math.min(2, sound.numberOfChannels) }, (_, i) => half(sound.getChannelData(i)));
+  return findBeats(channels, sound.sampleRate / 2);
 }
 
 /** Same rule as `AudioItem::level_at` in sgm-core. */
@@ -320,6 +415,30 @@ export function lookGeometry(w: number, h: number, look?: ClipLook) {
   const sh = Math.max(1, c.h * h);
   const turned = look?.rotate === 90 || look?.rotate === 270;
   return { sx, sy, sw, sh, ow: turned ? sh : sw, oh: turned ? sw : sh, turned };
+}
+
+/** The look at source moment `t` (ms), its crop moved along the follow points: same rule as `ClipLook::crop_at`. */
+export function lookAt(look: ClipLook | undefined, t: number): ClipLook | undefined {
+  const f = look?.follow;
+  if (!look?.crop || !f?.length) return look;
+  let x: number;
+  let y: number;
+  if (t <= f[0].t) ({ x, y } = f[0]);
+  else if (t >= f[f.length - 1].t) ({ x, y } = f[f.length - 1]);
+  else {
+    let i = 1;
+    while (f[i].t <= t) i++;
+    const a = f[i - 1];
+    const b = f[i];
+    const k = (t - a.t) / (b.t - a.t);
+    x = a.x + (b.x - a.x) * k;
+    y = a.y + (b.y - a.y) * k;
+  }
+  const c = look.crop;
+  return {
+    ...look,
+    crop: { ...c, x: Math.min(Math.max(0, x - c.w / 2), 1 - c.w), y: Math.min(Math.max(0, y - c.h / 2), 1 - c.h) },
+  };
 }
 
 const plainLook = (l?: ClipLook) => !l || (!l.crop && !l.rotate && !l.flip && !hasAdjust(l.adjust));
@@ -606,7 +725,8 @@ export class Player {
     }
     const el = this.element(clip);
     if (!el || el.readyState < 2) return null;
-    return { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip.fit, zoom: zoomAt(clip, this.time, start), look: clip.look };
+    const look = lookAt(clip.look, el.currentTime * 1000);
+    return { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip.fit, zoom: zoomAt(clip, this.time, start), look };
   }
 
   /** What to draw now: one clip's frame, or two clips in a transition. */
@@ -921,7 +1041,14 @@ export async function exportVideo(opts: {
   /** Clip `i`'s frame as drawn at timeline moment `t`. */
   const picOf = (w: { canvas: HTMLCanvasElement | OffscreenCanvas } | null, i: number, t: number): Picture =>
     w
-      ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height, fit: clips[i].fit, zoom: zoomAt(clips[i], t, starts[i]), look: clips[i].look }
+      ? {
+          src: w.canvas,
+          w: w.canvas.width,
+          h: w.canvas.height,
+          fit: clips[i].fit,
+          zoom: zoomAt(clips[i], t, starts[i]),
+          look: lookAt(clips[i].look, sourceTime(doc, i, t, starts)),
+        }
       : null;
   try {
     let frame = 0;
