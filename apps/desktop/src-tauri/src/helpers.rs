@@ -178,6 +178,69 @@ pub(crate) fn ask_with(
     Err(explain_claude_error(&out, &err))
 }
 
+/// Runs claude with its whole run streamed (`stream-json`): every tool call and tool result,
+/// then the final answer last. Returns that output as it came.
+pub(crate) fn ask_stream(
+    dir: &Path,
+    model: &str,
+    allowed: &str,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    let args = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        model,
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--allowedTools",
+        allowed,
+    ];
+    let (ok, out, err) = run_with_input(claude_cli(&args, dir), prompt, timeout)?;
+    if ok {
+        // The last line is the final answer; an error there is the run's error.
+        parse_claude_reply(&out)?;
+        return Ok(out);
+    }
+    Err(explain_claude_error(&out, &err))
+}
+
+/// The text of every tool result in a streamed run, in order.
+pub(crate) fn tool_results(stream: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in stream.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+            continue;
+        };
+        if v.get("type").and_then(|t| t.as_str()) != Some("user") {
+            continue;
+        }
+        let Some(items) = v.pointer("/message/content").and_then(|c| c.as_array()) else {
+            continue;
+        };
+        for item in items {
+            if item.get("type").and_then(|t| t.as_str()) != Some("tool_result") {
+                continue;
+            }
+            match item.get("content") {
+                Some(serde_json::Value::String(t)) => out.push(t.clone()),
+                Some(serde_json::Value::Array(parts)) => out.extend(
+                    parts
+                        .iter()
+                        .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                        .map(str::to_owned),
+                ),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn check_model(model: &str) -> Result<(), String> {
     if model
         .chars()
@@ -243,7 +306,7 @@ pub async fn claude_ask_images(
     .map_err(|e| e.to_string())?
 }
 
-fn explain_claude_error(out: &str, err: &str) -> String {
+pub(crate) fn explain_claude_error(out: &str, err: &str) -> String {
     if let Ok(text) = parse_claude_reply(out) {
         return text;
     }
@@ -357,21 +420,37 @@ pub async fn chatgpt_tab(
     // made once.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let at = LogicalPosition::new(x.max(0.0), y.max(0.0));
-    let size = LogicalSize::new(width.max(100.0), height.max(100.0));
-    if let Some(tab) = app.get_webview("chatgpt-tab") {
-        if !visible {
-            return tab.hide().map_err(|e| e.to_string());
-        }
-        tab.set_position(at).map_err(|e| e.to_string())?;
-        tab.set_size(size).map_err(|e| e.to_string())?;
-        tab.show().map_err(|e| e.to_string())?;
-        return tab.set_focus().map_err(|e| e.to_string());
-    }
     if !visible {
+        if let Some(tab) = app.get_webview("chatgpt-tab") {
+            tab.hide().map_err(|e| e.to_string())?;
+        }
         return Ok(());
     }
     let window = app.get_window("main").ok_or("không thấy cửa sổ chính")?;
+    // The box comes in the editor page's own coordinates; the tab is placed in the window's,
+    // so add where the editor's webview itself sits (on macOS it need not start at the top).
+    let (dx, dy) = app
+        .get_webview("main")
+        .and_then(|m| m.bounds().ok())
+        .map(|b| {
+            let p = b
+                .position
+                .to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
+            (p.x, p.y)
+        })
+        .unwrap_or((0.0, 0.0));
+    let at = LogicalPosition::new((x + dx).max(0.0), (y + dy).max(0.0));
+    let size = LogicalSize::new(width.max(100.0), height.max(100.0));
+    if let Some(tab) = app.get_webview("chatgpt-tab") {
+        // Place and size together, so the corner doesn't move with the old size in between.
+        tab.set_bounds(tauri::Rect {
+            position: at.into(),
+            size: size.into(),
+        })
+        .map_err(|e| e.to_string())?;
+        tab.show().map_err(|e| e.to_string())?;
+        return tab.set_focus().map_err(|e| e.to_string());
+    }
     let url: tauri::Url = "https://chatgpt.com/".parse().map_err(|e| format!("{e}"))?;
     chatgpt_folder(&app)?;
     let main = app.clone();

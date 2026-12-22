@@ -329,16 +329,28 @@ export default function App() {
   // Images the user downloads in the ChatGPT window come into the design (or the video's files).
   const chatgptImage = useRef<(f: File) => void>(() => {});
   useEffect(() => {
-    let stop = () => {};
-    void onChatGPTImage((f) => chatgptImage.current(f)).then((s) => (stop = s));
-    return () => stop();
+    // The listener arrives later than the clean-up can run (React runs effects twice while
+    // developing), so a listener that comes after the clean-up stops at once: one listener only.
+    let stop: (() => void) | null = null;
+    let gone = false;
+    void onChatGPTImage((f) => chatgptImage.current(f)).then((s) => {
+      if (gone) s();
+      else stop = s;
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
   }, []);
   // The ChatGPT tab (desktop app): ChatGPT's page laid over the area under the top bar.
   const [gptTab, setGptTab] = useState(false);
   const [gptGot, setGptGot] = useState<string[]>([]);
   const gptView = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const open = () => setGptTab(true);
+    const open = () => {
+      setGptGot([]);
+      setGptTab(true);
+    };
     window.addEventListener(OPEN_CHATGPT_EVENT, open);
     return () => window.removeEventListener(OPEN_CHATGPT_EVENT, open);
   }, []);
@@ -3221,15 +3233,22 @@ export default function App() {
             pickFiles={() => pickFiles("image/*", true)}
             bindAddPhoto={bindProductAdd}
             onNotice={setNotice}
+            hidden={gptTab}
           />
         )}
         {gptTab && (
           <div className="gpt-tab">
             <div className="gpt-tab-bar">
-              <span>
-                Đăng nhập, dán prompt và ảnh, bấm gửi như bình thường. Ảnh anh tải về tự vào {productOpen ? "video sản phẩm" : mode === "video" ? "ngăn Video" : "thiết kế"}
-                {gptGot.length ? `. Đã nhận: ${gptGot.join(", ")}` : "."}
-              </span>
+              {gptGot.length ? (
+                <span className="gpt-got">
+                  ✓ Đã thêm {gptGot.length} ảnh vào {productOpen ? "video sản phẩm" : mode === "video" ? "ngăn Video" : "thiết kế"}: {gptGot.join(", ")}
+                </span>
+              ) : (
+                <span>
+                  Đăng nhập, dán prompt và ảnh, bấm gửi như bình thường. Ảnh anh tải về tự vào{" "}
+                  {productOpen ? "video sản phẩm" : mode === "video" ? "ngăn Video" : "thiết kế"}.
+                </span>
+              )}
               <button className="primary" onClick={() => setGptTab(false)}>
                 Về {mode === "video" ? "Video" : "Hình"}
               </button>

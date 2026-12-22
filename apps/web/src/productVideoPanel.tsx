@@ -80,6 +80,8 @@ export function ProductVideoDialog(props: {
   /** Lets the app hand in pictures downloaded in ChatGPT or pasted while the dialog is open. */
   bindAddPhoto: (add: ((f: File) => void) | null) => void;
   onNotice: (s: string) => void;
+  /** Kept open but out of sight, while the ChatGPT tab shows. */
+  hidden?: boolean;
   busy: string | null;
 }) {
   const [photos, setPhotos] = useState<File[]>(props.draft.photos);
@@ -96,8 +98,9 @@ export function ProductVideoDialog(props: {
   useEffect(() => {
     // Pictures from ChatGPT or pasted are whole scenes: kept as they are.
     bindAddPhoto((f) => {
-      setPhotos((p) => [...p, f].slice(0, 8));
-      setScenes((s) => [...s, f]);
+      const same = (x: File) => x.name === f.name && x.size === f.size;
+      setPhotos((p) => (p.some(same) ? p : [...p, f].slice(0, 8)));
+      setScenes((s) => (s.some(same) ? s : [...s, f]));
     });
     return () => bindAddPhoto(null);
   }, [bindAddPhoto]);
@@ -181,6 +184,7 @@ export function ProductVideoDialog(props: {
   return (
     <div
       className="pv-overlay"
+      style={props.hidden ? { display: "none" } : undefined}
       onMouseDown={(e) =>
         e.target === e.currentTarget && !props.busy && props.onClose()
       }

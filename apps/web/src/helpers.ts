@@ -297,10 +297,18 @@ export async function onChatGPTImage(onImage: (file: File) => void): Promise<() 
   if (!isDesktop()) return () => {};
   const { listen } = await import("@tauri-apps/api/event");
   const { invoke } = await import("@tauri-apps/api/core");
+  const seen = new Set<string>();
   return listen<string>("chatgpt-download", async (e) => {
     const path = e.payload;
     if (!/\.(png|jpe?g|webp)$/i.test(path)) return;
+    // One file comes in once, even if its download is reported twice or saved again under a
+    // new name (the same picture downloaded twice).
+    if (seen.has(path)) return;
+    seen.add(path);
     const bytes = await invoke<ArrayBuffer>("read_chatgpt_file", { path });
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+    if (seen.has(hash)) return;
+    seen.add(hash);
     const name = path.split(/[\\/]/).pop() ?? "chatgpt.png";
     const type = /\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : "image/jpeg";
     onImage(new File([bytes], name, { type }));

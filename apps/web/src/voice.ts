@@ -113,14 +113,9 @@ export async function speakViaClaude(lines: string[], s: VoiceSettings): Promise
 /** The Vietnamese voices of the user's ElevenLabs account, asked through Claude Code. */
 export async function elevenVoicesViaClaude(): Promise<{ id: string; name: string; note: string }[]> {
   const { invoke } = await import("@tauri-apps/api/core");
-  const answer = await invoke<string>("eleven_claude_voices");
-  const a = answer.indexOf("[");
-  const b = answer.lastIndexOf("]");
-  if (a < 0 || b <= a) throw new Error("Claude Code không trả về danh sách giọng");
-  const list = JSON.parse(answer.slice(a, b + 1)) as { id?: unknown; name?: unknown; note?: unknown }[];
-  return list
-    .filter((v) => typeof v.id === "string" && /^[A-Za-z0-9_-]+$/.test(v.id))
-    .map((v) => ({ id: String(v.id), name: String(v.name ?? v.id), note: String(v.note ?? "") }));
+  // The app reads ElevenLabs' own list from the tool's result, not Claude's retelling of it.
+  const list = await invoke<{ id: string; name: string; note: string }[]>("eleven_claude_voices");
+  return list.filter((v) => /^[A-Za-z0-9_-]+$/.test(v.id));
 }
 
 /** Hosts a voice request may go to. The desktop app refuses any other. */

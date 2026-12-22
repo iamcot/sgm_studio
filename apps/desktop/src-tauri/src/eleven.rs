@@ -10,7 +10,9 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::helpers::{ask_with, check_model, claude_cli, run_with_input};
+use crate::helpers::{
+    ask_stream, check_model, claude_cli, parse_claude_reply, run_with_input, tool_results,
+};
 
 /// The tools a speech run may use, after the server's prefix.
 const SPEECH_TOOLS: [&str; 4] = [
@@ -71,20 +73,33 @@ pub fn sound_host_allowed(url: &reqwest::Url) -> bool {
             .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
-/// The links in Claude's answer: the JSON array of strings in it.
+/// The links in Claude's answer: the JSON array of strings in it, or else every https link in
+/// it, in order (Claude doesn't always write strict JSON).
 pub fn parse_links(answer: &str, want: usize) -> Result<Vec<String>, String> {
-    let a = answer
+    let strict = answer
         .find('[')
-        .ok_or("Claude Code không trả về link giọng đọc")?;
-    let b = answer
-        .rfind(']')
-        .ok_or("Claude Code không trả về link giọng đọc")?;
-    let links: Vec<String> = serde_json::from_str(&answer[a..=b]).map_err(|_| {
-        format!(
-            "Claude Code trả lời không đúng dạng: {}",
+        .zip(answer.rfind(']'))
+        .filter(|(a, b)| a < b)
+        .and_then(|(a, b)| serde_json::from_str::<Vec<String>>(&answer[a..=b]).ok());
+    let links = strict.unwrap_or_else(|| {
+        answer
+            .match_indices("https://")
+            .map(|(i, _)| {
+                answer[i..]
+                    .split(|c: char| c.is_whitespace() || "\"'<>()[]`,".contains(c))
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('.')
+                    .to_string()
+            })
+            .collect()
+    });
+    if links.is_empty() {
+        return Err(format!(
+            "Claude Code không trả về link giọng đọc: {}",
             answer.chars().take(200).collect::<String>()
-        )
-    })?;
+        ));
+    }
     if links.len() != want {
         return Err(format!(
             "Claude Code trả về {} giọng, cần {want}",
@@ -92,6 +107,47 @@ pub fn parse_links(answer: &str, want: usize) -> Result<Vec<String>, String> {
         ));
     }
     Ok(links)
+}
+
+/// The voices in the results of `creative_list_voices`, as ElevenLabs sent them.
+pub fn voices_from_results(results: &[String]) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for text in results {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+            continue;
+        };
+        for voice in v
+            .get("voices")
+            .and_then(|x| x.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = voice.get("voice_id").and_then(|x| x.as_str()) else {
+                continue;
+            };
+            let label = |k: &str| {
+                voice
+                    .pointer(&format!("/labels/{k}"))
+                    .and_then(|x| x.as_str())
+            };
+            let note = [
+                label("gender"),
+                label("accent"),
+                label("descriptive"),
+                label("age"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ");
+            out.push(serde_json::json!({
+                "id": id,
+                "name": voice.get("name").and_then(|x| x.as_str()).unwrap_or(id),
+                "note": note,
+            }));
+        }
+    }
+    out
 }
 
 /// An empty working folder, so Claude Code sees none of the user's files.
@@ -111,21 +167,28 @@ fn server_prefix(dir: &Path) -> Result<String, String> {
     })
 }
 
-/// The Vietnamese voices of the user's ElevenLabs account, as Claude's JSON answer.
+/// The Vietnamese voices of the user's ElevenLabs account, read from the tool's own result.
 #[tauri::command]
-pub async fn eleven_claude_voices() -> Result<String, String> {
+pub async fn eleven_claude_voices() -> Result<Vec<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let dir = empty_dir()?;
         let prefix = server_prefix(&dir)?;
-        let prompt = "Gọi công cụ creative_list_voices với languages [\"vi\"] và page_size 50 (một lần, không xem trang sau). Rồi chỉ trả về một mảng JSON, không giải thích: [{\"id\": voice_id, \"name\": tên, \"note\": giới tính, giọng vùng, kiểu giọng, viết ngắn}].";
-        ask_with(
+        let prompt = "Gọi công cụ creative_list_voices đúng một lần với languages [\"vi\"] và page_size 50. Xong thì trả lời một chữ: xong.";
+        let stream = ask_stream(
             &dir,
             "haiku",
-            "",
             &format!("{prefix}creative_list_voices"),
             prompt,
             Duration::from_secs(180),
-        )
+        )?;
+        let voices = voices_from_results(&tool_results(&stream));
+        if voices.is_empty() {
+            return Err(format!(
+                "Không đọc được danh sách giọng từ ElevenLabs. Claude Code nói: {}",
+                parse_claude_reply(&stream).unwrap_or_default().chars().take(200).collect::<String>()
+            ));
+        }
+        Ok(voices)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -172,7 +235,8 @@ pub async fn eleven_claude_speak(
              Rồi gọi creative_get_flow_run_status cho đến khi xong, và creative_get_generations để lấy full_res_url của từng câu.\n\
              Cuối cùng chỉ trả về một mảng JSON gồm đúng {n} link full_res_url theo đúng thứ tự các câu, không giải thích.\n\nCác câu:\n{numbered}"
         );
-        ask_with(&dir, "sonnet", "", &allowed, &prompt, Duration::from_secs(600))
+        let stream = ask_stream(&dir, "sonnet", &allowed, &prompt, Duration::from_secs(600))?;
+        parse_claude_reply(&stream)
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -242,5 +306,26 @@ mod tests {
         assert_eq!(parse_links(a, 2).unwrap().len(), 2);
         assert!(parse_links(a, 3).is_err());
         assert!(parse_links("không có", 1).is_err());
+        // Not strict JSON: the links are still found, in order, without trailing marks.
+        let loose = "1. https://elevenlabsusercontent.com/a.mp3?x=1\n2. (https://elevenlabsusercontent.com/b.mp3).";
+        assert_eq!(
+            parse_links(loose, 2).unwrap(),
+            [
+                "https://elevenlabsusercontent.com/a.mp3?x=1",
+                "https://elevenlabsusercontent.com/b.mp3"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_voices_from_the_tool_result() {
+        let result = r#"{"voices":[{"voice_id":"8PEPqUGgvwN1Fk9KR8jV","name":"An Nhiên","labels":{"gender":"female","accent":"southern","age":"young"}}],"has_more":true}"#;
+        let line = serde_json::json!({"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":result}]}]}});
+        let stream =
+            format!("{{\"type\":\"system\"}}\n{line}\n{{\"type\":\"result\",\"result\":\"xong\"}}");
+        let v = voices_from_results(&tool_results(&stream));
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0]["id"], "8PEPqUGgvwN1Fk9KR8jV");
+        assert_eq!(v[0]["note"], "female, southern, young");
     }
 }
