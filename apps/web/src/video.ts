@@ -38,8 +38,43 @@ export type VideoMedia = {
   height: number;
   /** A small picture of the first frame, for the timeline. */
   thumb: string;
+  /** Small pictures along the video (source time in ms), so the timeline shows what happens where. */
+  strip?: StripFrame[];
   hasAudio: boolean;
 };
+
+export type StripFrame = { t: number; src: string };
+
+/**
+ * Pictures every few seconds along a video, for the timeline. Made after the video is added so
+ * adding stays quick; at most 40 pictures, 48 pixels high.
+ */
+export async function filmstrip(m: VideoMedia): Promise<StripFrame[]> {
+  const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track || !(await track.canDecode())) return [];
+    const first = await track.getFirstTimestamp();
+    const secs = m.duration_ms / 1000;
+    const count = Math.max(2, Math.min(40, Math.ceil(secs / 2)));
+    const times = Array.from({ length: count }, (_, i) => first + (secs * (i + 0.5)) / count);
+    const sink = new CanvasSink(track, { height: 48 });
+    const c = document.createElement("canvas");
+    const out: StripFrame[] = [];
+    let i = 0;
+    for await (const w of sink.canvasesAtTimestamps(times)) {
+      const t = Math.round((times[i++] - first) * 1000);
+      if (!w) continue;
+      c.width = w.canvas.width;
+      c.height = w.canvas.height;
+      c.getContext("2d")!.drawImage(w.canvas, 0, 0);
+      out.push({ t, src: c.toDataURL("image/jpeg", 0.6) });
+    }
+    return out;
+  } finally {
+    input.dispose();
+  }
+}
 
 /** Reads a video file's length, size and first frame. Throws a message for the user if it can't. */
 export async function loadVideo(file: File, id: string): Promise<VideoMedia> {

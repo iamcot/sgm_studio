@@ -252,7 +252,7 @@ export function Timeline({
                   style={{
                     left: px(starts[i]),
                     width: Math.max(4, px(c.out_ms - c.in_ms)),
-                    backgroundImage: m?.thumb ? `url(${m.thumb})` : undefined,
+                    backgroundImage: m?.thumb && !m.strip?.length ? `url(${m.thumb})` : undefined,
                     transform: dragging ? `translateX(${dx}px)` : undefined,
                   }}
                   title={m?.name}
@@ -261,6 +261,7 @@ export function Timeline({
                     begin({ kind: "clip", id: c.id, x0: e.clientX, moved: false })(e);
                   }}
                 >
+                  {m?.strip?.length ? <Filmstrip media={m} inMs={c.in_ms} width={px(c.out_ms - c.in_ms)} pxPerSec={k} /> : null}
                   <span className="tl-clip-label">
                     {m ? "" : "Thiếu tệp · "}
                     {formatTime(c.out_ms - c.in_ms)}
@@ -412,4 +413,19 @@ export function Timeline({
       </div>
     </div>
   );
+}
+
+/** Pictures from along the clip, each one taken near the moment it sits over. */
+function Filmstrip({ media, inMs, width, pxPerSec }: { media: VideoMedia; inMs: number; width: number; pxPerSec: number }) {
+  const strip = media.strip ?? [];
+  const tileW = Math.max(24, Math.round((58 * (media.width || 16)) / (media.height || 9)));
+  const count = Math.min(200, Math.ceil(width / tileW));
+  const tiles = [];
+  for (let i = 0; i < count; i++) {
+    const at = inMs + ((i * tileW + tileW / 2) / pxPerSec) * 1000;
+    let best = strip[0];
+    for (const f of strip) if (Math.abs(f.t - at) < Math.abs(best.t - at)) best = f;
+    tiles.push(<span key={i} className="tl-frame" style={{ left: i * tileW, width: tileW, backgroundImage: `url(${best.src})` }} />);
+  }
+  return <div className="tl-strip">{tiles}</div>;
 }

@@ -84,7 +84,7 @@ export function chunksToCaptions(chunks: SpeechChunk[], totalMs: number, newId: 
     let t = start;
     pieces.forEach((p, i) => {
       const len = i === pieces.length - 1 ? end - t : Math.round(((end - start) * p.length) / letters);
-      const piece = { id: "", start_ms: t, end_ms: Math.max(t + 200, t + len), text: p };
+      const piece = { id: "", start_ms: t, end_ms: Math.min(totalMs, Math.max(t + 200, t + len)), text: p };
       out.push(piece);
       t = piece.end_ms;
     });

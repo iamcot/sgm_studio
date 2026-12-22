@@ -91,6 +91,7 @@ import {
   drawTransitionFrame,
   drawVideoFrame,
   exportVideo,
+  filmstrip,
   formatTime,
   loadAudio,
   loadVideo,
@@ -262,6 +263,23 @@ export default function App() {
   const [media, setMedia] = useState<Record<string, VideoMedia>>({});
   const mediaRef = useRef(media);
   mediaRef.current = media;
+  // Pictures along each video for the timeline, made in the background after it is added.
+  const stripping = useRef(new WeakSet<Blob>());
+  useEffect(() => {
+    for (const m of Object.values(media)) {
+      if (m.kind === "audio" || m.strip || stripping.current.has(m.file)) continue;
+      stripping.current.add(m.file);
+      filmstrip(m)
+        .catch(() => [])
+        .then((strip) => {
+          const cur = mediaRef.current[m.id];
+          if (!cur || cur.file !== m.file) return;
+          const next = { ...mediaRef.current, [m.id]: { ...cur, strip } };
+          mediaRef.current = next;
+          setMedia(next);
+        });
+    }
+  }, [media]);
   const playerRef = useRef<Player | null>(null);
   const [playTime, setPlayTime] = useState(0);
   const [playing, setPlaying] = useState(false);
