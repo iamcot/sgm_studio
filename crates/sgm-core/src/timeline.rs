@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CoreError, Document};
+use crate::{Adjust, CoreError, Crop, Document};
 
 /// One piece of a source video on the main track.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +33,49 @@ pub struct Clip {
     /// A slow zoom across the clip, the usual way to bring a still photo to life.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<ClipZoom>,
+    /// Colour, crop, rotation and mirroring of the picture.
+    #[serde(default, skip_serializing_if = "ClipLook::is_plain")]
+    pub look: ClipLook,
+}
+
+/// How a clip's picture is changed before it is placed in the frame: cut to `crop` (fractions of
+/// the source picture), turned by `rotate` degrees clockwise, mirrored left to right when `flip`,
+/// then coloured by `adjust` (the same adjustments as photos in Hình mode).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ClipLook {
+    #[serde(default, skip_serializing_if = "Adjust::is_neutral")]
+    pub adjust: Adjust,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<Crop>,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    pub rotate: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
+}
+
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
+impl ClipLook {
+    pub fn is_plain(&self) -> bool {
+        *self == ClipLook::default()
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !self.adjust.is_valid() {
+            return Err("colour adjustments must be between -1 and 1");
+        }
+        if let Some(c) = self.crop {
+            if !c.is_valid() {
+                return Err("crop must lie inside the picture (fractions 0 to 1, size above 0)");
+            }
+        }
+        if !matches!(self.rotate, 0 | 90 | 180 | 270) {
+            return Err("rotate must be 0, 90, 180 or 270");
+        }
+        Ok(())
+    }
 }
 
 /// A slow zoom over a whole clip.
@@ -478,6 +521,9 @@ impl Clip {
         }
         if !(self.speed.is_finite() && (MIN_SPEED..=MAX_SPEED).contains(&self.speed)) {
             return bad("speed must be between 0.25 and 4");
+        }
+        if let Err(e) = self.look.validate() {
+            return bad(e);
         }
         if let Some(t) = self.transition {
             if t.duration_ms < MIN_CLIP_MS || t.duration_ms > MAX_TRANSITION_MS {

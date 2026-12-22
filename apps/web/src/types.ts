@@ -40,7 +40,11 @@ export type Clip = {
   speed?: number;
   /** A slow zoom across the clip. */
   zoom?: ClipZoom;
+  /** Colour, crop, rotation and mirroring of the picture. */
+  look?: ClipLook;
 };
+/** Crop (fractions of the source picture), then turn clockwise, then mirror, then colour. */
+export type ClipLook = { adjust?: Adjust; crop?: Crop; rotate?: 0 | 90 | 180 | 270; flip?: boolean };
 export type ClipZoom = "in" | "out";
 export type AudioItem = {
   id: string;
@@ -181,6 +185,7 @@ export type Command =
       fit?: ClipFit;
       speed?: number;
       zoom?: ClipZoom | null;
+      look?: ClipLook;
     }
   | { op: "cut_range"; start_ms: number; end_ms: number }
   | { op: "add_audio"; item: AudioItem; index?: number }

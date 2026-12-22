@@ -17,8 +17,8 @@ pub use command::{apply, Command, LayerPatch};
 pub use editor::Editor;
 pub use model::*;
 pub use timeline::{
-    Anim, AnimKind, AudioItem, Caption, CaptionStyle, Clip, ClipAt, ClipFit, ClipZoom, LayerTime,
-    Motion, TimeRange, Transition, TransitionAt, TransitionKind, MAX_ANIM_MS, MAX_SPEED,
+    Anim, AnimKind, AudioItem, Caption, CaptionStyle, Clip, ClipAt, ClipFit, ClipLook, ClipZoom,
+    LayerTime, Motion, TimeRange, Transition, TransitionAt, TransitionKind, MAX_ANIM_MS, MAX_SPEED,
     MAX_TRANSITION_MS, MIN_CLIP_MS, MIN_SPEED,
 };
 

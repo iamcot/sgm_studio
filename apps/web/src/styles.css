@@ -456,6 +456,7 @@ button.wide { width: 100%; padding: 10px; }
 .tl-music, .tl-caption { position: absolute; top: 0; bottom: 0; border-radius: 6px; overflow: hidden; cursor: grab;
   display: flex; align-items: center; }
 .tl-music { background: #dcfce7; border: 1px solid #86efac; color: #166534; }
+.tl-music.voice { background: #ede9fe; border-color: #c4b5fd; color: #5b21b6; }
 .tl-music.active { border-color: #16a34a; box-shadow: 0 0 0 2px #16a34a55; }
 .tl-wave { position: absolute; inset: 3px 4px; display: flex; align-items: center; gap: 1px; pointer-events: none; opacity: 0.55; }
 .tl-wave i { flex: 1; background: #16a34a; border-radius: 1px; min-width: 1px; }
@@ -500,3 +501,8 @@ kbd {
 .shortcuts dt { white-space: nowrap; }
 .shortcuts dt kbd { margin: 0 3px 0 0; }
 .shortcuts dd { margin: 0; color: var(--text, inherit); }
+
+.recording-pill { display: flex; align-items: center; gap: 8px; }
+.recording-pill button { padding: 4px 10px; }
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; animation: rec-blink 1s steps(2) infinite; }
+@keyframes rec-blink { 50% { opacity: 0.3; } }

@@ -1,7 +1,7 @@
 // Panels for Video mode's sound and subtitles: the music drawer, the selected music piece, and
 // the subtitle list with its style. Every change is a core command, so it can be undone.
 import { useState } from "react";
-import { Download, Plus, Scissors, Trash, Upload, Volume2, VolumeX, WandSparkles } from "lucide-react";
+import { Download, Mic, Plus, Scissors, Square, Trash, Upload, Volume2, VolumeX, WandSparkles } from "lucide-react";
 import { FONTS } from "./brand";
 import { ColorField, Slider } from "./panels";
 import type { AudioItem, Caption, CaptionStyle, Command, SgmDocument } from "./types";
@@ -24,6 +24,8 @@ export function MusicDrawer({
   onAdd,
   onReuse,
   onMuteClips,
+  recording,
+  onRecord,
 }: {
   doc: SgmDocument;
   media: Record<string, VideoMedia>;
@@ -31,16 +33,25 @@ export function MusicDrawer({
   onAdd: () => void;
   onReuse: (m: VideoMedia) => void;
   onMuteClips: (mute: boolean) => void;
+  recording: boolean;
+  onRecord: () => void;
 }) {
   const songs = Object.values(media).filter((m) => m.kind === "audio");
   const clips = doc.clips ?? [];
   const allMuted = clips.length > 0 && clips.every((c) => (c.volume ?? 1) === 0);
   return (
     <>
-      <h3>Nhạc nền</h3>
+      <h3>Nhạc và giọng đọc</h3>
       <button className="primary wide" onClick={onAdd} disabled={busy}>
         <Plus size={16} /> Thêm nhạc
       </button>
+      <button className={`wide ${recording ? "danger" : ""}`} onClick={onRecord} disabled={busy && !recording}>
+        {recording ? <Square size={14} /> : <Mic size={14} />} {recording ? "Dừng thu (Space)" : "Thu giọng đọc"}
+      </button>
+      <p className="hint">
+        Thu giọng đọc: video phát từ vạch xem để đọc theo, bấm Dừng thì bản thu nằm trên dòng âm thanh đúng chỗ bắt đầu.
+        Nên đeo tai nghe để tiếng video không lọt vào micro.
+      </p>
       <p className="hint">
         Nhạc đặt từ vạch xem, nằm trên dòng nhạc dưới các đoạn video. Kéo để dời, kéo hai mép để cắt. Bấm vào nhạc trên dòng
         thời gian để chỉnh âm lượng, to dần, nhỏ dần.
@@ -83,7 +94,7 @@ export function MusicPanel({
   const maxFade = (other: number) => Math.max(0, Math.min(5000, len - other));
   return (
     <>
-      <h3>Nhạc</h3>
+      <h3>{item.asset.startsWith("voice-") ? "Giọng đọc" : "Nhạc"}</h3>
       <p className="hint">
         {media[item.asset]?.name ?? "Thiếu tệp nhạc, hãy thêm lại"}. Chạy từ {formatTime(item.start_ms)} đến{" "}
         {formatTime(item.start_ms + len)}.

@@ -2,7 +2,7 @@
 // showing when it appears, the ruler and the playhead. Every change is a core command, so it
 // can be undone; a whole drag is one undo step.
 import { memo, useEffect, useRef, useState } from "react";
-import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, ArrowLeftToLine, ArrowRightToLine, Keyboard } from "lucide-react";
+import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, Mic, ArrowLeftToLine, ArrowRightToLine, Keyboard } from "lucide-react";
 import type { Command, Layer, SgmDocument } from "./types";
 import { clipLen, clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
 
@@ -309,6 +309,18 @@ export function Timeline({
   for (let s = 0; s <= Math.ceil(total / 1000) + 1; s += every) ticks.push(s);
   const width = Math.max(px(total) + 120, 400);
   const layers = [...doc.layers].reverse();
+  // Sounds that overlap (music under a voice-over) sit on separate lanes of the sound row.
+  const lanes = (() => {
+    const of: Record<string, number> = {};
+    const ends: number[] = [];
+    for (const a of [...(doc.audio ?? [])].sort((x, y) => x.start_ms - y.start_ms)) {
+      let lane = ends.findIndex((e) => e <= a.start_ms);
+      if (lane < 0) lane = ends.length;
+      ends[lane] = a.start_ms + a.out_ms - a.in_ms;
+      of[a.id] = lane;
+    }
+    return { of, count: Math.max(1, ends.length) };
+  })();
 
   return (
     <div className="timeline" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
@@ -443,7 +455,7 @@ export function Timeline({
             )}
           </div>
           {(doc.audio ?? []).length > 0 && (
-            <div className="tl-row music" onPointerDown={begin({ kind: "seek" })}>
+            <div className="tl-row music" style={{ height: lanes.count * 30 }} onPointerDown={begin({ kind: "seek" })}>
               {(doc.audio ?? []).map((a) => {
                 const m = media[a.asset];
                 const len = a.out_ms - a.in_ms;
@@ -460,8 +472,8 @@ export function Timeline({
                 return (
                   <div
                     key={a.id}
-                    className={`tl-music ${selectedAudio === a.id ? "active" : ""}`}
-                    style={{ left: px(a.start_ms), width: Math.max(6, px(len)) }}
+                    className={`tl-music ${m?.id.startsWith("voice-") ? "voice" : ""} ${selectedAudio === a.id ? "active" : ""}`}
+                    style={{ left: px(a.start_ms), width: Math.max(6, px(len)), top: lanes.of[a.id] * 30, bottom: "auto", height: 28 }}
                     title={m?.name}
                     onPointerDown={grab("audio")}
                   >
@@ -472,7 +484,7 @@ export function Timeline({
                       })}
                     </span>
                     <span className="tl-layer-label">
-                      <AudioLines size={11} /> {m?.name ?? "Thiếu tệp nhạc"}
+                      {m?.id.startsWith("voice-") ? <Mic size={11} /> : <AudioLines size={11} />} {m?.name ?? "Thiếu tệp nhạc"}
                     </span>
                     <span className="tl-edge left" onPointerDown={grab("audio-in")} />
                     <span className="tl-edge right" onPointerDown={grab("audio-out")} />

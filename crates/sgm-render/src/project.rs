@@ -280,6 +280,7 @@ mod tests {
             fit: Default::default(),
             speed: 1.0,
             zoom: None,
+            look: Default::default(),
         });
         let media = [
             Media {

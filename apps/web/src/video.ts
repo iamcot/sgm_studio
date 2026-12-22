@@ -20,7 +20,7 @@ import {
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
 } from "mediabunny";
-import type { AudioItem, Clip, ClipFit, SgmDocument, TransitionKind } from "./types";
+import type { Adjust, AudioItem, Clip, ClipFit, ClipLook, SgmDocument, TransitionKind } from "./types";
 
 export type VideoMedia = {
   id: string;
@@ -309,7 +309,71 @@ export function sourceTime(doc: SgmDocument, index: number, t: number, starts = 
 }
 
 /** `zoom` above 1 draws the picture larger, about its centre (a clip's slow zoom). */
-export type Picture = { src: CanvasImageSource; w: number; h: number; fit?: ClipFit; zoom?: number } | null;
+export type Picture = { src: CanvasImageSource; w: number; h: number; fit?: ClipFit; zoom?: number; look?: ClipLook } | null;
+
+/** The part of a w×h picture a look keeps, and its size once turned. */
+export function lookGeometry(w: number, h: number, look?: ClipLook) {
+  const c = look?.crop ?? { x: 0, y: 0, w: 1, h: 1 };
+  const sx = c.x * w;
+  const sy = c.y * h;
+  const sw = Math.max(1, c.w * w);
+  const sh = Math.max(1, c.h * h);
+  const turned = look?.rotate === 90 || look?.rotate === 270;
+  return { sx, sy, sw, sh, ow: turned ? sh : sw, oh: turned ? sw : sh, turned };
+}
+
+const plainLook = (l?: ClipLook) => !l || (!l.crop && !l.rotate && !l.flip && !hasAdjust(l.adjust));
+const hasAdjust = (a?: Adjust) => !!a && !!(a.brightness || a.contrast || a.saturation || a.warmth);
+
+/**
+ * Colour adjustments on straight RGBA, the same sums as `adjust_colors` in sgm-render, so a
+ * clip looks the same as a photo with the same filter in Hình mode.
+ */
+export function adjustPixels(data: Uint8ClampedArray, a: Adjust) {
+  const contrast = 1 + (a.contrast ?? 0);
+  const saturation = 1 + (a.saturation ?? 0);
+  const lift = (a.brightness ?? 0) * 0.35;
+  const w = a.warmth ?? 0;
+  const add = [lift + w * 0.08 - 0.5, lift + w * 0.02 - 0.5, lift - w * 0.08 - 0.5];
+  // Brightness, warmth and contrast act on each colour alone, so they come from tables.
+  const lut = add.map((k) => Float32Array.from({ length: 256 }, (_, v) => (v / 255 + k) * contrast + 0.5));
+  const [lr, lg, lb] = lut;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    const r = lr[data[i]];
+    const g = lg[data[i + 1]];
+    const b = lb[data[i + 2]];
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    // The array rounds and clamps to 0..255 by itself.
+    data[i] = (lum + (r - lum) * saturation) * 255;
+    data[i + 1] = (lum + (g - lum) * saturation) * 255;
+    data[i + 2] = (lum + (b - lum) * saturation) * 255;
+  }
+}
+
+let scratch: HTMLCanvasElement | null = null;
+/** The picture cut, turned, mirrored and coloured as `look` says, `bw`×`bh` pixels. */
+function lookCanvas(pic: NonNullable<Picture>, bw: number, bh: number): HTMLCanvasElement {
+  const look = pic.look!;
+  const g = lookGeometry(pic.w, pic.h, look);
+  const c = (scratch ??= document.createElement("canvas"));
+  c.width = Math.max(1, Math.min(4096, Math.round(bw)));
+  c.height = Math.max(1, Math.min(4096, Math.round(bh)));
+  const x = c.getContext("2d", { willReadFrequently: true })!;
+  x.save();
+  x.translate(c.width / 2, c.height / 2);
+  if (look.flip) x.scale(-1, 1);
+  x.rotate(((look.rotate ?? 0) * Math.PI) / 180);
+  const [dw, dh] = g.turned ? [c.height, c.width] : [c.width, c.height];
+  x.drawImage(pic.src, g.sx, g.sy, g.sw, g.sh, -dw / 2, -dh / 2, dw, dh);
+  x.restore();
+  if (hasAdjust(look.adjust)) {
+    const img = x.getImageData(0, 0, c.width, c.height);
+    adjustPixels(img.data, look.adjust!);
+    x.putImageData(img, 0, 0);
+  }
+  return c;
+}
 
 /** How much larger clip `c` (starting at `start` on the timeline) is drawn at `t`: same rule as `ClipZoom::scale_at`. */
 export function zoomAt(c: Clip, t: number, start: number): number {
@@ -327,7 +391,8 @@ function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: st
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   if (pic && pic.w && pic.h) {
-    const b = containBox(pic.w, pic.h, W, H, pic.fit);
+    const g = lookGeometry(pic.w, pic.h, pic.look);
+    const b = containBox(g.ow, g.oh, W, H, pic.fit);
     const z = pic.zoom ?? 1;
     if (z !== 1) {
       b.x -= (b.w * (z - 1)) / 2;
@@ -340,7 +405,12 @@ function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: st
       ctx.rect(0, 0, W, H);
       ctx.clip();
     }
-    ctx.drawImage(pic.src, b.x, b.y, b.w, b.h);
+    if (plainLook(pic.look)) ctx.drawImage(pic.src, b.x, b.y, b.w, b.h);
+    else {
+      // Made at about the size it shows, never much bigger than the frame.
+      const k = Math.min(1, (Math.max(W, H) * 1.5) / Math.max(b.w, b.h));
+      ctx.drawImage(lookCanvas(pic, b.w * k, b.h * k), b.x, b.y, b.w, b.h);
+    }
   }
   ctx.restore();
 }
@@ -532,11 +602,11 @@ export class Player {
     const start = clipStarts(clips)[index];
     const m = this.getMedia(clip.asset);
     if (m?.kind === "image") {
-      return m.bitmap ? { src: m.bitmap, w: m.width, h: m.height, fit: clip.fit, zoom: zoomAt(clip, this.time, start) } : null;
+      return m.bitmap ? { src: m.bitmap, w: m.width, h: m.height, fit: clip.fit, zoom: zoomAt(clip, this.time, start), look: clip.look } : null;
     }
     const el = this.element(clip);
     if (!el || el.readyState < 2) return null;
-    return { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip.fit, zoom: zoomAt(clip, this.time, start) };
+    return { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip.fit, zoom: zoomAt(clip, this.time, start), look: clip.look };
   }
 
   /** What to draw now: one clip's frame, or two clips in a transition. */
@@ -815,16 +885,25 @@ export async function exportVideo(opts: {
   const timeOf = (f: number) => (f * 1000) / fps;
   /** A reader of clip `i`'s frames, sized to fit the canvas. */
   type FrameSource = { canvasesAtTimestamps(ts: number[]): AsyncIterable<{ canvas: HTMLCanvasElement | OffscreenCanvas } | null> };
+  /**
+   * How large to read clip `i`'s w×h source: so that the part it keeps fills its box at 1:1.
+   * A zooming clip is read larger so its closest moment stays sharp.
+   */
+  const readSize = (w: number, h: number, i: number) => {
+    const g = lookGeometry(w, h, clips[i].look);
+    const box = containBox(g.ow, g.oh, W, H, clips[i].fit);
+    const k = Math.min((box.w / g.ow) * (clips[i].zoom ? 1.2 : 1), 4096 / Math.max(w, h));
+    return { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) };
+  };
   const openSink = async (i: number): Promise<FrameSource> => {
     const m = opts.media(clips[i].asset);
     if (!m) throw new Error("Thiếu tệp video của một đoạn, hãy thêm lại video đó");
     if (m.kind === "image" && m.bitmap) {
       // A photo is the same picture at every moment, drawn once at the size it is shown.
-      const box = containBox(m.width, m.height, W, H, clips[i].fit);
-      const k = clips[i].zoom ? 1.2 : 1;
+      const size = readSize(m.width, m.height, i);
       const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(box.w * k));
-      canvas.height = Math.max(1, Math.round(box.h * k));
+      canvas.width = size.width;
+      canvas.height = size.height;
       const c2 = canvas.getContext("2d")!;
       c2.imageSmoothingQuality = "high";
       c2.drawImage(m.bitmap, 0, 0, canvas.width, canvas.height);
@@ -837,14 +916,13 @@ export async function exportVideo(opts: {
     const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
     inputs.push(input);
     const track = (await input.getPrimaryVideoTrack())!;
-    const box = containBox(track.displayWidth, track.displayHeight, W, H, clips[i].fit);
-    // A zooming clip is read larger so its closest moment stays sharp.
-    const k = clips[i].zoom ? 1.2 : 1;
-    return new CanvasSink(track, { width: Math.round(box.w * k), height: Math.round(box.h * k), fit: "fill" });
+    return new CanvasSink(track, { ...readSize(track.displayWidth, track.displayHeight, i), fit: "fill" });
   };
   /** Clip `i`'s frame as drawn at timeline moment `t`. */
   const picOf = (w: { canvas: HTMLCanvasElement | OffscreenCanvas } | null, i: number, t: number): Picture =>
-    w ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height, fit: clips[i].fit, zoom: zoomAt(clips[i], t, starts[i]) } : null;
+    w
+      ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height, fit: clips[i].fit, zoom: zoomAt(clips[i], t, starts[i]), look: clips[i].look }
+      : null;
   try {
     let frame = 0;
     const addFrame = async () => {

@@ -691,6 +691,13 @@ impl Adjust {
     fn values(&self) -> [f32; 4] {
         [self.brightness, self.contrast, self.saturation, self.warmth]
     }
+
+    /// Every value between -1 and 1.
+    pub fn is_valid(&self) -> bool {
+        self.values()
+            .iter()
+            .all(|v| v.is_finite() && (-1.0..=1.0).contains(v))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

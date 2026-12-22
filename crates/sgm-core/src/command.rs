@@ -4,8 +4,8 @@
 use crate::color::Color;
 use crate::model::{Content, Document, Frame, Layer, Shadow};
 use crate::timeline::{
-    Anim, AudioItem, Caption, CaptionStyle, Clip, ClipFit, ClipZoom, LayerTime, TimeRange,
-    Transition, MIN_CLIP_MS,
+    Anim, AudioItem, Caption, CaptionStyle, Clip, ClipFit, ClipLook, ClipZoom, LayerTime,
+    TimeRange, Transition, MIN_CLIP_MS,
 };
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,9 @@ pub enum Command {
             skip_serializing_if = "Option::is_none"
         )]
         zoom: Option<Option<ClipZoom>>,
+        /// Replaces the whole look (colour, crop, rotation, mirroring).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        look: Option<ClipLook>,
     },
     /// Cuts the stretch `start_ms..end_ms` out of the video (see `Document::cut_range`).
     CutRange {
@@ -361,6 +364,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             fit,
             speed,
             zoom,
+            look,
         } => {
             let at = find_clip(doc, id)?;
             let before = doc.clips[at].clone();
@@ -386,6 +390,9 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             if let Some(v) = zoom {
                 after.zoom = *v;
             }
+            if let Some(v) = look {
+                after.look = *v;
+            }
             after.validate()?;
             doc.clips[at] = after;
             Ok(Command::UpdateClip {
@@ -397,6 +404,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 fit: fit.map(|_| before.fit),
                 speed: speed.map(|_| before.speed),
                 zoom: zoom.map(|_| before.zoom),
+                look: look.map(|_| before.look),
             })
         }
         Command::MoveClip { id, index } => {
@@ -454,6 +462,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                         fit: None,
                         speed: None,
                         zoom: None,
+                        look: None,
                     },
                 ],
             })

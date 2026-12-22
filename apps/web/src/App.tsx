@@ -9,7 +9,9 @@ import type {
   Caption,
   Clip,
   ClipFit,
+  ClipLook,
   ClipZoom,
+  Crop as CropRect,
   Command,
   Frame,
   ImageContent,
@@ -84,6 +86,8 @@ import {
   Scissors,
   AudioLines,
   Captions,
+  RotateCw,
+  FlipHorizontal,
 } from "lucide-react";
 import { Timeline } from "./timeline";
 import {
@@ -290,6 +294,9 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // The voice-over being recorded, if any.
+  const recorder = useRef<{ rec: MediaRecorder; stream: MediaStream; at: number; chunks: Blob[] } | null>(null);
+  const [recording, setRecording] = useState<{ since: number } | null>(null);
   const [selectedAudio, setSelectedAudio] = useState<string | null>(null);
   const [autoCaptions, setAutoCaptions] = useState<AutoState>(null);
   const [selectedCaptions, setSelectedCaptions] = useState<string[]>([]);
@@ -589,6 +596,7 @@ export default function App() {
         if (e.key === "Escape" && shortcutsOpen) return setShortcutsOpen(false);
         if (e.key === " ") {
           e.preventDefault();
+          if (recording) return stopRecording();
           return togglePlay();
         }
         if (key === "s") return splitAtPlayhead();
@@ -1144,6 +1152,72 @@ export default function App() {
       mediaRef.current = next;
       setMedia(next);
       placeMusic(added);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /**
+   * Voice-over: records the microphone while the video plays from the playhead, then puts the
+   * recording on the sound track where it started. The sound never leaves the computer.
+   */
+  const startRecording = async () => {
+    if (recorder.current || !doc) return;
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch {
+      setError("Không mở được micro. Kiểm tra quyền dùng micro của app trong cài đặt máy rồi thử lại.");
+      return;
+    }
+    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((t) => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const total = timelineMs(doc);
+    let at = Math.round(playerRef.current?.time ?? 0);
+    if (total && at >= total - 100) at = 0;
+    const r = { rec, stream, at, chunks: [] as Blob[] };
+    rec.ondataavailable = (e) => e.data.size && r.chunks.push(e.data);
+    rec.onstop = () => void finishRecording(r);
+    recorder.current = r;
+    rec.start(250);
+    setRecording({ since: performance.now() });
+    // The video plays along so the voice can follow it; headphones keep its sound out of the mic.
+    if (total) {
+      playerRef.current?.seek(at);
+      playerRef.current?.play();
+    }
+  };
+  const stopRecording = () => {
+    const r = recorder.current;
+    if (!r) return;
+    playerRef.current?.pause();
+    if (r.rec.state !== "inactive") r.rec.stop();
+    for (const t of r.stream.getTracks()) t.stop();
+  };
+  const finishRecording = async (r: { rec: MediaRecorder; at: number; chunks: Blob[] }) => {
+    recorder.current = null;
+    setRecording(null);
+    const type = r.rec.mimeType || "audio/webm";
+    if (!r.chunks.length) return;
+    setBusy("Đang lưu giọng đọc…");
+    try {
+      const have = new Set(Object.keys(mediaRef.current));
+      let n = 1;
+      while (have.has(`voice-${n}`)) n++;
+      const ext = type.includes("mp4") ? "m4a" : "webm";
+      const file = new File([new Blob(r.chunks, { type })], `giong-doc-${n}.${ext}`, { type });
+      const m = await loadAudio(file, `voice-${n}`);
+      const next = { ...mediaRef.current, [m.id]: m };
+      mediaRef.current = next;
+      setMedia(next);
+      const id = freeIds("giong-doc", 1)[0];
+      const len = Math.max(100, m.duration_ms);
+      if (run({ op: "add_audio", item: { id, asset: m.id, start_ms: r.at, in_ms: 0, out_ms: len } })) {
+        setSelectedAudio(id);
+        setNotice(`Đã thêm giọng đọc ${formatTime(len)} trên dòng âm thanh. Ctrl+Z để bỏ.`);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1838,6 +1912,8 @@ export default function App() {
                 busy={!!busy}
                 onAdd={addMusic}
                 onReuse={(m) => placeMusic([m])}
+                recording={!!recording}
+                onRecord={() => (recording ? stopRecording() : void startRecording())}
                 onMuteClips={(mute) =>
                   run({
                     op: "batch",
@@ -2355,6 +2431,10 @@ export default function App() {
                   onFit={(fit) => selectedClip && run({ op: "update_clip", id: selectedClip, fit })}
                   onSpeed={(speed) => selectedClip && changeSpeed(selectedClip, speed)}
                   onZoom={(zoom) => selectedClip && run({ op: "update_clip", id: selectedClip, zoom })}
+                  onLook={(look, key) =>
+                    selectedClip &&
+                    (key ? runMerging({ op: "update_clip", id: selectedClip, look }, key) : run({ op: "update_clip", id: selectedClip, look }))
+                  }
                   onTransition={(tr, merge) =>
                     selectedClip &&
                     (merge
@@ -2382,6 +2462,14 @@ export default function App() {
         {busy && (
           <div className="busy">
             <span className="spinner" /> {busy}
+          </div>
+        )}
+        {recording && (
+          <div className="busy recording-pill">
+            <span className="rec-dot" /> Đang thu giọng đọc <RecordClock since={recording.since} />
+            <button className="danger" onClick={stopRecording}>
+              Dừng <kbd>Space</kbd>
+            </button>
           </div>
         )}
         {notice && (
@@ -2508,6 +2596,143 @@ function AnimPanel({
   );
 }
 
+/** Seconds since `since`, ticking while it shows. */
+function RecordClock({ since }: { since: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 250);
+    return () => clearInterval(t);
+  }, []);
+  return <b>{formatTime(performance.now() - since)}</b>;
+}
+
+/** Output shapes a clip can be cropped to, width over height; null keeps the whole picture. */
+const CROP_RATIOS: { label: string; r: number | null }[] = [
+  { label: "Gốc", r: null },
+  { label: "9:16", r: 9 / 16 },
+  { label: "1:1", r: 1 },
+  { label: "4:5", r: 4 / 5 },
+  { label: "16:9", r: 16 / 9 },
+];
+
+/** The crop of a w×h source that gives output shape `r` (after turning), slid to `pan` (0 to 1). */
+function cropFor(w: number, h: number, look: ClipLook, r: number, pan: number): CropRect | undefined {
+  const turned = look.rotate === 90 || look.rotate === 270;
+  const [ow, oh] = turned ? [h, w] : [w, h];
+  const wide = ow / oh > r;
+  const f = wide ? (oh * r) / ow : ow / r / oh; // fraction of the output side that stays
+  if (f > 0.999) return undefined;
+  const rot = look.rotate ?? 0;
+  // Which source side the cut output side lies along, and whether it runs backwards.
+  const alongY = wide === turned;
+  const reversed = wide ? (rot === 90 || rot === 180) !== !!look.flip : rot === 180 || rot === 270;
+  const at = (1 - f) * (reversed ? 1 - pan : pan);
+  return alongY ? { x: 0, y: at, w: 1, h: f } : { x: at, y: 0, w: f, h: 1 };
+}
+
+/** Which ratio and pan a crop amounts to, for showing the controls. */
+function cropState(w: number, h: number, look: ClipLook): { r: number | null; pan: number } {
+  const c = look.crop;
+  if (!c) return { r: null, pan: 0.5 };
+  const turned = look.rotate === 90 || look.rotate === 270;
+  const cw = c.w * w;
+  const ch = c.h * h;
+  const r = turned ? ch / cw : cw / ch;
+  const match = CROP_RATIOS.find((x) => x.r && Math.abs(x.r - r) < 0.02)?.r ?? r;
+  let best = { pan: 0.5, err: Infinity };
+  for (let i = 0; i <= 100; i++) {
+    const t = cropFor(w, h, look, match, i / 100);
+    const err = t ? Math.abs(t.x - c.x) + Math.abs(t.y - c.y) : Infinity;
+    if (err < best.err) best = { pan: i / 100, err };
+  }
+  return { r: match, pan: best.pan };
+}
+
+/** Colour, crop, turning and mirroring of one clip or photo. */
+function ClipLookControls({
+  clip,
+  media,
+  onLook,
+  onEnd,
+}: {
+  clip: Clip;
+  media?: VideoMedia;
+  onLook: (look: ClipLook, mergeKey?: string) => void;
+  onEnd: () => void;
+}) {
+  const look = clip.look ?? {};
+  const set = (l: ClipLook, key?: string) => {
+    const out: ClipLook = {};
+    const adj = cleanAdjust(l.adjust);
+    if (Object.keys(adj).length) out.adjust = adj;
+    if (l.crop) out.crop = l.crop;
+    if (l.rotate) out.rotate = l.rotate;
+    if (l.flip) out.flip = true;
+    onLook(out, key);
+  };
+  const w = media?.width || 16;
+  const h = media?.height || 9;
+  const crop = cropState(w, h, look);
+  return (
+    <>
+      <label className="field-label">Màu</label>
+      <div className="row">
+        {FILTERS.map((flt) => (
+          <button key={flt.label} className={sameAdjust(look.adjust, flt.adjust) ? "active" : ""} onClick={() => set({ ...look, adjust: flt.adjust })}>
+            {flt.label}
+          </button>
+        ))}
+      </div>
+      {ADJUSTMENTS.map(({ key, label }) => (
+        <Slider
+          key={key}
+          label={label}
+          value={Math.round((look.adjust?.[key] ?? 0) * 100)}
+          min={-100}
+          max={100}
+          onChange={(v) => set({ ...look, adjust: { ...look.adjust, [key]: v / 100 } }, `look:${clip.id}:${key}`)}
+          onEnd={onEnd}
+        />
+      ))}
+      <label className="field-label">Xoay và lật</label>
+      <div className="row">
+        <button
+          title="Xoay 90 độ theo chiều kim đồng hồ"
+          onClick={() => set({ ...look, crop: undefined, rotate: (((look.rotate ?? 0) + 90) % 360) as ClipLook["rotate"] })}
+        >
+          <RotateCw size={14} /> Xoay 90°
+        </button>
+        <button className={look.flip ? "active" : ""} onClick={() => set({ ...look, crop: undefined, flip: !look.flip })}>
+          <FlipHorizontal size={14} /> Lật ngang
+        </button>
+      </div>
+      <label className="field-label">Cắt khung</label>
+      <div className="row">
+        {CROP_RATIOS.map((x) => (
+          <button
+            key={x.label}
+            className={crop.r === x.r || (x.r && crop.r && Math.abs(crop.r - x.r) < 0.02) ? "active" : ""}
+            onClick={() => set({ ...look, crop: x.r ? cropFor(w, h, look, x.r, 0.5) : undefined })}
+          >
+            {x.label}
+          </button>
+        ))}
+      </div>
+      {look.crop && crop.r && (
+        <Slider
+          label="Giữ phần nào"
+          value={Math.round(crop.pan * 100)}
+          min={0}
+          max={100}
+          unit="%"
+          onChange={(v) => set({ ...look, crop: cropFor(w, h, look, crop.r!, v / 100) }, `look:${clip.id}:pan`)}
+          onEnd={onEnd}
+        />
+      )}
+    </>
+  );
+}
+
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3, 4];
 const ZOOMS: { label: string; zoom: ClipZoom | null }[] = [
   { label: "Không", zoom: null },
@@ -2523,6 +2748,7 @@ function VideoPanel({
   onFit,
   onSpeed,
   onZoom,
+  onLook,
   onTransition,
   onEnd,
   onRemove,
@@ -2538,6 +2764,7 @@ function VideoPanel({
   onFit: (fit: ClipFit) => void;
   onSpeed: (speed: number) => void;
   onZoom: (zoom: ClipZoom | null) => void;
+  onLook: (look: ClipLook, mergeKey?: string) => void;
   onEnd: () => void;
   onRemove: () => void;
   onSplit: () => void;
@@ -2568,6 +2795,7 @@ function VideoPanel({
             </button>
           ))}
         </div>
+        <ClipLookControls clip={clip} media={media[clip.asset]} onLook={onLook} onEnd={onEnd} />
         {(doc.clips ?? []).findIndex((c) => c.id === clip.id) > 0 && (
           <>
             <label className="field-label">Chuyển cảnh từ đoạn trước</label>
@@ -2635,6 +2863,7 @@ function VideoPanel({
             </button>
           ))}
         </div>
+        <ClipLookControls clip={clip} media={m} onLook={onLook} onEnd={onEnd} />
         {(doc.clips ?? []).findIndex((c) => c.id === clip.id) > 0 ? (
           <>
             <label className="field-label">Chuyển cảnh từ đoạn trước</label>

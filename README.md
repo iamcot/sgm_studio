@@ -53,7 +53,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Nút **Tự tạo phụ đề**: nghe tiếng các đoạn video bằng Whisper chạy ngay trên máy (transformers.js, giấy phép Apache-2.0; model Whisper giấy phép MIT), rồi điền các dòng phụ đề có giờ. Lần đầu dùng tải model từ Hugging Face (Nhanh khoảng 80 MB, Chuẩn khoảng 250 MB), lần sau lấy từ bộ nhớ trình duyệt. Dùng card đồ họa nếu máy có WebGPU. *Chưa thử được với model thật trên máy chủ dựng app, xem Giới hạn.*
 - [x] Video đợt 4: cắt theo lời nói (nút kéo cắt cạnh mỗi dòng phụ đề bỏ luôn đoạn video của câu đó, chọn nhiều câu rồi **Cắt cả video**, nút **Cắt khoảng lặng** bỏ mọi chỗ im quá 0,6 giây), tốc độ từng đoạn 0,25× đến 4× (phụ đề co giãn theo), zoom chậm Tiến vào hoặc Lùi ra, thêm ảnh tĩnh vào dòng video (mặc định 3 giây có zoom), dòng thời gian hiện hình thật theo từng giây.
 - [x] Dòng thời gian mượt hơn (vạch xem đi theo từng khung hình, tự lật trang khi phát), phím tắt kiểu các app dựng video quen thuộc ghi ngay trên nút: Space, S hoặc Ctrl+B, Q, W, Delete, ← →, Shift+← →, ↑ ↓ tới chỗ nối, Home, End, = và - hoặc Ctrl + lăn chuột để phóng dòng thời gian, Ctrl+D nhân đôi đoạn, phím ? mở bảng phím tắt.
-- [ ] Video tiếp theo: lọc màu, xoay và cắt khung từng đoạn, thu âm giọng đọc, tự đặt khung dọc theo người trong hình, chữ chạy theo nhịp nhạc.
+- [x] Video đợt 5: mỗi đoạn và ảnh có màu riêng (6 bộ lọc giống chế độ Hình, độ sáng, tương phản, độ rực màu, ấm lạnh), xoay 90°, lật ngang, cắt khung 9:16, 1:1, 4:5, 16:9 và chọn phần giữ lại; thu giọng đọc bằng micro ngay trong app (video phát theo, bản thu đặt đúng chỗ bắt đầu, nằm lớp riêng nếu chồng lên nhạc).
+- [ ] Video tiếp theo: tự đặt khung dọc theo người trong hình, chữ chạy theo nhịp nhạc.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
@@ -216,7 +217,9 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
     Trong ngăn **Phụ đề**, nút kéo cắt cạnh một dòng bỏ luôn đoạn video của câu đó.
 36. Bấm một đoạn, chọn **Tốc độ** 2× và **Zoom chậm** Tiến vào. Bấm **Thêm video hoặc ảnh** và chọn một ảnh: ảnh nối
     vào cuối, hiện 3 giây, kéo mép để dài hơn.
-37. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+37. Chọn một đoạn, bấm bộ lọc **Đen trắng**, **Xoay 90°**, rồi **Cắt khung** 1:1 và kéo **Giữ phần nào**.
+38. Mở ngăn **Nhạc**, bấm **Thu giọng đọc** (lần đầu máy hỏi quyền dùng micro), đọc theo video rồi bấm Space để dừng.
+39. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
@@ -236,6 +239,8 @@ Giới hạn đã biết:
 - Kín khung luôn lấy phần giữa hình, chưa kéo chọn phần nào của hình được giữ lại.
 - Nhạc dài hơn video thì phần thừa bị cắt khi xuất. Cắt bỏ một đoạn không dời nhạc nền.
 - Đổi tốc độ thì giọng cao lên hoặc trầm xuống theo, cả lúc xem và trong file xuất.
+- Xoay hay lật một đoạn thì khung cắt của đoạn đó đặt lại từ đầu.
+- Màu từng đoạn tính trên máy cho từng khung hình, nên xuất video có chỉnh màu chậm hơn một chút.
 - Cắt khoảng lặng đo độ to của tiếng, nên video có nhạc nền to trong tiếng gốc sẽ ít chỗ được cắt.
 - Tự tạo phụ đề tự nhận ngôn ngữ từ 30 giây có nhiều tiếng nhất; video nói hai thứ tiếng xen kẽ thì nên chọn tay.
   Câu lặp và dòng trùng chỗ hai đoạn nghe nối nhau được gộp lại. Model Nhanh nghe tiếng Việt kém, nên dùng Chuẩn. Model có thể nghe ra
@@ -269,7 +274,7 @@ Video dùng cùng hệ lệnh: `add_clip`, `remove_clip`, `update_clip` (cắt �
 `anim_in`, `anim_out` (`kind`: `fade`, `rise`, `slide`, `pop`, `zoom`, `type`) để chọn cách hiện và tắt.
 Nhạc: `add_audio`, `remove_audio`, `update_audio` (dời, cắt, âm lượng, `fade_in_ms`, `fade_out_ms`). Phụ đề:
 `set_captions`, `update_caption`, `set_caption_style`. `update_clip` nhận thêm `fit` (`contain` hoặc `cover`),
-`speed` (0.25 đến 4) và `zoom` (`in`, `out` hoặc `null`). `cut_range` (`start_ms`, `end_ms`) bỏ một khúc của dòng
+`speed` (0.25 đến 4), `zoom` (`in`, `out` hoặc `null`) và `look` (`adjust`, `crop`, `rotate` 0/90/180/270, `flip`). `cut_range` (`start_ms`, `end_ms`) bỏ một khúc của dòng
 thời gian, dời phụ đề và layer phía sau lên.
 
 ```json

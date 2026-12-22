@@ -48,3 +48,9 @@
   `CutRange` removes a stretch of the timeline (clips split, captions and timed layers move up,
   music stays); its undo is a `SetTimeline` snapshot. Photos on the main track are media of kind
   `image` (an ImageBitmap): the player runs them on the wall clock, export draws the same canvas.
+- `Clip.look` (`ClipLook`: adjust, crop in source fractions, rotate, flip) is drawn by
+  `drawPicture` in `video.ts` through `lookCanvas`; `adjustPixels` must match `adjust_colors` in
+  sgm-render. Export reads frames sized by `readSize` so the kept part fills its box at 1:1.
+- Voice-over: MediaRecorder in `App.tsx` (`startRecording`), saved as a sound media `voice-n`
+  on the audio track; overlapping sounds get lanes in the timeline. macOS needs the
+  NSMicrophoneUsageDescription in `apps/desktop/src-tauri/Info.plist`.

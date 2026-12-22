@@ -11,6 +11,7 @@ fn clip(id: &str, in_ms: u64, out_ms: u64) -> Clip {
         fit: ClipFit::Contain,
         speed: 1.0,
         zoom: None,
+        look: ClipLook::default(),
     }
 }
 
@@ -94,6 +95,7 @@ fn split_trim_move_and_undo() {
         fit: None,
         speed: None,
         zoom: None,
+        look: None,
     })
     .unwrap();
     assert_eq!(ed.document().timeline_ms(), 4500);
@@ -113,6 +115,7 @@ fn split_trim_move_and_undo() {
             fit: None,
             speed: None,
             zoom: None,
+            look: None,
         })
         .is_err(),
         "shorter than 100 ms"
@@ -194,6 +197,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         fit: None,
         speed: None,
         zoom: None,
+        look: None,
     })
     .unwrap();
     let d = ed.document();
@@ -217,6 +221,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         fit: None,
         speed: None,
         zoom: None,
+        look: None,
     })
     .unwrap();
     let tr = ed.document().transition_at_cut(1).unwrap();
@@ -249,6 +254,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         fit: None,
         speed: None,
         zoom: None,
+        look: None,
     };
     assert!(ed.apply(&too_long).is_err());
 }
@@ -408,6 +414,7 @@ fn music_captions_and_fit_undo() {
         fit: Some(ClipFit::Cover),
         speed: None,
         zoom: None,
+        look: None,
     })
     .unwrap();
     assert_eq!(ed.document().clips[0].fit, ClipFit::Cover);
@@ -433,6 +440,7 @@ fn speed_changes_length_and_source_time() {
         fit: None,
         speed: Some(2.0),
         zoom: Some(Some(ClipZoom::In)),
+        look: None,
     })
     .unwrap();
     let d = ed.document();
@@ -455,6 +463,7 @@ fn speed_changes_length_and_source_time() {
             fit: None,
             speed: Some(0.1),
             zoom: None,
+            look: None,
         })
         .is_err());
     ed.undo();
@@ -505,4 +514,54 @@ fn cutting_a_stretch_closes_the_gap() {
     ed.undo();
     ed.undo();
     assert_eq!(ed.document(), &before);
+}
+
+#[test]
+fn clip_look_round_trips_and_is_checked() {
+    let mut ed = video();
+    let look = ClipLook {
+        adjust: Adjust {
+            brightness: 0.1,
+            saturation: -1.0,
+            ..Adjust::default()
+        },
+        crop: Some(Crop::new(0.1, 0.0, 0.5, 1.0)),
+        rotate: 90,
+        flip: true,
+    };
+    let update = |look| Command::UpdateClip {
+        id: "a".into(),
+        in_ms: None,
+        out_ms: None,
+        volume: None,
+        transition: None,
+        fit: None,
+        speed: None,
+        zoom: None,
+        look: Some(look),
+    };
+    ed.apply(&update(look)).unwrap();
+    let d = ed.document();
+    assert_eq!(d.clips[0].look, look);
+    assert_eq!(&Document::from_json(&d.to_json_pretty()).unwrap(), d);
+    // Plain clips write no look at all.
+    assert!(!serde_json::to_string(&d.clips[1]).unwrap().contains("look"));
+    for bad in [
+        ClipLook { rotate: 45, ..look },
+        ClipLook {
+            crop: Some(Crop::new(0.6, 0.0, 0.5, 1.0)),
+            ..look
+        },
+        ClipLook {
+            adjust: Adjust {
+                contrast: 2.0,
+                ..Adjust::default()
+            },
+            ..look
+        },
+    ] {
+        assert!(ed.apply(&update(bad)).is_err());
+    }
+    ed.undo();
+    assert!(ed.document().clips[0].look.is_plain());
 }

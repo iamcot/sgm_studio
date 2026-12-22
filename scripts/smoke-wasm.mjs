@@ -213,6 +213,10 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   assert.equal(v.timelineMs(), long - 1000);
   v.undo();
   assert.equal(v.timelineMs(), long);
+  // A clip's look (colour, crop, turn, mirror) is kept, and a bad one is refused.
+  v.apply(JSON.stringify({ op: "update_clip", id: "clip-1", look: { adjust: { saturation: -1 }, crop: { x: 0.2, y: 0, w: 0.5, h: 1 }, rotate: 90, flip: true } }));
+  assert.equal(JSON.parse(v.documentJson()).clips.find((c) => c.id === "clip-1").look.rotate, 90);
+  assert.throws(() => v.apply('{"op":"update_clip","id":"clip-1","look":{"rotate":45}}'));
   v.free();
   console.log("video timeline works");
 }
