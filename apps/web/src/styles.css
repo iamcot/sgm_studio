@@ -459,8 +459,9 @@ button.wide { width: 100%; padding: 10px; }
 .subhead { margin: 14px 0 6px; font-size: 13px; }
 
 .auto-captions { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
-.progress > div.busy { animation: progress-pulse 1.2s ease-in-out infinite; }
-@keyframes progress-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+.auto-running { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--muted); min-height: 40px; }
+.auto-running span:nth-child(2) { flex: 1; }
+.spinner.dark { border-color: rgb(0 0 0 / 0.15); border-top-color: var(--ink); flex: none; }
 
 .selection-bar { display: flex; align-items: center; gap: 6px; padding: 8px; border-radius: 8px; background: #fef3c7; font-size: 13px; margin: 8px 0; }
 .selection-bar span { flex: 1; }

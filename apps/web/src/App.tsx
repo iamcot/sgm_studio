@@ -24,7 +24,7 @@ import type {
   VectorContent,
 } from "./types";
 import { contentOf } from "./types";
-import { CaptionsDrawer, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
+import { CaptionsDrawer, LANGUAGE_NAMES, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
 import { chunksToCaptions } from "./autoCaptions";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
@@ -1112,6 +1112,7 @@ export default function App() {
   const runAutoCaptions = async (model: string, language: SpeechLanguage) => {
     playerRef.current?.pause();
     setAutoCaptions({ stage: "preparing", progress: 0, loaded: 0, total: 0 });
+    setBusy("Đang lấy tiếng từ các đoạn video…");
     const d = doc;
     const s = studio;
     try {
@@ -1125,8 +1126,14 @@ export default function App() {
       const chunks = await new Promise<{ timestamp: [number, number | null]; text: string }[]>((resolve, reject) => {
         worker.onmessage = (e: MessageEvent<AsrMessage>) => {
           const m = e.data;
-          if (m.type === "download") setAutoCaptions({ stage: "download", progress: m.progress, loaded: m.loaded, total: m.total });
-          else if (m.type === "listening") setAutoCaptions({ stage: "listening", progress: 0, loaded: 0, total: 0, language: m.language });
+          if (m.type === "download") {
+            // The model reports every few kilobytes; show whole megabytes so the text stays calm.
+            const text = `Đang tải model nhận giọng (chỉ lần đầu): ${Math.round(m.loaded / 1e6)} / ${Math.round(m.total / 1e6) || "?"} MB`;
+            setBusy((b) => (b === text ? b : text));
+          } else if (m.type === "listening") {
+            setAutoCaptions({ stage: "listening", progress: 0, loaded: 0, total: 0, language: m.language });
+            setBusy(`Đang nghe và chép lời${m.language ? ` (${LANGUAGE_NAMES[m.language] ?? m.language})` : ""}…`);
+          }
           else if (m.type === "done") resolve(m.chunks);
           else reject(new Error(m.message));
         };
@@ -1162,6 +1169,7 @@ export default function App() {
     } finally {
       asrCancel.current = null;
       setAutoCaptions(null);
+      setBusy(null);
     }
   };
 

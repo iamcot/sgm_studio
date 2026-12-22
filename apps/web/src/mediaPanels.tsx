@@ -144,7 +144,7 @@ const LANGUAGES: { id: SpeechLanguage; label: string }[] = [
   { id: "vi", label: "Tiếng Việt" },
   { id: "en", label: "Tiếng Anh" },
 ];
-const LANGUAGE_NAMES: Record<string, string> = { vi: "tiếng Việt", en: "tiếng Anh" };
+export const LANGUAGE_NAMES: Record<string, string> = { vi: "tiếng Việt", en: "tiếng Anh" };
 
 /** Drawer: the subtitle lines and how they look. */
 export function CaptionsDrawer({
@@ -182,7 +182,6 @@ export function CaptionsDrawer({
 }) {
   const [model, setModel] = useState<string>(SPEECH_MODELS[1].id);
   const [language, setLanguage] = useState<SpeechLanguage>("auto");
-  const mb = (n: number) => Math.round(n / 1e6);
   const caps = doc.captions ?? [];
   const style = doc.caption_style ?? DEFAULT_CAPTION_STYLE;
   const total = timelineMs(doc);
@@ -221,19 +220,11 @@ export function CaptionsDrawer({
       <h3>Phụ đề</h3>
       <div className="auto-captions">
         {auto ? (
-          <>
-            <div className="progress">
-              <div style={{ width: `${auto.stage === "download" ? Math.round(auto.progress) : 100}%` }} className={auto.stage === "download" ? "" : "busy"} />
-            </div>
-            <p className="hint">
-              {auto.stage === "preparing"
-                ? "Đang lấy tiếng từ các đoạn video…"
-                : auto.stage === "download"
-                  ? `Đang tải model nhận giọng: ${mb(auto.loaded)} / ${mb(auto.total) || "?"} MB. Chỉ tải lần đầu.`
-                  : `Đang nghe và chép lời${auto.language ? ` (${LANGUAGE_NAMES[auto.language] ?? auto.language})` : ""}. Video dài thì chờ lâu hơn một chút.`}
-            </p>
+          <div className="auto-running">
+            <span className="spinner dark" />
+            <span>Đang tạo phụ đề, xem tiến độ ở trên cùng.</span>
             <button onClick={onCancelAuto}>Hủy</button>
-          </>
+          </div>
         ) : (
           <>
             <button className="primary wide" onClick={() => onAuto(model, language)} disabled={!(doc.clips ?? []).length}>
