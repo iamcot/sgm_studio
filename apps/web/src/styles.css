@@ -625,3 +625,18 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .vo-panel h4 { margin: 0; }
 .vo-panel textarea { font: inherit; font-size: 12.5px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink); resize: vertical; }
 .drawer .vo-panel { margin: 4px 0 10px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+
+/* Library drawer */
+.lib-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.lib-root { flex: 1; display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lib-filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.lib-filters button { font-size: 12px; padding: 4px 10px; border-radius: 999px; }
+.lib-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.lib-item {
+  display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: center; gap: 4px; padding: 6px;
+  aspect-ratio: 1; border-radius: 10px; overflow: hidden; color: var(--muted);
+}
+.lib-item img { width: 100%; height: 100%; object-fit: contain; min-height: 0; border-radius: 6px; background: var(--soft); }
+.lib-item span { width: 100%; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.lib-item.kind-audio, .lib-item.kind-video { background: var(--soft); }
+.lib-item:disabled { opacity: 0.4; }

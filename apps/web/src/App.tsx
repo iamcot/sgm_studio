@@ -36,6 +36,8 @@ import { speak } from "./voice";
 import { onChatGPTImage } from "./helpers";
 import { ChatGPTImagePanel } from "./chatgptPanel";
 import { VoiceOverPanel } from "./voicePanel";
+import { LIB_FOLDERS, readLibrary, saveToLibrary, slug, type LibEntry } from "./library";
+import { LIB_DRAG, LibraryDrawer } from "./libraryPanel";
 import type { VoiceSettings } from "./voice";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
@@ -72,6 +74,7 @@ import {
   GripVertical,
   Image as ImageIcon,
   Layers,
+  Library,
   LayoutGrid,
   LayoutTemplate,
   Lock,
@@ -134,6 +137,7 @@ type Tool =
   | "collage"
   | "brand"
   | "layers"
+  | "library"
   | "ai";
 type Mode = "image" | "video";
 
@@ -141,6 +145,7 @@ const TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
   { id: "templates", label: "Mẫu", icon: LayoutTemplate },
   { id: "text", label: "Chữ", icon: Type },
   { id: "photos", label: "Ảnh", icon: ImageIcon },
+  { id: "library", label: "Thư viện", icon: Library },
   { id: "stickers", label: "Sticker", icon: Sticker },
   { id: "shapes", label: "Hình khối", icon: Shapes },
   { id: "collage", label: "Ghép ảnh", icon: LayoutGrid },
@@ -152,6 +157,7 @@ const TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
 /** Video mode keeps the tools that make sense over moving pictures. */
 const VIDEO_TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
   { id: "media", label: "Video", icon: Film },
+  { id: "library", label: "Thư viện", icon: Library },
   { id: "music", label: "Nhạc", icon: AudioLines },
   { id: "captions", label: "Phụ đề", icon: Captions },
   ...TOOLS.filter((t) => ["text", "photos", "stickers", "shapes", "brand", "layers"].includes(t.id)),
@@ -310,6 +316,10 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeId>(() => (localStorage.getItem("sgm-theme") as ThemeId) || "co-ban");
   const [themeOpen, setThemeOpen] = useState(false);
   const [productOpen, setProductOpen] = useState(false);
+  // Bumped whenever the app saves into the library, so its drawer shows the new file.
+  const [libraryTick, setLibraryTick] = useState(0);
+  // Library files already loaded as video media, by path and version.
+  const libMedia = useRef(new Map<string, string>());
   // The sales-video dialog's inputs, and what was already made from them, kept for the next try.
   const productDraft = useRef<ProductDraft | null>(null);
   const keepDraft = useCallback((d: ProductDraft) => {
@@ -1176,22 +1186,9 @@ export default function App() {
           continue;
         }
         // The same sentence in the same voice is read once; trying again costs nothing.
-        const { elKey: _a, fptKey: _b, googleKey: _c, elVoiceName: _d, ...how } = r.voice;
-        const vkey = JSON.stringify([how, r.lines[i].text.trim()]);
-        const had = cache.voice.get(vkey);
-        const old = had ? (mediaRef.current[had] ?? added.find((m) => m.id === had)) : undefined;
-        if (old) {
-          voices.push(old.id);
-          lens.push(Math.max(400, old.duration_ms));
-          continue;
-        }
         setBusy(`Đang tạo giọng đọc câu ${i + 1}/${r.lines.length}…`);
-        const blob = await speak(r.lines[i].text, r.voice);
-        const id = freeMedia("voice");
-        const m = await loadAudio(new File([blob], `loi-doc-${i + 1}.mp3`, { type: "audio/mpeg" }), id);
-        added.push(m);
-        cache.voice.set(vkey, id);
-        voices.push(id);
+        const m = await voiceFor(r.lines[i].text, r.voice, i + 1);
+        voices.push(m.id);
         lens.push(Math.max(400, m.duration_ms));
       }
       const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
@@ -1404,6 +1401,56 @@ export default function App() {
    * Voice-over: records the microphone while the video plays from the playhead, then puts the
    * recording on the sound track where it started. The sound never leaves the computer.
    */
+  /** Copies a result into the library, quietly; a failed copy never stops the work. */
+  const keepInLibrary = async (folder: string, name: string, data: Blob | Uint8Array) => {
+    try {
+      if (await saveToLibrary(folder, name, data)) setLibraryTick((t) => t + 1);
+    } catch {
+      /* no library, or no permission this visit */
+    }
+  };
+
+  /** Puts a library file into the design (Hình) or the video (pictures and clips on the main track, sounds on the sound row). */
+  const applyLibraryEntry = async (e: LibEntry) => {
+    if (!doc || busy) return;
+    try {
+      if (mode !== "video") {
+        if (e.kind !== "image") return setNotice("Video và nhạc dùng ở chế độ Video");
+        await addImage(await readLibrary(e));
+        return;
+      }
+      setBusy(`Đang đọc ${e.name}…`);
+      const key = `${e.path}|${e.modified}`;
+      let m = mediaRef.current[libMedia.current.get(key) ?? ""];
+      if (!m) {
+        const file = await readLibrary(e);
+        if (e.kind === "audio") {
+          let k = 1;
+          const base = e.path.startsWith(`${LIB_FOLDERS.voice}/`) ? "voice" : "music";
+          while (mediaRef.current[`${base}-${k}`]) k++;
+          m = await loadAudio(file, `${base}-${k}`);
+          const next = { ...mediaRef.current, [m.id]: m };
+          mediaRef.current = next;
+          setMedia(next);
+        } else {
+          [m] = await loadPicked([file]);
+        }
+        libMedia.current.set(key, m.id);
+      }
+      if (m.kind === "audio") {
+        if (m.id.startsWith("voice-")) {
+          const at = Math.round(playerRef.current?.time ?? 0);
+          const [id] = freeAudioIds(1);
+          run({ op: "add_audio", item: { id, asset: m.id, start_ms: at, in_ms: 0, out_ms: m.duration_ms } });
+        } else placeMusic([m]);
+      } else appendClips(fillScenes([m]));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   /** One line read aloud, as a sound file in the media store; the same line in the same voice is read once. */
   const voiceFor = async (text: string, v: VoiceSettings, n: number): Promise<VideoMedia> => {
     const { elKey: _a, fptKey: _b, googleKey: _c, elVoiceName: _d, ...how } = v;
@@ -1418,6 +1465,7 @@ export default function App() {
     mediaRef.current = next;
     setMedia(next);
     productCache.current.voice.set(key, m.id);
+    void keepInLibrary(LIB_FOLDERS.voice, `${slug(text)}.mp3`, blob);
     return m;
   };
 
@@ -1855,6 +1903,7 @@ export default function App() {
         cancelled: () => exportCancel.current,
       });
       const where = await saveBytes(res.bytes, "video.mp4", "mp4");
+      if (where) void keepInLibrary(LIB_FOLDERS.video, `video-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.mp4`, res.bytes);
       if (where) {
         const extra = res.soundSkipped ? " Máy này chưa mã hóa được âm thanh nên video không có tiếng." : "";
         setNotice(`Đã xuất video: ${where}.${extra}`);
@@ -2021,9 +2070,14 @@ export default function App() {
     // Let the busy note paint before the export blocks the page.
     await new Promise((r) => setTimeout(r, 30));
     try {
-      const where = sizes.length
-        ? await saveBytes(new Uint8Array(studio.exportSizes(JSON.stringify(sizes), format)), `sgm-studio-${format}.zip`, "zip")
-        : await saveBytes(new Uint8Array(studio.exportFile(format, scale)), `sgm-studio.${format}`, format);
+      const single = sizes.length ? null : new Uint8Array(studio.exportFile(format, scale));
+      const where = single
+        ? await saveBytes(single, `sgm-studio.${format}`, format)
+        : await saveBytes(new Uint8Array(studio.exportSizes(JSON.stringify(sizes), format)), `sgm-studio-${format}.zip`, "zip");
+      // A picture also goes into the library, so Video can use it straight away.
+      if (where && single && format !== "pdf") {
+        void keepInLibrary(LIB_FOLDERS.image, `thiet-ke-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, "")}.${format}`, single);
+      }
       if (where) {
         setNotice(`Đã xuất: ${where}`);
         setExportOpen(false);
@@ -2482,6 +2536,9 @@ export default function App() {
                 </div>
               </>
             )}
+            {tool === "library" && (
+              <LibraryDrawer mode={mode === "video" ? "video" : "design"} tick={libraryTick} busy={!!busy} onUse={(e) => void applyLibraryEntry(e)} />
+            )}
             {tool === "photos" && (
               <>
                 <h3>Ảnh</h3>
@@ -2599,6 +2656,15 @@ export default function App() {
         <main
           className="stage"
           ref={stageRef}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes(LIB_DRAG)) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const raw = e.dataTransfer.getData(LIB_DRAG);
+            if (!raw) return;
+            e.preventDefault();
+            void applyLibraryEntry(JSON.parse(raw) as LibEntry);
+          }}
           onPointerDown={(e) => {
             // A click on the empty stage clears the selection.
             if (e.target === e.currentTarget && !crop && !brush) {

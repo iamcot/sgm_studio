@@ -233,8 +233,18 @@ fn explain_claude_error(out: &str, err: &str) -> String {
     format!("Claude Code báo lỗi: {tail}")
 }
 
-/// Where images downloaded in the ChatGPT window go.
+/// Where images downloaded in the ChatGPT window go: the library's picture folder when there
+/// is a library, so Hình and Video both see them, otherwise Downloads/SGM Studio.
 fn chatgpt_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(root) = crate::library::root(app) {
+        let dir = root.join(crate::library::SUBFOLDERS[0]);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        return Ok(dir);
+    }
+    downloads_folder(app)
+}
+
+fn downloads_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let base = app
         .path()
         .download_dir()
@@ -250,7 +260,7 @@ fn chatgpt_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 pub struct Downloads(Mutex<HashMap<String, PathBuf>>);
 
 /// A file name free in `dir`, keeping the extension.
-fn free_name(dir: &Path, name: &str) -> PathBuf {
+pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
     let clean: String = name
         .chars()
         .map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c })
@@ -288,7 +298,7 @@ pub async fn open_chatgpt(app: tauri::AppHandle) -> Result<(), String> {
         return w.set_focus().map_err(|e| e.to_string());
     }
     let url: tauri::Url = "https://chatgpt.com/".parse().map_err(|e| format!("{e}"))?;
-    let folder = chatgpt_folder(&app)?;
+    chatgpt_folder(&app)?;
     let main = app.clone();
     tauri::WebviewWindowBuilder::new(&app, "chatgpt", tauri::WebviewUrl::External(url))
         .title("ChatGPT · SGM Studio")
@@ -306,6 +316,8 @@ pub async fn open_chatgpt(app: tauri::AppHandle) -> Result<(), String> {
                                 .and_then(|mut s| s.next_back().map(str::to_owned))
                         })
                         .unwrap_or_default();
+                    // Looked up each time, so a library chosen later is used.
+                    let folder = chatgpt_folder(&main).unwrap_or_else(|_| std::env::temp_dir());
                     let path = free_name(&folder, &name);
                     *destination = path.clone();
                     if let Ok(mut m) = state.0.lock() {
@@ -336,13 +348,14 @@ pub async fn read_chatgpt_file(
     app: tauri::AppHandle,
     path: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let folder = chatgpt_folder(&app)?
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let folders = [chatgpt_folder(&app)?, downloads_folder(&app)?]
+        .into_iter()
+        .filter_map(|f| f.canonicalize().ok())
+        .collect::<Vec<_>>();
     let file = PathBuf::from(&path)
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    if !file.starts_with(&folder) {
+    if !folders.iter().any(|f| file.starts_with(f)) {
         return Err("tệp không nằm trong thư mục tải về của SGM Studio".into());
     }
     let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;

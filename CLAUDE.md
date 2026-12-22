@@ -93,3 +93,8 @@
   Read tool there, then removes the folder; `draftFromPhotos` (helpers.ts) fills only empty fields.
 - Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's
   `VoiceOverPanel`; App `voiceFor` caches each line by text and voice settings (no keys).
+- Library: one user-picked folder. Desktop keeps it in app config `library.json`
+  (apps/desktop/src-tauri/src/library.rs: list, read, write only inside it; paths from the UI
+  are relative and checked); browsers use the File System Access API with the handle in
+  IndexedDB (`apps/web/src/library.ts`). Drawer in `libraryPanel.tsx`, used by both modes.
+  Exports, ChatGPT downloads and AI voices are copied in (`keepInLibrary`), never required.

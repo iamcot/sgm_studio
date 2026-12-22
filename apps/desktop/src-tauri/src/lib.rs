@@ -5,8 +5,10 @@
 //! the native Save dialog here. Later: video encoding with ffmpeg and on-device AI models.
 
 mod helpers;
+mod library;
 
 use tauri::ipc::{InvokeBody, Request};
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 /// Shows the native Save dialog and writes the request body to the chosen file.
@@ -115,7 +117,7 @@ async fn voice_request(
 }
 
 /// Header values must be ASCII, so the UI percent-encodes the file name.
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -139,13 +141,26 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(helpers::Downloads::default())
+        .manage(library::Library::default())
+        .setup(|app| {
+            let found = library::load(app.handle());
+            if let Ok(mut root) = app.state::<library::Library>().0.lock() {
+                *root = found;
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             save_file,
             voice_request,
             helpers::claude_ask,
             helpers::claude_ask_images,
             helpers::open_chatgpt,
-            helpers::read_chatgpt_file
+            helpers::read_chatgpt_file,
+            library::library_root,
+            library::library_pick,
+            library::library_list,
+            library::library_read,
+            library::library_write
         ])
         .run(tauri::generate_context!())
         .expect("error while running SGM Studio");

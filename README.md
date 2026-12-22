@@ -64,6 +64,7 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] **Tạo ảnh bằng ChatGPT** (ngăn Ảnh): app viết prompt, chép vào bộ nhớ tạm và mở ChatGPT trong cửa sổ riêng; anh tự đăng nhập, dán, bấm gửi. Ảnh tải về trong cửa sổ đó (lưu ở Tải về / SGM Studio) tự vào thiết kế. App không tự gõ hay tự lấy ảnh vì điều khoản OpenAI cấm.
 - [x] **AI viết từ ảnh** (bảng video sản phẩm, app máy tính): Claude Code xem ảnh, tự điền tên và điểm nổi bật còn trống, viết lời đọc; chữ anh đã gõ giữ nguyên, giá thì không đoán.
 - [x] **Giọng đọc AI** ở ngăn Nhạc: gõ chữ là ra giọng ElevenLabs (hoặc FPT.AI, Google) đặt ở vạch xem, hoặc đọc toàn bộ phụ đề thành giọng đúng thời điểm từng dòng.
+- [x] **Thư viện** (thanh bên, cả Hình và Video): chọn một thư mục một lần, app tạo sẵn Ảnh, Video, Nhạc, Giọng đọc và nhớ thư mục đó. Mọi ảnh, video, nhạc trong thư mục hiện sẵn, bấm hoặc kéo vào khung là dùng; tệp chép vào bằng tay tự hiện sau vài giây. Ảnh và video xuất ra, ảnh tải từ ChatGPT, giọng đọc AI tự lưu vào đó. App máy tính dùng được đầy đủ; bản web chỉ Chrome, Edge, và mỗi lần mở cần bấm cho phép lại.
 - [ ] Tiếp theo: AI dựng bố cục ảnh theo yêu cầu (ô ảnh trống để kéo ảnh vào, kèm prompt cho ChatGPT), MCP; xem lộ trình trong tài liệu plan.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
