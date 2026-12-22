@@ -363,7 +363,14 @@ button.wide { width: 100%; padding: 10px; }
 }
 .tl-bar { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
 .tl-bar > * { flex-shrink: 0; white-space: nowrap; }
-.tl-bar { overflow-x: auto; scrollbar-width: none; }
+/* The editing buttons scroll sideways on a narrow window; play, time, shortcuts and zoom stay put. */
+.tl-bar > .tl-tools { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.tl-tools > * { flex-shrink: 0; white-space: nowrap; }
+/* On a narrow timeline the buttons keep their icon and key, and the words move to the tooltip. */
+.tl-bar { container-type: inline-size; }
+@container (max-width: 960px) {
+  .tl-tools .lbl { display: none; }
+}
 .tl-bar button.ghost { padding-left: 8px; padding-right: 8px; }
 .tl-bar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
 .tl-bar button.play { background: var(--grad); color: white; border-radius: 50%; }
@@ -417,7 +424,7 @@ button.wide { width: 100%; padding: 10px; }
 .tl-layer-label { font-size: 11px; padding: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .tl-layer-label b { font-weight: 700; margin-right: 4px; }
 .tl-playhead {
-  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #f43f5e; z-index: 4;
+  position: absolute; top: 0; bottom: 0; left: 0; width: 2px; will-change: transform; margin-left: -1px; background: #f43f5e; z-index: 4;
   pointer-events: none;
 }
 .tl-playhead::before {
@@ -475,3 +482,21 @@ button.wide { width: 100%; padding: 10px; }
 .caption-row.selected { background: #fef3c7; border-color: #d97706; }
 .tl-caption.selected { background: #f59e0b; color: #fff; border-color: #b45309; }
 .tl-marquee { position: absolute; top: 0; bottom: 0; background: #f59e0b33; border: 1px dashed #d97706; pointer-events: none; z-index: 2; }
+
+/* Shortcut keys shown on buttons and in the Phím tắt panel. */
+kbd {
+  display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 2px; border: 1px solid var(--line);
+  border-bottom-width: 2px; border-radius: 4px; font: 600 10px/15px ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted); background: #fff; text-align: center;
+}
+.timeline { position: relative; }
+.shortcuts {
+  position: absolute; right: 12px; bottom: calc(100% + 8px); z-index: 20; width: 380px; padding: 14px 16px;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+}
+.shortcuts h4 { margin: 0 0 8px; font-size: 13px; }
+.shortcuts dl { margin: 0; display: grid; gap: 6px; }
+.shortcuts dl > div { display: grid; grid-template-columns: 116px 1fr; align-items: center; gap: 8px; font-size: 12px; }
+.shortcuts dt { white-space: nowrap; }
+.shortcuts dt kbd { margin: 0 3px 0 0; }
+.shortcuts dd { margin: 0; color: var(--text, inherit); }

@@ -1,8 +1,8 @@
 // The timeline under the preview in Video mode: the main track of clips, a row for each layer
 // showing when it appears, the ruler and the playhead. Every change is a core command, so it
 // can be undone; a whole drag is one undo step.
-import { useEffect, useRef, useState } from "react";
-import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
+import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, ArrowLeftToLine, ArrowRightToLine, Keyboard } from "lucide-react";
 import type { Command, Layer, SgmDocument } from "./types";
 import { clipLen, clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
 
@@ -17,12 +17,31 @@ type Drag =
   | { kind: "cap-select"; x0: number; from: number; to: number; additive: boolean; base: string[] }
   | { kind: "seek" };
 
+/** Every shortcut of the video editor, shown in the Phím tắt panel. */
+const SHORTCUTS: [string[], string][] = [
+  [["Space"], "Phát, dừng"],
+  [["←", "→"], "Lùi, tới một khung hình"],
+  [["Shift", "← →"], "Lùi, tới 1 giây"],
+  [["↑", "↓"], "Về chỗ nối trước, tới chỗ nối sau"],
+  [["Home", "End"], "Về đầu, tới cuối video"],
+  [["S"], "Tách đoạn tại vạch xem (cũng là Ctrl+B)"],
+  [["Q"], "Bỏ phần của đoạn trước vạch xem"],
+  [["W"], "Bỏ phần của đoạn sau vạch xem"],
+  [["Del"], "Xóa đoạn, nhạc, dòng phụ đề hay layer đang chọn"],
+  [["Ctrl", "D"], "Nhân đôi đoạn hoặc layer đang chọn"],
+  [["Ctrl", "Z"], "Hoàn tác (Ctrl+Y hoặc Ctrl+Shift+Z để làm lại)"],
+  [["=", "-"], "Phóng to, thu nhỏ dòng thời gian (hoặc Ctrl + lăn chuột)"],
+  [["Shift", "kéo"], "Chọn thêm dòng phụ đề"],
+  [["?"], "Mở, đóng bảng này"],
+];
+
 const KIND_LABEL: Record<Layer["type"], string> = { text: "Chữ", image: "Ảnh", shape: "Hình", vector: "Sticker" };
 
 export function Timeline({
   doc,
   media,
   time,
+  getTime,
   playing,
   selectedClip,
   selectedAudio,
@@ -38,6 +57,9 @@ export function Timeline({
   onAddVideo,
   onSplit,
   onCutQuiet,
+  onTrim,
+  shortcutsOpen,
+  onToggleShortcuts,
   busy,
   onDelete,
   run,
@@ -47,6 +69,8 @@ export function Timeline({
   doc: SgmDocument;
   media: Record<string, VideoMedia>;
   time: number;
+  /** The player's time right now; while playing, the playhead follows it every frame. */
+  getTime?: () => number;
   playing: boolean;
   selectedClip: string | null;
   selectedAudio: string | null;
@@ -63,6 +87,10 @@ export function Timeline({
   onSplit: () => void;
   /** Cuts the quiet stretches out of the whole video. */
   onCutQuiet: () => void;
+  /** Q and W: drops the part of the clip under the playhead before or after it. */
+  onTrim: (side: "before" | "after") => void;
+  shortcutsOpen: boolean;
+  onToggleShortcuts: () => void;
   busy?: boolean;
   onDelete: () => void;
   run: (c: Command) => unknown;
@@ -89,6 +117,58 @@ export function Timeline({
   }, [total, userZoom]);
   const k = pps || 60;
   const px = (ms: number) => (ms / 1000) * k;
+  const zoomIn = () => (setUserZoom(true), setPps(Math.min(400, k * 1.5)));
+  const zoomOut = () => (setUserZoom(true), setPps(Math.max(8, k / 1.5)));
+  // = and - zoom the timeline, as in other video editors.
+  const zoomKeys = useRef({ zoomIn, zoomOut });
+  zoomKeys.current = { zoomIn, zoomOut };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, select")) return;
+      if (e.key === "=" || e.key === "+") zoomKeys.current.zoomIn();
+      else if (e.key === "-" || e.key === "_") zoomKeys.current.zoomOut();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // Ctrl + wheel (or a trackpad pinch) over the timeline zooms it instead of the page.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      if (e.deltaY < 0) zoomKeys.current.zoomIn();
+      else zoomKeys.current.zoomOut();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  // While playing, the playhead and clock move every screen frame without redrawing the timeline,
+  // and the view turns the page when the playhead reaches its right edge.
+  const headRef = useRef<HTMLDivElement>(null);
+  const clockRef = useRef<HTMLElement>(null);
+  const kRef = useRef(k);
+  kRef.current = k;
+  useEffect(() => {
+    if (!playing || !getTime) return;
+    let req = 0;
+    let shown = "";
+    const step = () => {
+      const t = getTime();
+      const x = (t / 1000) * kRef.current;
+      if (headRef.current) headRef.current.style.transform = `translateX(${x}px)`;
+      const text = formatTime(t);
+      // Change React's own text node, so React keeps track of it.
+      const node = clockRef.current?.firstChild;
+      if (node && text !== shown) node.nodeValue = shown = text;
+      const el = scrollRef.current;
+      if (el && (x + 16 > el.scrollLeft + el.clientWidth - 24 || x + 16 < el.scrollLeft)) el.scrollLeft = Math.max(0, x - 24);
+      req = requestAnimationFrame(step);
+    };
+    req = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(req);
+  }, [playing, getTime]);
   const msAt = (clientX: number) => {
     const r = scrollRef.current!.getBoundingClientRect();
     return Math.max(0, ((clientX - r.left + scrollRef.current!.scrollLeft - 16) / k) * 1000);
@@ -101,7 +181,28 @@ export function Timeline({
     setDx(0);
     if (d.kind === "seek") onSeek(Math.min(total, msAt(e.clientX)));
   };
+  // Pointer moves are handled once per screen frame, so dragging never queues up work.
+  const pending = useRef<{ clientX: number } | null>(null);
+  const frameReq = useRef(0);
+  const moveRef = useRef<(e: { clientX: number }) => void>(() => {});
   const onMove = (e: React.PointerEvent) => {
+    if (!drag) return;
+    pending.current = { clientX: e.clientX };
+    if (!frameReq.current) {
+      frameReq.current = requestAnimationFrame(() => {
+        frameReq.current = 0;
+        if (pending.current) moveRef.current(pending.current);
+        pending.current = null;
+      });
+    }
+  };
+  const flushMove = () => {
+    if (frameReq.current) cancelAnimationFrame(frameReq.current);
+    frameReq.current = 0;
+    if (pending.current) moveRef.current(pending.current);
+    pending.current = null;
+  };
+  moveRef.current = (e: { clientX: number }) => {
     if (!drag) return;
     if (drag.kind === "seek") return onSeek(Math.min(total, msAt(e.clientX)));
     if (drag.kind === "cap-select") {
@@ -177,6 +278,7 @@ export function Timeline({
     }
   };
   const onUp = () => {
+    flushMove();
     if (drag?.kind === "cap-select") {
       // A click without a drag moves the playhead, as on the other rows.
       if (Math.abs(drag.to - drag.from) < (4 / k) * 1000) {
@@ -215,29 +317,56 @@ export function Timeline({
           {playing ? <Pause size={18} /> : <Play size={18} />}
         </button>
         <span className="tl-time">
-          <b>{formatTime(time)}</b> / {formatTime(total)}
+          <b ref={clockRef}>{formatTime(time)}</b> / {formatTime(total)}
         </span>
         <span className="sep" />
+        <div className="tl-tools">
         <button className="ghost" onClick={onAddVideo} disabled={busy} title="Thêm video hoặc ảnh vào cuối">
-          <Plus size={16} /> Thêm video
+          <Plus size={16} /> <span className="lbl">Thêm</span>
         </button>
-        <button className="ghost" onClick={onSplit} disabled={!clips.length} title="Tách đoạn tại vị trí đang xem (S)">
-          <Scissors size={16} /> Tách
+        <button className="ghost" onClick={onSplit} disabled={!clips.length} title="Tách đoạn tại vạch xem (S hoặc Ctrl+B)">
+          <Scissors size={16} /> <span className="lbl">Tách</span> <kbd>S</kbd>
+        </button>
+        <button className="ghost" onClick={() => onTrim("before")} disabled={!clips.length} title="Bỏ phần của đoạn nằm trước vạch xem (Q)">
+          <ArrowLeftToLine size={16} /> <span className="lbl">Bỏ trước</span> <kbd>Q</kbd>
+        </button>
+        <button className="ghost" onClick={() => onTrim("after")} disabled={!clips.length} title="Bỏ phần của đoạn nằm sau vạch xem (W)">
+          <ArrowRightToLine size={16} /> <span className="lbl">Bỏ sau</span> <kbd>W</kbd>
         </button>
         <button className="ghost" onClick={onDelete} disabled={!selectedClip} title="Xóa đoạn đang chọn (Delete)">
-          <Trash size={16} /> Xóa đoạn
+          <Trash size={16} /> <span className="lbl">Xóa</span> <kbd>Del</kbd>
         </button>
         <button className="ghost" onClick={onCutQuiet} disabled={!clips.length || busy} title="Bỏ những chỗ không ai nói gì">
           <AudioLines size={16} /> Cắt khoảng lặng
         </button>
-        <span className="spacer" />
-        <button className="icon" title="Thu nhỏ dòng thời gian" onClick={() => (setUserZoom(true), setPps(Math.max(8, k / 1.5)))}>
+        </div>
+        <button className={`icon ${shortcutsOpen ? "active" : ""}`} title="Phím tắt (?)" onClick={onToggleShortcuts}>
+          <Keyboard size={16} />
+        </button>
+        <button className="icon" title="Thu nhỏ dòng thời gian (-)" onClick={zoomOut}>
           <Minus size={16} />
         </button>
-        <button className="icon" title="Phóng to dòng thời gian" onClick={() => (setUserZoom(true), setPps(Math.min(400, k * 1.5)))}>
+        <button className="icon" title="Phóng to dòng thời gian (=)" onClick={zoomIn}>
           <Plus size={16} />
         </button>
       </div>
+      {shortcutsOpen && (
+        <div className="shortcuts" role="dialog" aria-label="Phím tắt">
+          <h4>Phím tắt</h4>
+          <dl>
+            {SHORTCUTS.map(([keys, what]) => (
+              <div key={what}>
+                <dt>
+                  {keys.map((k) => (
+                    <kbd key={k}>{k}</kbd>
+                  ))}
+                </dt>
+                <dd>{what}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
       <div className="tl-scroll" ref={scrollRef}>
         <div className="tl-inner" style={{ width }}>
           <div className="tl-ruler" onPointerDown={begin({ kind: "seek" })}>
@@ -420,7 +549,7 @@ export function Timeline({
               </div>
             );
           })}
-          <div className="tl-playhead" style={{ left: px(time) }} />
+          <div className="tl-playhead" ref={headRef} style={{ transform: `translateX(${px(time)}px)` }} />
         </div>
       </div>
     </div>
@@ -428,7 +557,8 @@ export function Timeline({
 }
 
 /** Pictures from along the clip, each one taken near the moment it sits over. */
-function Filmstrip({ media, inMs, speed, width, pxPerSec }: { media: VideoMedia; inMs: number; speed: number; width: number; pxPerSec: number }) {
+const Filmstrip = memo(FilmstripTiles);
+function FilmstripTiles({ media, inMs, speed, width, pxPerSec }: { media: VideoMedia; inMs: number; speed: number; width: number; pxPerSec: number }) {
   const strip = media.strip ?? [];
   const tileW = Math.max(24, Math.round((58 * (media.width || 16)) / (media.height || 9)));
   const count = Math.min(200, Math.ceil(width / tileW));

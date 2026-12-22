@@ -52,6 +52,7 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Video đợt 3: dòng nhạc nền riêng (thêm nhiều bài, kéo dời, cắt hai đầu, âm lượng, to dần, nhỏ dần, một nút tắt tiếng gốc của mọi đoạn), từng đoạn chọn Vừa khung hay Kín khung, phụ đề (thêm từng dòng ở vạch xem, sửa chữ, kéo đổi lúc hiện, nhập và lưu file .srt, chỉnh cỡ, vị trí, phông, màu, viền, nền mờ).
 - [x] Nút **Tự tạo phụ đề**: nghe tiếng các đoạn video bằng Whisper chạy ngay trên máy (transformers.js, giấy phép Apache-2.0; model Whisper giấy phép MIT), rồi điền các dòng phụ đề có giờ. Lần đầu dùng tải model từ Hugging Face (Nhanh khoảng 80 MB, Chuẩn khoảng 250 MB), lần sau lấy từ bộ nhớ trình duyệt. Dùng card đồ họa nếu máy có WebGPU. *Chưa thử được với model thật trên máy chủ dựng app, xem Giới hạn.*
 - [x] Video đợt 4: cắt theo lời nói (nút kéo cắt cạnh mỗi dòng phụ đề bỏ luôn đoạn video của câu đó, chọn nhiều câu rồi **Cắt cả video**, nút **Cắt khoảng lặng** bỏ mọi chỗ im quá 0,6 giây), tốc độ từng đoạn 0,25× đến 4× (phụ đề co giãn theo), zoom chậm Tiến vào hoặc Lùi ra, thêm ảnh tĩnh vào dòng video (mặc định 3 giây có zoom), dòng thời gian hiện hình thật theo từng giây.
+- [x] Dòng thời gian mượt hơn (vạch xem đi theo từng khung hình, tự lật trang khi phát), phím tắt kiểu các app dựng video quen thuộc ghi ngay trên nút: Space, S hoặc Ctrl+B, Q, W, Delete, ← →, Shift+← →, ↑ ↓ tới chỗ nối, Home, End, = và - hoặc Ctrl + lăn chuột để phóng dòng thời gian, Ctrl+D nhân đôi đoạn, phím ? mở bảng phím tắt.
 - [ ] Video tiếp theo: lọc màu, xoay và cắt khung từng đoạn, thu âm giọng đọc, tự đặt khung dọc theo người trong hình, chữ chạy theo nhịp nhạc.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
@@ -190,7 +191,8 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
     nhau trên dòng thời gian bên dưới. Bấm nút phát hoặc phím cách để xem; bấm lên thước để nhảy tới giây đó,
     phím ← → đi từng khung hình (giữ Shift để đi từng giây).
 24. Kéo mép trái hoặc phải của một đoạn để cắt bớt, kéo cả đoạn sang chỗ khác để đổi thứ tự. Đưa đầu phát tới
-    giữa một đoạn, bấm **Tách** (phím S) để cắt làm đôi; chọn một đoạn rồi **Xóa đoạn** (phím Delete). Ctrl+Z để quay lại.
+    giữa một đoạn, bấm **Tách** (phím S hoặc Ctrl+B) để cắt làm đôi; Q bỏ phần của đoạn trước vạch xem, W bỏ phần sau;
+    chọn một đoạn rồi bấm Delete để xóa. Ctrl+Z để quay lại. Bấm nút bàn phím (hoặc phím ?) để xem mọi phím tắt.
 25. Mở ngăn **Chữ**, thêm tiêu đề: chữ hiện 3 giây kể từ chỗ đầu phát. Dưới các đoạn video có thanh của chữ đó,
     kéo hai mép để đổi lúc hiện và lúc tắt. Sticker, ảnh, hình khối cũng làm được như vậy.
 26. Bấm một đoạn: cột phải có **Âm lượng** (0 đến 200%). Bấm ra chỗ trống: chọn khung Dọc 9:16, Vuông 1:1,

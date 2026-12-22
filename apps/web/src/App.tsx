@@ -289,6 +289,7 @@ export default function App() {
   const [playTime, setPlayTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [selectedAudio, setSelectedAudio] = useState<string | null>(null);
   const [autoCaptions, setAutoCaptions] = useState<AutoState>(null);
   const [selectedCaptions, setSelectedCaptions] = useState<string[]>([]);
@@ -433,8 +434,9 @@ export default function App() {
       () => {
         drawVideoRef.current();
         const now = performance.now();
-        // The timeline and time read-out update about 20 times a second while playing.
-        if (!player.playing || now - lastTick.current > 50) {
+        // While playing, the playhead follows the player by itself every frame; the rest of the
+        // screen (subtitle list, panels) only needs the time a few times a second.
+        if (!player.playing || now - lastTick.current > 250) {
           lastTick.current = now;
           setPlayTime(player.time);
           setPlaying(player.playing);
@@ -444,6 +446,7 @@ export default function App() {
     playerRef.current = player;
   }, [mode]);
   useEffect(() => () => playerRef.current?.dispose(), []);
+  const getPlayerTime = useCallback(() => playerRef.current?.time ?? 0, []);
 
   // The brand logo is an image asset like any other, so layers and saved projects can use it.
   useEffect(() => {
@@ -554,12 +557,41 @@ export default function App() {
         }
         return;
       }
-      if (mode === "video" && !mod) {
+      if (mode === "video" && mod) {
+        const key = e.key.toLowerCase();
+        if (key === "b") {
+          e.preventDefault();
+          return splitAtPlayhead();
+        }
+        if (key === "d" && selectedClip && !live.length) {
+          e.preventDefault();
+          return duplicateClip(selectedClip);
+        }
+      }
+      if (mode === "video" && !mod && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (e.key === "?") return setShortcutsOpen((v) => !v);
+        if (key === "q" && !e.shiftKey) return trimAtPlayhead("before");
+        if (key === "w" && !e.shiftKey) return trimAtPlayhead("after");
+        if (e.key === "Home" || e.key === "End") {
+          e.preventDefault();
+          return seekTo(e.key === "Home" ? 0 : timelineMs(doc!));
+        }
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !live.length) {
+          // Jump to the cut before or after the playhead.
+          e.preventDefault();
+          const t = playerRef.current?.time ?? 0;
+          const cuts = [...clipStarts(doc?.clips ?? []), timelineMs(doc!)];
+          const to = e.key === "ArrowUp" ? [...cuts].reverse().find((c) => c < t - 1) : cuts.find((c) => c > t + 1);
+          if (to !== undefined) seekTo(to);
+          return;
+        }
+        if (e.key === "Escape" && shortcutsOpen) return setShortcutsOpen(false);
         if (e.key === " ") {
           e.preventDefault();
           return togglePlay();
         }
-        if (e.key.toLowerCase() === "s") return splitAtPlayhead();
+        if (key === "s") return splitAtPlayhead();
         if ((e.key === "Delete" || e.key === "Backspace") && selectedClip && !live.length) return removeClip();
         if ((e.key === "Delete" || e.key === "Backspace") && selectedAudio && !live.length) return removeAudio();
         if ((e.key === "Delete" || e.key === "Backspace") && selectedCaptions.length && !live.length) {
@@ -1220,6 +1252,27 @@ export default function App() {
     const commands: Command[] = [{ op: "update_clip", id, speed }];
     if (captions.length) commands.push({ op: "set_captions", captions: captions.filter((c) => c.end_ms > c.start_ms) });
     run({ op: "batch", label: "Đổi tốc độ", commands });
+  };
+
+  /** Q and W: drops the part of the clip under the playhead before it, or after it. */
+  const trimAtPlayhead = (side: "before" | "after") => {
+    if (!doc) return;
+    const t = Math.round(playerRef.current?.time ?? 0);
+    const at = clipAt(doc, t);
+    if (!at) return;
+    const end = at.start + clipLen(doc.clips![at.index]);
+    const range: [number, number] = side === "before" ? [at.start, t] : [t, end];
+    if (range[1] - range[0] < 50) return;
+    if (cutVideo([range], side === "before" ? "Bỏ phần trước vạch xem" : "Bỏ phần sau vạch xem") && side === "before") seekTo(at.start);
+  };
+
+  /** Ctrl+D: a copy of the clip right after it. */
+  const duplicateClip = (id: string) => {
+    const clips = doc?.clips ?? [];
+    const i = clips.findIndex((c) => c.id === id);
+    if (i < 0) return;
+    const copy = { ...clips[i], id: freeIds("doan", 1)[0], transition: undefined };
+    if (run({ op: "add_clip", clip: copy, index: i + 1 })) setSelectedClip(copy.id);
   };
 
   /** Cuts these stretches of the timeline out, in one undo step. */
@@ -2152,6 +2205,7 @@ export default function App() {
             doc={doc}
             media={media}
             time={playTime}
+            getTime={getPlayerTime}
             playing={playing}
             selectedClip={selectedClip}
             selectedAudio={selectedAudio}
@@ -2189,6 +2243,9 @@ export default function App() {
             onAddVideo={addVideos}
             onSplit={splitAtPlayhead}
             onCutQuiet={cutQuiet}
+            onTrim={trimAtPlayhead}
+            shortcutsOpen={shortcutsOpen}
+            onToggleShortcuts={() => setShortcutsOpen((v) => !v)}
             busy={!!busy}
             onDelete={removeClip}
             run={run}
