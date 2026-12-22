@@ -420,3 +420,26 @@ export async function framePhoto(
   p.getContext("2d")!.drawImage(cutout, 0, 0, p.width, p.height);
   return { frame, product: { blob: await png(p), x: x / PV_WIDTH, y: y / PV_HEIGHT, w: w / PV_WIDTH, h: h / PV_HEIGHT } };
 }
+
+/**
+ * Frames a scene photo (a whole picture, such as one made in ChatGPT) for 9:16 without cutting
+ * anything out: the photo, blurred and dimmed, fills the frame, and the photo itself sits on it
+ * as large as it fits in the middle, so a square or tall picture loses nothing.
+ */
+export async function frameScene(photo: ImageBitmap): Promise<Blob> {
+  const c = document.createElement("canvas");
+  c.width = PV_WIDTH;
+  c.height = PV_HEIGHT;
+  const g = c.getContext("2d")!;
+  const cover = Math.max(PV_WIDTH / photo.width, PV_HEIGHT / photo.height) * 1.1;
+  g.filter = "blur(48px) brightness(0.7)";
+  g.drawImage(photo, (PV_WIDTH - photo.width * cover) / 2, (PV_HEIGHT - photo.height * cover) / 2, photo.width * cover, photo.height * cover);
+  g.filter = "none";
+  const box = { x: 0, y: 260, w: PV_WIDTH, h: 1180 };
+  const k = Math.min(box.w / photo.width, box.h / photo.height);
+  const w = photo.width * k;
+  const h = photo.height * k;
+  g.drawImage(photo, box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h);
+  return await new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("Không tạo được ảnh khung"))), "image/png"));
+}
+

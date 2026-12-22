@@ -31,7 +31,7 @@ import { contentOf } from "./types";
 import { CaptionsDrawer, LANGUAGE_NAMES, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
 import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
-import { estimateMs, framePhoto, productStyle, productVideoCommands } from "./productVideo";
+import { estimateMs, framePhoto, frameScene, productStyle, productVideoCommands } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
 import { speak, speakViaClaude, viaClaude } from "./voice";
 import { OPEN_CHATGPT_EVENT, helpersAvailable, onChatGPTImage, placeChatGPT } from "./helpers";
@@ -1197,15 +1197,25 @@ export default function App() {
       const floats: (ClipFloat | undefined)[] = [];
       for (let i = 0; i < r.photos.length; i++) {
         const f = r.photos[i];
-        const key = `${fileKey(f)}|${style.id}|${r.cutout}`;
+        // A whole scene (made in ChatGPT, say) keeps its picture: no cut-out, no style background.
+        const scene = !!r.scenes?.[i];
+        const key = `${fileKey(f)}|${style.id}|${scene ? "scene" : r.cutout}`;
         const had = cache.framed.get(key);
         if (had && mediaRef.current[had.id] && (!had.float || mediaRef.current[had.float.asset])) {
           photos.push(had.id);
           floats.push(had.float);
           continue;
         }
-        setBusy(`Đang dựng ảnh ${i + 1}/${r.photos.length}${r.cutout ? " (tách nền, lần đầu tải model khoảng 5 MB)" : ""}…`);
+        setBusy(`Đang dựng ảnh ${i + 1}/${r.photos.length}${r.cutout && !scene ? " (tách nền, lần đầu tải model khoảng 5 MB)" : ""}…`);
         const bitmap = await createImageBitmap(f, { imageOrientation: "from-image" });
+        if (scene) {
+          const id = freeMedia("photo");
+          added.push(await loadImage(new File([await frameScene(bitmap)], `canh-${i + 1}.png`, { type: "image/png" }), id));
+          cache.framed.set(key, { id });
+          photos.push(id);
+          floats.push(undefined);
+          continue;
+        }
         let cut: ImageBitmap | undefined;
         if (r.cutout) {
           cut = cache.cut.get(fileKey(f));

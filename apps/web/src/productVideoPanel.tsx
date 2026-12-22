@@ -31,6 +31,8 @@ export type ProductVideoRequest = {
   lines: ScriptLine[];
   photos: File[];
   cutout: boolean;
+  /** For each photo: a whole scene to keep as it is (no cut-out, no style background). */
+  scenes: boolean[];
   voice: VoiceSettings | null;
 };
 
@@ -51,6 +53,8 @@ export type ProductDraft = {
   lines: ScriptLine[];
   edited: boolean;
   cutout: boolean;
+  /** Photos that are whole scenes (made in ChatGPT, say), kept as they are. */
+  scenes: File[];
   useVoice: boolean;
   /** Shots Claude suggested adding, each with a ChatGPT prompt. */
   shots: ShotIdea[];
@@ -62,6 +66,7 @@ export const emptyDraft = (): ProductDraft => ({
   lines: writeScript(EMPTY),
   edited: false,
   cutout: true,
+  scenes: [],
   useVoice: voiceReady(loadVoiceSettings()),
   shots: [],
 });
@@ -82,19 +87,25 @@ export function ProductVideoDialog(props: {
   const [lines, setLines] = useState<ScriptLine[]>(props.draft.lines);
   const [edited, setEdited] = useState(props.draft.edited);
   const [cutout, setCutout] = useState(props.draft.cutout);
+  const [scenes, setScenes] = useState<File[]>(props.draft.scenes ?? []);
+  const isScene = (f: File) => scenes.includes(f);
   const [voice, setVoice] = useState<VoiceSettings>(loadVoiceSettings);
   const [useVoice, setUseVoice] = useState(props.draft.useVoice);
   const [shots, setShots] = useState<ShotIdea[]>(props.draft.shots ?? []);
   const { bindAddPhoto } = props;
   useEffect(() => {
-    bindAddPhoto((f) => setPhotos((p) => [...p, f].slice(0, 8)));
+    // Pictures from ChatGPT or pasted are whole scenes: kept as they are.
+    bindAddPhoto((f) => {
+      setPhotos((p) => [...p, f].slice(0, 8));
+      setScenes((s) => [...s, f]);
+    });
     return () => bindAddPhoto(null);
   }, [bindAddPhoto]);
   // Everything typed stays with the app, so closing and opening again picks up where it was.
   const { onDraft } = props;
   useEffect(
-    () => onDraft({ photos, info, lines, edited, cutout, useVoice, shots }),
-    [onDraft, photos, info, lines, edited, cutout, useVoice, shots],
+    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots }),
+    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots],
   );
   const startOver = () => {
     const d = emptyDraft();
@@ -103,6 +114,7 @@ export function ProductVideoDialog(props: {
     setLines(d.lines);
     setEdited(false);
     setCutout(true);
+    setScenes([]);
     setShots([]);
   };
   const [claudeBusy, setClaudeBusy] = useState(false);
@@ -198,6 +210,22 @@ export function ProductVideoDialog(props: {
               {urls.map((u, i) => (
                 <div key={u} className="pv-photo">
                   <img src={u} alt="" />
+                  {cutout && (
+                    <button
+                      className={`pv-kind ${isScene(photos[i]) ? "scene" : ""}`}
+                      title={
+                        isScene(photos[i])
+                          ? "Giữ nguyên cả cảnh, hiện kín khung. Bấm để tách nền sản phẩm"
+                          : "Tách nền, đặt sản phẩm lên nền của phong cách. Bấm để giữ nguyên cả cảnh"
+                      }
+                      onClick={() => {
+                        const f = photos[i];
+                        setScenes((s) => (s.includes(f) ? s.filter((x) => x !== f) : [...s, f]));
+                      }}
+                    >
+                      {isScene(photos[i]) ? "Giữ cảnh" : "Tách nền"}
+                    </button>
+                  )}
                   <button
                     className="icon"
                     title="Bỏ ảnh này"
@@ -484,6 +512,7 @@ export function ProductVideoDialog(props: {
                 lines: lines.filter((l) => l.text.trim()),
                 photos,
                 cutout,
+                scenes: photos.map(isScene),
                 voice: useVoice ? voice : null,
               })
             }
