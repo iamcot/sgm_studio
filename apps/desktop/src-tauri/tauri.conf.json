@@ -6,8 +6,8 @@
   "build": {
     "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm run dev --prefix ../web",
-    "beforeBuildCommand": "npm run build --prefix ../web"
+    "beforeDevCommand": "npm run wasm --prefix ../.. && npm run dev --prefix ../web",
+    "beforeBuildCommand": "npm run wasm:small --prefix ../.. && npm run build --prefix ../web"
   },
   "app": {
     "windows": [

@@ -132,6 +132,8 @@ npm install
 npm run desktop          # mở app desktop ở chế độ dev, sửa code là app tự cập nhật
 ```
 
+Sau mỗi lần `git pull`, cứ chạy lại `npm run desktop` (hoặc `npm run tauri dev` trong `apps/desktop`): app tự build lại phần lõi Rust (WebAssembly) trước khi mở, nên không bị lỗi kiểu "unknown variant" do lõi cũ.
+
 | Lệnh | Làm gì |
 | --- | --- |
 | `npm run desktop` | Chạy app desktop (Windows, macOS) ở chế độ dev |
