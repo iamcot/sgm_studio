@@ -42,7 +42,7 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Sắp xếp: chọn nhiều layer bằng Shift, căn trái, phải, giữa, dàn đều, gom nhóm, lật ngang và dọc; kéo có bắt dính và đường gióng.
 - [x] Cỡ khung có sẵn (vuông, dọc 4:5, story 9:16, ngang, ảnh bìa, A4) và cỡ tự nhập; đổi cỡ có co giãn nội dung cho vừa.
 - [x] Xuất PNG, JPG, PDF (để in), gấp đôi độ nét; xuất nhiều cỡ một lần thành một tệp ZIP.
-- [x] Bộ nhận diện: tên shop, 4 màu, phông tiêu đề và nội dung, logo; màu shop hiện sẵn cạnh mọi ô chọn màu.
+- [x] Bộ nhận diện: tên shop, 4 màu, phông tiêu đề và nội dung, logo; màu shop hiện sẵn cạnh mọi ô chọn màu. Chọn logo là app tự lấy 4 màu từ logo (sửa tay lại được, có nút Lấy màu từ logo).
 - [x] 16 mẫu. 8 mẫu theo dịp: Siêu sale, Flash sale, Hàng mới về, Freeship, Tết, 8/3, 20/10, Cảm ơn khách. 8 mẫu theo phong cách mới: Bản vẽ kỹ thuật, Camera săn deal, Vẽ tay ngây ngô, Cắt dán, Chữ khổng lồ, Tín hiệu 90s, Trưng bày, Giá hời viền đậm. Mẫu tự lấy màu, phông, logo của shop.
 - [x] Đường cong màu (Curves) cho ảnh: kênh chung và từng kênh đỏ, lục, lam; kéo điểm để uốn, 5 kiểu có sẵn; cả lần kéo là một bước undo.
 - [x] Thêm 3 phông chữ có đủ dấu tiếng Việt: Nunito, Playfair Display, Dancing Script (giấy phép SIL OFL).
@@ -61,7 +61,7 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Dòng thời gian có nút ẩn hiện và tắt tiếng ở đầu mỗi dòng (hình video, tiếng video, nhạc và giọng, phụ đề, từng layer), tính cả khi xuất. Giọng đọc và nhạc phát liền mạch khi xem trước.
 - [x] Bảng **Ảnh sản phẩm thành video** giữ nguyên ảnh, chữ, lời đọc sau khi tạo để sửa và tạo lại; câu nào không đổi thì dùng lại giọng cũ. Nút **Làm sản phẩm mới** xóa hết.
 - [x] Dùng **Claude Code** đã đăng nhập trên máy (chỉ app máy tính): nút **Viết lời bằng Claude** trong bảng video sản phẩm, **Viết prompt bằng Claude** trong ngăn Ảnh. Claude Code chạy không có công cụ, trong thư mục trống, chỉ trả lời chữ.
-- [x] **Tạo ảnh bằng ChatGPT** (ngăn Ảnh): app viết prompt, chép vào bộ nhớ tạm và mở ChatGPT trong cửa sổ riêng; anh tự đăng nhập, dán, bấm gửi. Ảnh tải về trong cửa sổ đó (lưu ở Tải về / SGM Studio) tự vào thiết kế. App không tự gõ hay tự lấy ảnh vì điều khoản OpenAI cấm.
+- [x] **Tạo ảnh bằng ChatGPT** (ngăn Ảnh): app viết prompt, chép vào bộ nhớ tạm và mở ChatGPT trong cửa sổ riêng; anh tự đăng nhập, dán, bấm gửi. Ảnh tải về trong cửa sổ đó (lưu ở Tải về / SGM Studio) tự vào thiết kế. App không tự gõ hay tự lấy ảnh vì điều khoản OpenAI cấm. Kèm tối đa 4 ảnh (từ máy, thư viện hoặc ảnh đang chọn). Bật **Ảnh sản phẩm** thì Claude xem ảnh thật và prompt dặn ChatGPT giữ nguyên sản phẩm y như ảnh, chỉ đổi nền, ánh sáng, góc chụp; tắt thì ảnh chỉ là mẫu tham khảo phong cách, nội dung theo yêu cầu của anh. Nút Chép ảnh gốc / Chép ảnh mẫu để dán ảnh vào ChatGPT cùng prompt.
 - [x] **AI viết từ ảnh** (bảng video sản phẩm, app máy tính): Claude Code xem ảnh, tự điền tên và điểm nổi bật còn trống, viết lời đọc; chữ anh đã gõ giữ nguyên, giá thì không đoán.
 - [x] **Giọng đọc AI** ở ngăn Nhạc: gõ chữ là ra giọng ElevenLabs (hoặc FPT.AI, Google) đặt ở vạch xem, hoặc đọc toàn bộ phụ đề thành giọng đúng thời điểm từng dòng.
 - [x] **Thư viện** (thanh bên, cả Hình và Video): chọn một thư mục một lần, app tạo sẵn Ảnh, Video, Nhạc, Giọng đọc và nhớ thư mục đó. Mọi ảnh, video, nhạc trong thư mục hiện sẵn, bấm hoặc kéo vào khung là dùng; tệp chép vào bằng tay tự hiện sau vài giây. Ảnh và video xuất ra, ảnh tải từ ChatGPT, giọng đọc AI tự lưu vào đó. App máy tính dùng được đầy đủ; bản web chỉ Chrome, Edge, và mỗi lần mở cần bấm cho phép lại.
@@ -138,6 +138,7 @@ npm run desktop          # mở app desktop ở chế độ dev, sửa code là 
 | `node scripts/test-collage.mjs` | Test bố cục ghép ảnh và bộ lọc |
 | `node scripts/test-align.mjs` | Test căn chỉnh, dàn đều, bắt dính |
 | `node scripts/test-captions.mjs` | Test chia lời nhận được thành dòng phụ đề |
+| `node scripts/test-logo-colors.mjs` | Test lấy màu thương hiệu từ logo |
 
 Lần build Rust đầu tiên hơi lâu, các lần sau nhanh. App tự build trên máy mình thì không bị cảnh báo
 "chưa ký" như bản tải từ CI.

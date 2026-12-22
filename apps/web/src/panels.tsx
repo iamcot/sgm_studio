@@ -19,6 +19,7 @@ import { contentOf } from "./types";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
 import { applyRatio, dragBox, finishCrop, startCrop, RATIOS, type CropState, type Handle } from "./crop";
+import { colorsFromLogo } from "./logoColors";
 import { pickFiles, saveBytes } from "./files";
 import { ADJUSTMENTS, FILTERS, cleanAdjust, sameAdjust } from "./filters";
 import { CURVE_PRESETS, CurvesEditor, cleanCurves, sameCurves } from "./curves";
@@ -716,6 +717,7 @@ export function BrandPanel({
   onAddLogo,
   onApplyFonts,
   onError,
+  onNotice,
   onClose,
 }: {
   brand: Brand;
@@ -723,6 +725,7 @@ export function BrandPanel({
   onAddLogo: () => void;
   onApplyFonts: () => void;
   onError: (e: string) => void;
+  onNotice: (s: string) => void;
   onClose: () => void;
 }) {
   const COLORS = [
@@ -734,7 +737,7 @@ export function BrandPanel({
   return (
     <>
       <h3>Bộ nhận diện</h3>
-      <p className="hint">Lưu một lần trên máy này. Mẫu, chữ mới và ô chọn màu sẽ dùng các màu, phông và logo này.</p>
+      <p className="hint">Lưu một lần trên máy này. Mẫu, chữ mới và ô chọn màu sẽ dùng các màu, phông và logo này. Chọn logo là app tự lấy màu từ logo.</p>
       <Field label="Tên shop">
         <input value={brand.name} onChange={(e) => onChange({ ...brand, name: e.target.value })} placeholder="Ví dụ: Đồ chơi Bé Vui" />
       </Field>
@@ -770,7 +773,10 @@ export function BrandPanel({
             const [f] = await pickFiles("image/*");
             if (!f) return;
             try {
-              onChange({ ...brand, logo: await logoDataUrl(f) });
+              const logo = await logoDataUrl(f);
+              const found = await colorsFromLogo(logo).catch(() => null);
+              onChange({ ...brand, logo, ...(found ?? {}) });
+              if (found) onNotice("Đã lấy 4 màu từ logo. Anh sửa lại từng màu ở trên nếu chưa ưng.");
             } catch (e) {
               onError(e instanceof Error ? e.message : String(e));
             }
@@ -779,6 +785,18 @@ export function BrandPanel({
           {brand.logo ? "Đổi logo" : "Chọn logo"}
         </button>
         {brand.logo && <button onClick={onAddLogo}>Thêm logo vào thiết kế</button>}
+        {brand.logo && (
+          <button
+            onClick={async () => {
+              const found = await colorsFromLogo(brand.logo!).catch(() => null);
+              if (!found) return onError("Logo không có màu nào dùng được");
+              onChange({ ...brand, ...found });
+              onNotice("Đã lấy lại màu từ logo");
+            }}
+          >
+            Lấy màu từ logo
+          </button>
+        )}
         {brand.logo && (
           <button className="danger" onClick={() => onChange({ ...brand, logo: undefined })}>
             Bỏ logo

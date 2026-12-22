@@ -144,6 +144,11 @@ export type ImageBrief = {
   colors: string[];
   /** Where the design's text will go, so the picture leaves room. */
   textArea?: string;
+  /** Attached pictures: photos of the real product, or example pictures to take the look from. */
+  refs?: File[];
+  /** True: the refs show the real product, which must stay exactly as it is. False: they are
+   * examples of the look (style, framing, light, colours) and the request says what to show. */
+  product?: boolean;
 };
 
 const ratio = (w: number, h: number) => {
@@ -155,26 +160,77 @@ const ratio = (w: number, h: number) => {
 /** A detailed prompt without Claude: the request, the frame, the colours and room for text. */
 export function basicImagePrompt(b: ImageBrief): string {
   return [
+    !b.refs?.length
+      ? ""
+      : b.product
+        ? "Dùng ảnh sản phẩm đính kèm làm mẫu chính xác: giữ nguyên sản phẩm (hình dáng, màu sắc, chất liệu, chi tiết, phụ kiện, tỉ lệ), không vẽ lại hay đổi màu sản phẩm; chỉ thay nền, ánh sáng, góc chụp và bố cục."
+        : "Lấy ảnh mẫu đính kèm làm tham khảo phong cách: bố cục, góc chụp, ánh sáng, tông màu và không khí; nội dung ảnh theo yêu cầu dưới đây, không cần chép y chủ thể trong ảnh mẫu.",
     b.request.trim(),
     `Ảnh khung ${ratio(b.width, b.height)} (${b.width}×${b.height} px), chất lượng cao, ánh sáng studio mềm, phong cách ảnh quảng cáo thương mại điện tử.`,
-    b.colors.length ? `Tông màu chủ đạo: ${b.colors.join(", ")}.` : "",
+    b.colors.length
+      ? b.refs?.length && b.product
+        ? `Màu nền và đồ trang trí có thể theo tông ${b.colors.join(", ")}; không đổi màu sản phẩm.`
+        : `Tông màu theo thương hiệu: ${b.colors.join(", ")}.`
+      : "",
     `Không có chữ, logo hay hình mờ trong ảnh. Chừa khoảng trống gọn ${b.textArea ?? "ở phần trên"} để đặt chữ sau.`,
   ]
     .filter(Boolean)
     .join(" ");
 }
 
-/** Claude Code turns a short request into a detailed prompt for ChatGPT's image maker. */
+/** Claude Code turns a short request into a detailed prompt for ChatGPT's image maker. With
+ * attached pictures it looks at them first: real product photos make the prompt describe that
+ * product and tell ChatGPT to keep it exactly as in the photo; example pictures make it carry
+ * over their look while the request decides what is shown. */
 export async function imagePromptWithClaude(b: ImageBrief): Promise<string> {
-  const prompt = `Bạn viết prompt tạo ảnh cho ChatGPT (công cụ tạo ảnh). Người dùng làm ảnh bán hàng cho shop online.
+  const refs = (b.refs ?? []).slice(0, 4);
+  const files = refs.map((_, i) => `anh-${i + 1}.jpg`);
+  const product = refs.length > 0 && !!b.product;
+  const look = !refs.length
+    ? ""
+    : product
+      ? `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm thật của shop: ${files.join(", ")}. Dùng công cụ Read xem kỹ từng ảnh trước.\n\n`
+      : `Trong thư mục hiện tại có ${files.length} ảnh mẫu người dùng thích: ${files.join(", ")}. Dùng công cụ Read xem kỹ từng ảnh trước.\n\n`;
+  const colours = !b.colors.length
+    ? ""
+    : product
+      ? `Màu thương hiệu của shop: ${b.colors.join(", ")}. Chỉ dùng cho nền, ánh sáng hay đồ trang trí; tuyệt đối không đổi màu sản phẩm.`
+      : `Màu thương hiệu của shop: ${b.colors.join(", ")}. Có thể dùng làm tông màu chủ đạo.`;
+  const steps = product
+    ? `- Mở đầu bằng: người dùng sẽ đính kèm ảnh sản phẩm thật; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn trên sản phẩm, phụ kiện đi kèm, tỉ lệ), không vẽ lại, không đổi màu, không thêm hay bớt bộ phận.
+- Tả lại sản phẩm đúng như trong ảnh (màu thật, các bộ phận, phụ kiện thấy được) để ChatGPT bám theo.
+- Sau đó mới tả bố cục, nền, góc máy, ánh sáng theo yêu cầu người dùng.`
+    : refs.length
+      ? `- Mở đầu bằng: người dùng sẽ đính kèm ảnh mẫu để tham khảo phong cách, không phải để chép y.
+- Tả cụ thể phong cách lấy từ ảnh mẫu: bố cục, góc máy, ánh sáng, tông màu, chất liệu, không khí.
+- Chủ thể và nội dung theo yêu cầu người dùng; không chép người, sản phẩm, chữ hay logo có trong ảnh mẫu.`
+      : "- Tả chủ thể, bố cục, góc máy, ánh sáng, chất liệu, nền, màu.";
+  const prompt = `${look}Bạn viết prompt tạo ảnh cho ChatGPT (công cụ tạo ảnh). Người dùng làm ảnh bán hàng cho shop online.
 
 Yêu cầu của người dùng: "${b.request.trim()}"
 Khung ảnh: ${b.width}×${b.height} px, tỉ lệ ${ratio(b.width, b.height)}.
-${b.colors.length ? `Màu thương hiệu: ${b.colors.join(", ")}.` : ""}
+${colours}
 Chữ của thiết kế sẽ được đặt sau trong app, ${b.textArea ?? "ở phần trên"}.
 
-Viết một prompt chi tiết bằng tiếng Anh (chủ thể, bố cục, góc máy, ánh sáng, chất liệu, nền, màu), ghi rõ tỉ lệ khung, yêu cầu không có chữ, logo hay hình mờ, và chừa khoảng trống cho chữ ở chỗ đã nói. Không bịa thêm thương hiệu thật. Chỉ trả về prompt, không giải thích.`;
-  return (await askClaude(prompt)).trim();
+Viết một prompt chi tiết bằng tiếng Anh:
+${steps}
+- Ghi rõ tỉ lệ khung, không thêm chữ, logo hay hình mờ mới, chừa khoảng trống cho chữ ở chỗ đã nói. Không bịa thương hiệu thật.
+Chỉ trả về prompt, không giải thích.`;
+  if (!refs.length) return (await askClaude(prompt)).trim();
+  const { invoke } = await import("@tauri-apps/api/core");
+  const images = await Promise.all(refs.map(photoForClaude));
+  return (await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" })).trim();
+}
+
+/** Puts a picture on the clipboard as PNG, to paste into ChatGPT next to the prompt. */
+export async function copyImage(f: File): Promise<void> {
+  const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+  const c = document.createElement("canvas");
+  c.width = bmp.width;
+  c.height = bmp.height;
+  c.getContext("2d")!.drawImage(bmp, 0, 0);
+  const png = await new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("Không chép được ảnh"))), "image/png"));
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 
 /** Opens ChatGPT: a window of its own in the desktop app, a new tab in a browser. */

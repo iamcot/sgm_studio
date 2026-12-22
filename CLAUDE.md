@@ -10,7 +10,7 @@
   compares renders pixel for pixel across Linux, Windows and macOS.
 - Checks before pushing: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test`, `npm run wasm`, `node scripts/smoke-wasm.mjs`, `node scripts/smoke-wasm-ai.mjs`,
-  `node scripts/test-crop.mjs`, `node scripts/test-collage.mjs`, `node scripts/test-align.mjs`, `node scripts/test-captions.mjs`, `npm run typecheck -w apps/web`.
+  `node scripts/test-crop.mjs`, `node scripts/test-collage.mjs`, `node scripts/test-align.mjs`, `node scripts/test-captions.mjs`, `node scripts/test-logo-colors.mjs`, `npm run typecheck -w apps/web`.
 - CI runs a newer clippy than some local toolchains: iterate pixels with `as_chunks::<4>()`,
   never `chunks_exact(4)`: CI's clippy rejects `chunks_exact` with a constant chunk size.
 - AI runs on the device in `sgm-ai` (tract, pure Rust). Its WebAssembly module `sgm-ai-wasm`
@@ -91,6 +91,12 @@
   Never script the ChatGPT page.
 - `claude_ask_images` puts photos as anh-N.jpg in a fresh temp folder, runs claude with only the
   Read tool there, then removes the folder; `draftFromPhotos` (helpers.ts) fills only empty fields.
+- ChatGPT picture prompts (`imagePromptWithClaude`, `basicImagePrompt`): with "Ảnh sản phẩm" on,
+  attached photos are the real product and the prompt must keep it identical (brand colours only
+  for background and props); off, they are style examples and the request decides the content.
+  The user attaches the photos in ChatGPT themselves (`copyImage`).
+- Brand colours from a logo: `apps/web/src/logoColors.ts` (`colorsFromPixels` is pure, tested by
+  scripts/test-logo-colors.mjs); picking a logo fills the 4 colours, the user can still edit them.
 - Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's
   `VoiceOverPanel`; App `voiceFor` caches each line by text and voice settings (no keys).
 - Library: one user-picked folder. Desktop keeps it in app config `library.json`

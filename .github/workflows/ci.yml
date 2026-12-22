@@ -107,6 +107,7 @@ jobs:
           node scripts/test-collage.mjs
           node scripts/test-align.mjs
           node scripts/test-captions.mjs
+          node scripts/test-logo-colors.mjs
       - name: Size report
         run: |
           {

@@ -2555,6 +2555,14 @@ export default function App() {
                   width={doc.width}
                   height={doc.height}
                   colors={[brand.primary, brand.accent, brand.light].filter(Boolean)}
+                  selectedImage={
+                    imageLayer
+                      ? async () => {
+                          const png = studio.assetPng(imageLayer.asset);
+                          return png ? new File([new Uint8Array(png)], `${imageLayer.name || "anh"}.png`, { type: "image/png" }) : null;
+                        }
+                      : undefined
+                  }
                   onNotice={setNotice}
                   onError={setError}
                 />
@@ -2619,6 +2627,7 @@ export default function App() {
                 onAddLogo={addLogo}
                 onApplyFonts={applyBrandFonts}
                 onError={setError}
+                onNotice={setNotice}
                 onClose={() => setTool(null)}
               />
             )}
