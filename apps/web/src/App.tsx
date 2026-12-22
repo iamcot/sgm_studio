@@ -332,6 +332,21 @@ export default function App() {
     void onChatGPTImage((f) => chatgptImage.current(f)).then((s) => (stop = s));
     return () => stop();
   }, []);
+  // A picture pasted with Ctrl/⌘+V (copied in ChatGPT or anywhere else) comes in the same way.
+  const pastedImage = useRef<(f: File) => void>(() => {});
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
+      if (!f) return;
+      e.preventDefault();
+      const ext = f.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+      pastedImage.current(new File([f], f.name && f.name !== "image.png" ? f.name : `anh-dan-${Date.now()}.${ext}`, { type: f.type }));
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
   const productCache = useRef({ framed: new Map<string, string>(), cut: new Map<string, ImageBitmap>(), voice: new Map<string, string>() });
   useEffect(() => {
     if (theme === "co-ban") delete document.documentElement.dataset.theme;
@@ -1995,6 +2010,11 @@ export default function App() {
     } catch (e) {
       setError(String(e));
     }
+  };
+
+  pastedImage.current = (f: File) => {
+    if (mode === "video") void loadPicked([f]).then(() => setNotice("Ảnh vừa dán đã vào ngăn Video, bấm vào để thêm vào video."));
+    else void addImage(f).then(() => setNotice("Đã dán ảnh vào thiết kế."));
   };
 
   chatgptImage.current = (f: File) => {

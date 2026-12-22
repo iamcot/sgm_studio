@@ -299,47 +299,87 @@ pub async fn open_chatgpt(app: tauri::AppHandle) -> Result<(), String> {
     }
     let url: tauri::Url = "https://chatgpt.com/".parse().map_err(|e| format!("{e}"))?;
     chatgpt_folder(&app)?;
-    let main = app.clone();
-    tauri::WebviewWindowBuilder::new(&app, "chatgpt", tauri::WebviewUrl::External(url))
+    chatgpt_window(&app, "chatgpt", url, None)
         .title("ChatGPT · SGM Studio")
         .inner_size(1100.0, 820.0)
-        .on_download(move |_webview, event| {
-            let state = main.state::<Downloads>();
-            match event {
-                tauri::webview::DownloadEvent::Requested { url, destination } => {
-                    let name = destination
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            url.path_segments()
-                                .and_then(|mut s| s.next_back().map(str::to_owned))
-                        })
-                        .unwrap_or_default();
-                    // Looked up each time, so a library chosen later is used.
-                    let folder = chatgpt_folder(&main).unwrap_or_else(|_| std::env::temp_dir());
-                    let path = free_name(&folder, &name);
-                    *destination = path.clone();
-                    if let Ok(mut m) = state.0.lock() {
-                        m.insert(url.to_string(), path);
-                    }
-                }
-                tauri::webview::DownloadEvent::Finished { url, path, success } => {
-                    let known = state.0.lock().ok().and_then(|mut m| m.remove(url.as_str()));
-                    if success {
-                        if let Some(p) = path.or(known) {
-                            let _ =
-                                main.emit_to("main", "chatgpt-download", p.display().to_string());
-                        }
-                    }
-                }
-                _ => {}
-            }
-            true
-        })
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// A ChatGPT window: downloads go to the library (or Downloads/SGM Studio) and reach the editor,
+/// and a link or button that opens a new window (an image's own page, say) gets one more window
+/// of the same kind instead of being dropped, so its downloads are caught too.
+fn chatgpt_window<'a>(
+    app: &'a tauri::AppHandle,
+    label: &str,
+    url: tauri::Url,
+    features: Option<tauri::webview::NewWindowFeatures>,
+) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
+    let main = app.clone();
+    let opener = app.clone();
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
+            .on_download(move |_webview, event| {
+                catch_download(&main, event);
+                true
+            })
+            .on_new_window(move |url, features| {
+                if !matches!(url.scheme(), "https" | "http" | "about" | "blob") {
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+                let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let title = format!("ChatGPT · SGM Studio ({n})");
+                match chatgpt_window(&opener, &format!("chatgpt-{n}"), url, Some(features))
+                    .title(title)
+                    .build()
+                {
+                    Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+                    Err(_) => tauri::webview::NewWindowResponse::Deny,
+                }
+            });
+    if let Some(f) = features {
+        builder = builder.window_features(f);
+    } else {
+        builder = builder.inner_size(1100.0, 820.0);
+    }
+    builder
+}
+
+/// Saves a download from a ChatGPT window into the library's Ảnh folder (or Downloads/SGM Studio)
+/// and tells the editor when it is done.
+fn catch_download(main: &tauri::AppHandle, event: tauri::webview::DownloadEvent<'_>) {
+    let state = main.state::<Downloads>();
+    match event {
+        tauri::webview::DownloadEvent::Requested { url, destination } => {
+            let name = destination
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::to_owned)
+                .or_else(|| {
+                    url.path_segments()
+                        .and_then(|mut s| s.next_back().map(str::to_owned))
+                })
+                .unwrap_or_default();
+            // Looked up each time, so a library chosen later is used.
+            let folder = chatgpt_folder(main).unwrap_or_else(|_| std::env::temp_dir());
+            let path = free_name(&folder, &name);
+            *destination = path.clone();
+            if let Ok(mut m) = state.0.lock() {
+                m.insert(url.to_string(), path);
+            }
+        }
+        tauri::webview::DownloadEvent::Finished { url, path, success } => {
+            let known = state.0.lock().ok().and_then(|mut m| m.remove(url.as_str()));
+            if success {
+                if let Some(p) = path.or(known) {
+                    let _ = main.emit_to("main", "chatgpt-download", p.display().to_string());
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Reads an image the user downloaded in the ChatGPT window. Only files in that folder.
