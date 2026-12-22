@@ -143,6 +143,7 @@ pub fn run() {
             save_file,
             voice_request,
             helpers::claude_ask,
+            helpers::claude_ask_images,
             helpers::open_chatgpt,
             helpers::read_chatgpt_file
         ])

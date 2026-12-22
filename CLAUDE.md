@@ -89,3 +89,7 @@
   chatgpt.com in its own window with no app permissions and only watches downloads, which go to
   Downloads/SGM Studio and reach the editor through `read_chatgpt_file` (that folder only).
   Never script the ChatGPT page.
+- `claude_ask_images` puts photos as anh-N.jpg in a fresh temp folder, runs claude with only the
+  Read tool there, then removes the folder; `draftFromPhotos` (helpers.ts) fills only empty fields.
+- Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's
+  `VoiceOverPanel`; App `voiceFor` caches each line by text and voice settings (no keys).

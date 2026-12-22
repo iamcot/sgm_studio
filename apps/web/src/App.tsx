@@ -35,6 +35,8 @@ import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoReq
 import { speak } from "./voice";
 import { onChatGPTImage } from "./helpers";
 import { ChatGPTImagePanel } from "./chatgptPanel";
+import { VoiceOverPanel } from "./voicePanel";
+import type { VoiceSettings } from "./voice";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
@@ -1402,6 +1404,74 @@ export default function App() {
    * Voice-over: records the microphone while the video plays from the playhead, then puts the
    * recording on the sound track where it started. The sound never leaves the computer.
    */
+  /** One line read aloud, as a sound file in the media store; the same line in the same voice is read once. */
+  const voiceFor = async (text: string, v: VoiceSettings, n: number): Promise<VideoMedia> => {
+    const { elKey: _a, fptKey: _b, googleKey: _c, elVoiceName: _d, ...how } = v;
+    const key = JSON.stringify([how, text.trim()]);
+    const had = productCache.current.voice.get(key);
+    if (had && mediaRef.current[had]) return mediaRef.current[had];
+    const blob = await speak(text, v);
+    let k = 1;
+    while (mediaRef.current[`voice-${k}`]) k++;
+    const m = await loadAudio(new File([blob], `giong-doc-${n}.mp3`, { type: "audio/mpeg" }), `voice-${k}`);
+    const next = { ...mediaRef.current, [m.id]: m };
+    mediaRef.current = next;
+    setMedia(next);
+    productCache.current.voice.set(key, m.id);
+    return m;
+  };
+
+  /** Reads a line aloud and puts it on the sound row at the playhead. */
+  const speakAt = async (text: string, v: VoiceSettings) => {
+    if (!doc || busy) return;
+    setBusy("Đang tạo giọng đọc…");
+    try {
+      const at = Math.round(playerRef.current?.time ?? 0);
+      const m = await voiceFor(text, v, 1);
+      const [id] = freeAudioIds(1);
+      if (run({ op: "add_audio", item: { id, asset: m.id, start_ms: at, in_ms: 0, out_ms: m.duration_ms } })) {
+        setSelectedAudio(id);
+        setNotice("Đã thêm giọng đọc ở vạch xem. Kéo để dời, Ctrl+Z để bỏ.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Reads every subtitle line aloud, each one starting with its line (one undo step). */
+  const readCaptions = async (v: VoiceSettings) => {
+    if (!doc || busy) return;
+    const caps = (doc.captions ?? []).filter((c) => c.text.trim());
+    if (!caps.length) return;
+    try {
+      const ids = freeAudioIds(caps.length);
+      const commands: Command[] = [];
+      for (let i = 0; i < caps.length; i++) {
+        setBusy(`Đang đọc phụ đề ${i + 1}/${caps.length}…`);
+        const m = await voiceFor(caps[i].text.replace(/\n/g, " "), v, i + 1);
+        // A line already read at that moment (a sales video's own voice) isn't read twice.
+        if ((doc.audio ?? []).some((x) => x.asset === m.id && Math.abs(x.start_ms - caps[i].start_ms) < 100)) continue;
+        commands.push({ op: "add_audio", item: { id: ids[i], asset: m.id, start_ms: caps[i].start_ms, in_ms: 0, out_ms: m.duration_ms } });
+      }
+      if (!commands.length) setNotice("Các dòng phụ đề đã có giọng đọc rồi.");
+      else if (run({ op: "batch", label: "Đọc phụ đề", commands })) setNotice(`Đã đọc ${commands.length} dòng phụ đề thành giọng. Ctrl+Z để bỏ.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Free ids for new sounds on the sound row. */
+  const freeAudioIds = (count: number) => {
+    const used = new Set((doc?.audio ?? []).map((a) => a.id));
+    const out: string[] = [];
+    for (let n = 1; out.length < count; n++) if (!used.has(`giong-${n}`)) out.push(`giong-${n}`);
+    return out;
+  };
+
   const startRecording = async () => {
     if (recorder.current || !doc) return;
     let stream: MediaStream;
@@ -2345,6 +2415,14 @@ export default function App() {
                 onReuse={(m) => placeMusic([m])}
                 recording={!!recording}
                 onRecord={() => (recording ? stopRecording() : void startRecording())}
+                voice={
+                  <VoiceOverPanel
+                    busy={!!busy}
+                    captions={(doc.captions ?? []).length}
+                    onSpeak={(text, v) => void speakAt(text, v)}
+                    onReadCaptions={(v) => void readCaptions(v)}
+                  />
+                }
                 onMuteClips={(mute) =>
                   run({
                     op: "batch",

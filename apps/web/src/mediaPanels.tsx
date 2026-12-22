@@ -26,6 +26,7 @@ export function MusicDrawer({
   onMuteClips,
   recording,
   onRecord,
+  voice,
 }: {
   doc: SgmDocument;
   media: Record<string, VideoMedia>;
@@ -35,6 +36,8 @@ export function MusicDrawer({
   onMuteClips: (mute: boolean) => void;
   recording: boolean;
   onRecord: () => void;
+  /** Reading text aloud with a voice service, shown under the record button. */
+  voice?: React.ReactNode;
 }) {
   const songs = Object.values(media).filter((m) => m.kind === "audio");
   const clips = doc.clips ?? [];
@@ -48,6 +51,7 @@ export function MusicDrawer({
       <button className={`wide ${recording ? "danger" : ""}`} onClick={onRecord} disabled={busy && !recording}>
         {recording ? <Square size={14} /> : <Mic size={14} />} {recording ? "Dừng thu (Space)" : "Thu giọng đọc"}
       </button>
+      {voice}
       <p className="hint">
         Thu giọng đọc: video phát từ vạch xem để đọc theo, bấm Dừng thì bản thu nằm trên dòng âm thanh đúng chỗ bắt đầu.
         Nên đeo tai nghe để tiếng video không lọt vào micro.

@@ -61,6 +61,80 @@ export async function writeScriptWithClaude(info: ProductInfo): Promise<ScriptLi
   return roles.map((role, i) => ({ role, text: texts[i] }));
 }
 
+/** A photo as a small JPEG in base64, for Claude Code to look at. */
+async function photoForClaude(f: File): Promise<string> {
+  const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+  const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext("2d")!;
+  // A white floor under see-through product shots.
+  g.fillStyle = "#FFFFFF";
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.85).split(",")[1];
+}
+
+export type PhotoDraft = { name: string; points: string[]; lines: ScriptLine[] };
+
+/**
+ * Claude Code looks at the product photos and fills in what the user left empty: the name, the
+ * selling points it can see, and the whole script. What the user typed stays as typed. It never
+ * makes up a price, a number or a claim the photos don't show.
+ */
+export async function draftFromPhotos(photos: File[], info: ProductInfo): Promise<PhotoDraft> {
+  if (!isDesktop()) throw new Error("AI viết từ ảnh chỉ có trong app SGM Studio trên máy tính");
+  const style = productStyle(info.style);
+  const typedPoints = info.points.map((p) => p.trim()).filter(Boolean);
+  const nPoints = Math.max(typedPoints.length, 3);
+  const price = parsePrice(info.price);
+  const pct = discount(price, parsePrice(info.oldPrice));
+  const roles: LineRole[] = ["hook", "name", ...Array.from({ length: nPoints }, () => "point" as const)];
+  if (price) roles.push("price");
+  if (info.offer.trim()) roles.push("offer");
+  roles.push("cta");
+  const files = photos.slice(0, 8).map((_, i) => `anh-${i + 1}.jpg`);
+  const prompt = `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm của một shop online: ${files.join(", ")}. Dùng công cụ Read xem từng ảnh trước.
+
+Rồi viết nội dung cho một video dọc ngắn bán sản phẩm này trên Shopee, giọng ${style.name.toLowerCase()} (${style.note.toLowerCase()}).
+
+Người bán đã gõ (giữ nguyên, không sửa):
+${[
+  info.name.trim() ? `- Tên sản phẩm: ${info.name.trim()}` : "- Tên sản phẩm: (chưa có, hãy đặt tên ngắn, đúng với thứ thấy trong ảnh)",
+  ...typedPoints.map((p, i) => `- Điểm nổi bật ${i + 1}: ${p}`),
+  typedPoints.length < nPoints ? `- Còn ${nPoints - typedPoints.length} điểm nổi bật chưa có: viết thêm từ những gì nhìn thấy trong ảnh (kiểu dáng, màu, chất liệu, chi tiết, cách dùng)` : "",
+  price ? `- Giá, đọc đúng là: "${sayPrice(price)}"${pct ? `, giảm ${pct}% so với giá gốc` : ""}` : "",
+  info.offer.trim() ? `- Ưu đãi: ${info.offer.trim()}` : "",
+]
+  .filter(Boolean)
+  .join("\n")}
+
+Quy tắc: chỉ nói điều thấy được trong ảnh hoặc người bán đã gõ. Không bịa giá, số đo, thời gian dùng, chứng nhận, thương hiệu hay công dụng không thấy. Tiếng Việt tự nhiên như người bán hàng nói, mỗi câu tối đa 16 chữ, không emoji, không hashtag, không viết số tiền bằng chữ số.
+
+Lời đọc gồm đúng ${roles.length} câu theo thứ tự vai trò: ${roles.join(", ")} (hook: mở đầu gây tò mò, không nêu giá; name: giới thiệu tên; point: mỗi câu một điểm nổi bật theo thứ tự; price: nói giá; offer: nói ưu đãi; cta: kêu gọi bấm giỏ hàng đặt ngay).
+
+Chỉ trả về một đối tượng JSON, không giải thích:
+{"name": "tên sản phẩm", "points": ["điểm 1", ...đủ ${nPoints} điểm theo đúng thứ tự các câu point, gồm cả các điểm người bán đã gõ, mỗi điểm tối đa 8 chữ để hiện trên video], "lines": [{"role": "hook", "text": "..."}, ...]}`;
+  const { invoke } = await import("@tauri-apps/api/core");
+  const images = await Promise.all(photos.slice(0, 8).map(photoForClaude));
+  const reply = await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" });
+  const a = reply.indexOf("{");
+  const b = reply.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new Error("Claude Code trả lời không đúng dạng, thử lại nhé");
+  const j = JSON.parse(reply.slice(a, b + 1)) as { name?: unknown; points?: unknown; lines?: unknown };
+  const texts = (Array.isArray(j.lines) ? j.lines : [])
+    .map((x) => (x && typeof x === "object" && "text" in x ? String((x as { text: unknown }).text).trim() : ""))
+    .filter(Boolean);
+  if (texts.length < roles.length) throw new Error("Claude Code viết thiếu câu, thử lại nhé");
+  const points = (Array.isArray(j.points) ? j.points : []).map((p) => String(p).trim()).filter(Boolean);
+  return {
+    name: typeof j.name === "string" ? j.name.trim() : "",
+    points,
+    lines: roles.map((role, i) => ({ role, text: texts[i] })),
+  };
+}
+
 export type ImageBrief = {
   /** What the user asked for, in their words. */
   request: string;

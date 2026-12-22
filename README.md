@@ -62,6 +62,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Bảng **Ảnh sản phẩm thành video** giữ nguyên ảnh, chữ, lời đọc sau khi tạo để sửa và tạo lại; câu nào không đổi thì dùng lại giọng cũ. Nút **Làm sản phẩm mới** xóa hết.
 - [x] Dùng **Claude Code** đã đăng nhập trên máy (chỉ app máy tính): nút **Viết lời bằng Claude** trong bảng video sản phẩm, **Viết prompt bằng Claude** trong ngăn Ảnh. Claude Code chạy không có công cụ, trong thư mục trống, chỉ trả lời chữ.
 - [x] **Tạo ảnh bằng ChatGPT** (ngăn Ảnh): app viết prompt, chép vào bộ nhớ tạm và mở ChatGPT trong cửa sổ riêng; anh tự đăng nhập, dán, bấm gửi. Ảnh tải về trong cửa sổ đó (lưu ở Tải về / SGM Studio) tự vào thiết kế. App không tự gõ hay tự lấy ảnh vì điều khoản OpenAI cấm.
+- [x] **AI viết từ ảnh** (bảng video sản phẩm, app máy tính): Claude Code xem ảnh, tự điền tên và điểm nổi bật còn trống, viết lời đọc; chữ anh đã gõ giữ nguyên, giá thì không đoán.
+- [x] **Giọng đọc AI** ở ngăn Nhạc: gõ chữ là ra giọng ElevenLabs (hoặc FPT.AI, Google) đặt ở vạch xem, hoặc đọc toàn bộ phụ đề thành giọng đúng thời điểm từng dòng.
 - [ ] Tiếp theo: AI dựng bố cục ảnh theo yêu cầu (ô ảnh trống để kéo ảnh vào, kèm prompt cho ChatGPT), MCP; xem lộ trình trong tài liệu plan.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.

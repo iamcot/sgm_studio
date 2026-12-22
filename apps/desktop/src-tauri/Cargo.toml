@@ -20,4 +20,6 @@ sgm-core = { path = "../../../crates/sgm-core" }
 sgm-render = { path = "../../../crates/sgm-render" }
 tauri-plugin-dialog = "2"
 # Voice requests for sales videos (ElevenLabs, FPT.AI, Google). The OS TLS, so no extra build tools.
+# Product photos handed to Claude Code.
+base64 = "0.23"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }

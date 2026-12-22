@@ -94,11 +94,15 @@ fn run_with_input(mut cmd: Command, input: &str) -> Result<(bool, String, String
     ))
 }
 
-/// The `claude` command, with the options that keep it to a plain text answer.
-fn claude_command(model: &str, dir: &Path, minimal: bool) -> Command {
+/// The `claude` command, with the options that keep it to a text answer. `tools` is the one
+/// tool it may use ("" for none; "Read" to look at the photos in its folder).
+fn claude_command(model: &str, dir: &Path, tools: &str, minimal: bool) -> Command {
     let mut args: Vec<&str> = vec!["-p", "--output-format", "json", "--model", model];
     if !minimal {
-        args.extend(["--tools", "", "--no-session-persistence"]);
+        args.extend(["--tools", tools, "--no-session-persistence"]);
+    }
+    if !tools.is_empty() {
+        args.extend(["--allowedTools", tools]);
     }
     #[cfg(windows)]
     let mut cmd = {
@@ -125,33 +129,82 @@ fn claude_command(model: &str, dir: &Path, minimal: bool) -> Command {
     cmd
 }
 
+/// Runs claude in `dir`, trying again with the basic options on an older version.
+fn ask_in(dir: &Path, model: &str, tools: &str, prompt: &str) -> Result<String, String> {
+    let (ok, out, err) = run_with_input(claude_command(model, dir, tools, false), prompt)?;
+    if ok {
+        return parse_claude_reply(&out);
+    }
+    if err.contains("unknown option") || err.contains("Unknown option") {
+        let (ok, out, err) = run_with_input(claude_command(model, dir, tools, true), prompt)?;
+        if ok {
+            return parse_claude_reply(&out);
+        }
+        return Err(explain_claude_error(&out, &err));
+    }
+    Err(explain_claude_error(&out, &err))
+}
+
+fn check_model(model: &str) -> Result<(), String> {
+    if model
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+    {
+        Ok(())
+    } else {
+        Err("tên model không hợp lệ".into())
+    }
+}
+
 /// Asks Claude Code a question and returns its text answer.
 #[tauri::command]
 pub async fn claude_ask(prompt: String, model: Option<String>) -> Result<String, String> {
     let model = model.unwrap_or_else(|| "sonnet".into());
-    if !model
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
-    {
-        return Err("tên model không hợp lệ".into());
-    }
+    check_model(&model)?;
     tauri::async_runtime::spawn_blocking(move || {
         // An empty folder of its own, so it can't see the user's files.
         let dir = std::env::temp_dir().join("sgm-studio-claude");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let (ok, out, err) = run_with_input(claude_command(&model, &dir, false), &prompt)?;
-        if ok {
-            return parse_claude_reply(&out);
-        }
-        // An older claude without these options: try again with the basic ones.
-        if err.contains("unknown option") || err.contains("Unknown option") {
-            let (ok, out, err) = run_with_input(claude_command(&model, &dir, true), &prompt)?;
-            if ok {
-                return parse_claude_reply(&out);
+        ask_in(&dir, &model, "", &prompt)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Asks Claude Code about some photos: they are put as anh-1.jpg, anh-2.jpg… in a fresh folder
+/// that is its working folder, and it may only read files. The folder goes afterwards.
+#[tauri::command]
+pub async fn claude_ask_images(
+    prompt: String,
+    images: Vec<String>,
+    model: Option<String>,
+) -> Result<String, String> {
+    use base64::Engine;
+    let model = model.unwrap_or_else(|| "sonnet".into());
+    check_model(&model)?;
+    if images.is_empty() || images.len() > 8 {
+        return Err("cần từ 1 đến 8 ảnh".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let dir =
+            std::env::temp_dir().join(format!("sgm-studio-anh-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let result = (|| {
+            for (i, b64) in images.iter().enumerate() {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(dir.join(format!("anh-{}.jpg", i + 1)), bytes)
+                    .map_err(|e| e.to_string())?;
             }
-            return Err(explain_claude_error(&out, &err));
-        }
-        Err(explain_claude_error(&out, &err))
+            ask_in(&dir, &model, "Read", &prompt)
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result
     })
     .await
     .map_err(|e| e.to_string())?
