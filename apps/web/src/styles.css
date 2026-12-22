@@ -551,7 +551,8 @@ kbd {
 .pv-open small { font-size: 11.5px; opacity: 0.92; line-height: 1.35; }
 .pv-open:hover:not(:disabled) { filter: brightness(1.06); }
 .pv-overlay {
-  position: fixed; inset: 0; z-index: 50; background: rgb(10 10 20 / 0.45); backdrop-filter: blur(3px);
+  /* Under the top bar, which stays usable (to switch to the ChatGPT tab, say). */
+  position: fixed; inset: var(--topbar-h, 56px) 0 0 0; z-index: 50; background: rgb(10 10 20 / 0.45); backdrop-filter: blur(3px);
   display: grid; place-items: center; padding: 20px;
 }
 .pv-dialog {
@@ -572,6 +573,8 @@ kbd {
 .pv-photo { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--soft); }
 .pv-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pv-photo button { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border-radius: 50%; }
+.pv-photo > button.icon { width: 26px; height: 26px; top: 6px; right: 6px; background: rgb(0 0 0 / 0.65); color: #fff; border: none; display: grid; place-items: center; }
+.pv-photo > button.icon:hover { background: var(--danger); }
 .pv-photo button.pv-kind { top: auto; right: auto; bottom: 4px; left: 4px; width: auto; height: auto; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgb(0 0 0 / 0.6); color: #fff; border: none; }
 .pv-photo button.pv-kind.scene { background: var(--accent); }
 .pv-add {

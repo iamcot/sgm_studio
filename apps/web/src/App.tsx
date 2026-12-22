@@ -342,6 +342,16 @@ export default function App() {
       stop?.();
     };
   }, []);
+  // How tall the top bar is, for what sits under it (the ChatGPT tab, the sales video dialog).
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>(".topbar");
+    if (!bar) return;
+    const set = () => document.documentElement.style.setProperty("--topbar-h", `${bar.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(bar);
+    return () => ro.disconnect();
+  }, [!!studio]);
   // The ChatGPT tab (desktop app): ChatGPT's page laid over the area under the top bar.
   const [gptTab, setGptTab] = useState(false);
   const [gptGot, setGptGot] = useState<string[]>([]);
@@ -2460,6 +2470,8 @@ export default function App() {
               className={`mode ${mode === "image" && !gptTab ? "active" : ""}`}
               onClick={() => {
                 setGptTab(false);
+                // The sales video dialog belongs to Video; what's in it is kept for next time.
+                setProductOpen(false);
                 switchMode("image");
               }}
             >

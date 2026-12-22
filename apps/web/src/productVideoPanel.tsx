@@ -237,7 +237,7 @@ export function ProductVideoDialog(props: {
                       setPhotos((p) => p.filter((_, k) => k !== i))
                     }
                   >
-                    <X size={12} />
+                    <X size={15} strokeWidth={2.5} />
                   </button>
                 </div>
               ))}
