@@ -277,10 +277,17 @@ export async function openChatGPT() {
  * webview of its own inside the app's window, with no access to the app; the page and the
  * sign-in stay while it is hidden.
  */
-export async function placeChatGPT(box: { x: number; y: number; width: number; height: number } | null) {
-  const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("chatgpt_tab", box ? { ...box, visible: true } : { x: 0, y: 0, width: 100, height: 100, visible: false });
+export function placeChatGPT(box: { x: number; y: number; width: number; height: number } | null): Promise<void> {
+  // One call at a time, in order, so the tab is made once and the last place wins.
+  const run = async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("chatgpt_tab", box ? { ...box, visible: true } : { x: 0, y: 0, width: 100, height: 100, visible: false });
+  };
+  const next = placing.then(run, run);
+  placing = next.catch(() => {});
+  return next;
 }
+let placing: Promise<void> = Promise.resolve();
 
 /**
  * Calls `onImage` with each image the user downloads in the ChatGPT window (desktop only).

@@ -353,6 +353,10 @@ pub async fn chatgpt_tab(
     visible: bool,
 ) -> Result<(), String> {
     use tauri::{LogicalPosition, LogicalSize};
+    // Calls come close together (first show, then a resize): one at a time, so the tab is
+    // made once.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let at = LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = LogicalSize::new(width.max(100.0), height.max(100.0));
     if let Some(tab) = app.get_webview("chatgpt-tab") {
