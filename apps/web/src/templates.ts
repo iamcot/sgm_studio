@@ -482,7 +482,7 @@ const BUILDERS: Record<string, { info: TemplateInfo; build: (c: Ctx) => SgmDocum
           }],
         ], -12),
         draw("Chấm", [0, 0, 1080, 1080], [
-          [blob(150, 500, 12, 0) + blob(950, 440, 10, 0) + blob(110, 900, 14, 0) + blob(620, 1010, 10, 0), { fill: "#F97316" }],
+          [blob(150, 500, 12, 0) + blob(950, 440, 10, 0) + blob(110, 900, 14, 0) + blob(960, 620, 10, 0), { fill: "#F97316" }],
         ]),
         text("Lời nhắn", [140, 960, 600, 90], "Giao nhanh, đổi trả 7 ngày", 52, "#1F2937", "Dancing Script", { rotation: -2 }),
         ...logo(c, [880, 960, 160, 100]),
