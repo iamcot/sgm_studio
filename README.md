@@ -205,9 +205,11 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
 31. Bấm một đoạn video quay ngang, chọn **Kín khung**: hình phóng lên kín khung dọc, không còn viền đen.
 32. Mở ngăn **Phụ đề**: bấm **Thêm dòng ở vạch xem** rồi gõ chữ, hoặc **Nhập file .srt**. Chỉnh cỡ, vị trí, tích
     **Nền mờ sau chữ**. Phụ đề nằm trên dòng vàng, kéo để đổi lúc hiện. **Lưu file .srt** để đăng kèm lên YouTube.
-33. Thêm một video có người nói tiếng Việt, mở ngăn **Phụ đề**, bấm **Tự tạo phụ đề**. Lần đầu sẽ thấy thanh tải model,
+33. Thêm một video có người nói, mở ngăn **Phụ đề**, để **Ngôn ngữ đang nói** là Tự nhận (hoặc chọn Tiếng Việt,
+    Tiếng Anh), bấm **Tự tạo phụ đề**. Lần đầu sẽ thấy thanh tải model,
     sau đó là "Đang nghe và chép lời". Xong thì danh sách phụ đề hiện ra, sửa chữ sai rồi xem lại trên khung.
-34. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+34. Trên dòng phụ đề vàng, kéo chuột qua nhiều dòng để chọn (giữ Shift để chọn thêm), rồi bấm Delete để xóa một lần.
+35. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
@@ -226,8 +228,8 @@ Giới hạn đã biết:
   cuối tệp gốc thì phần thiếu đứng hình ở khung đầu hoặc cuối.
 - Kín khung luôn lấy phần giữa hình, chưa kéo chọn phần nào của hình được giữ lại.
 - Nhạc dài hơn video thì phần thừa bị cắt khi xuất.
-- Tự tạo phụ đề mới thử phần lấy tiếng, chia dòng và báo lỗi khi không tải được model; máy chủ dựng app không vào được
-  Hugging Face nên chưa chạy thử với model thật. Model Nhanh nghe tiếng Việt kém, nên dùng Chuẩn. Model có thể nghe ra
+- Tự tạo phụ đề tự nhận ngôn ngữ từ 30 giây có nhiều tiếng nhất; video nói hai thứ tiếng xen kẽ thì nên chọn tay.
+  Câu lặp và dòng trùng chỗ hai đoạn nghe nối nhau được gộp lại. Model Nhanh nghe tiếng Việt kém, nên dùng Chuẩn. Model có thể nghe ra
   câu không có thật lúc video im lặng (kiểu "hãy đăng ký kênh"); app tự bỏ vài câu hay gặp, còn lại cần sửa tay.
 - Video xuất ra 30 khung một giây, H.264 nếu trình duyệt hay máy hỗ trợ. Tiếng là AAC trên Windows và macOS;
   một số bản Chromium trên Linux không có AAC nên tiếng là Opus.

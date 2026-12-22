@@ -13,7 +13,8 @@ type Drag =
   | { kind: "clip-in" | "clip-out"; id: string; x0: number; in0: number; out0: number; key: string }
   | { kind: "layer" | "layer-start" | "layer-end"; id: string; x0: number; start0: number; end0: number; key: string }
   | { kind: "audio" | "audio-in" | "audio-out"; id: string; x0: number; start0: number; in0: number; out0: number; key: string }
-  | { kind: "cap" | "cap-start" | "cap-end"; id: string; x0: number; start0: number; end0: number; key: string }
+  | { kind: "cap" | "cap-start" | "cap-end"; id: string; x0: number; start0: number; end0: number; key: string; moved?: boolean }
+  | { kind: "cap-select"; x0: number; from: number; to: number; additive: boolean; base: string[] }
   | { kind: "seek" };
 
 const KIND_LABEL: Record<Layer["type"], string> = { text: "Chữ", image: "Ảnh", shape: "Hình", vector: "Sticker" };
@@ -31,6 +32,8 @@ export function Timeline({
   onSelectClip,
   onSelectAudio,
   onSelectCaption,
+  selectedCaptions,
+  onSelectCaptions,
   onSelectLayer,
   onAddVideo,
   onSplit,
@@ -51,6 +54,8 @@ export function Timeline({
   onSelectClip: (id: string | null) => void;
   onSelectAudio: (id: string) => void;
   onSelectCaption: (id: string) => void;
+  selectedCaptions: string[];
+  onSelectCaptions: (ids: string[]) => void;
   onSelectLayer: (id: string) => void;
   onAddVideo: () => void;
   onSplit: () => void;
@@ -94,6 +99,15 @@ export function Timeline({
   const onMove = (e: React.PointerEvent) => {
     if (!drag) return;
     if (drag.kind === "seek") return onSeek(Math.min(total, msAt(e.clientX)));
+    if (drag.kind === "cap-select") {
+      // Every line the box touches is selected, together with what was selected before a Shift drag.
+      const to = msAt(e.clientX);
+      const [a, b] = drag.from < to ? [drag.from, to] : [to, drag.from];
+      const hit = (doc.captions ?? []).filter((c) => c.end_ms > a && c.start_ms < b).map((c) => c.id);
+      setDrag({ ...drag, to });
+      onSelectCaptions(drag.additive ? [...new Set([...drag.base, ...hit])] : hit);
+      return;
+    }
     const moved = e.clientX - drag.x0;
     setDx(moved);
     const dms = Math.round((moved / k) * 1000);
@@ -140,6 +154,10 @@ export function Timeline({
         drag.key,
       );
     } else if (drag.kind === "cap" || drag.kind === "cap-start" || drag.kind === "cap-end") {
+      if (drag.kind === "cap" && !drag.moved) {
+        if (Math.abs(moved) <= 4) return;
+        setDrag({ ...drag, moved: true });
+      }
       let { start0: s, end0: en } = drag;
       if (drag.kind === "cap") {
         const shift = Math.max(-s, dms);
@@ -151,6 +169,16 @@ export function Timeline({
     }
   };
   const onUp = () => {
+    if (drag?.kind === "cap-select") {
+      // A click without a drag moves the playhead, as on the other rows.
+      if (Math.abs(drag.to - drag.from) < (4 / k) * 1000) {
+        onSeek(Math.min(total, drag.from));
+        if (!drag.additive) onSelectCaptions([]);
+      }
+      setDrag(null);
+      setDx(0);
+      return;
+    }
     if (drag?.kind === "clip" && drag.moved) {
       // Drop the clip where its middle landed.
       const i = clips.findIndex((c) => c.id === drag.id);
@@ -312,16 +340,36 @@ export function Timeline({
             </div>
           )}
           {(doc.captions ?? []).length > 0 && (
-            <div className="tl-row captions" onPointerDown={begin({ kind: "seek" })}>
+            <div
+              className="tl-row captions"
+              onPointerDown={(e) => {
+                const at = msAt(e.clientX);
+                begin({ kind: "cap-select", x0: e.clientX, from: at, to: at, additive: e.shiftKey, base: selectedCaptions })(e);
+              }}
+            >
+              {drag?.kind === "cap-select" && (
+                <div
+                  className="tl-marquee"
+                  style={{ left: px(Math.min(drag.from, drag.to)), width: px(Math.abs(drag.to - drag.from)) }}
+                />
+              )}
               {(doc.captions ?? []).map((c) => {
                 const grab = (kind: "cap" | "cap-start" | "cap-end") => (e: React.PointerEvent) => {
                   onSelectCaption(c.id);
+                  if (e.shiftKey) {
+                    e.stopPropagation();
+                    onSelectCaptions(
+                      selectedCaptions.includes(c.id) ? selectedCaptions.filter((x) => x !== c.id) : [...selectedCaptions, c.id],
+                    );
+                    return;
+                  }
+                  if (!selectedCaptions.includes(c.id)) onSelectCaptions([c.id]);
                   begin({ kind, id: c.id, x0: e.clientX, start0: c.start_ms, end0: c.end_ms, key: `cap:${c.id}:${Date.now()}` })(e);
                 };
                 return (
                   <div
                     key={c.id}
-                    className={`tl-caption ${time >= c.start_ms && time < c.end_ms ? "active" : ""}`}
+                    className={`tl-caption ${time >= c.start_ms && time < c.end_ms ? "active" : ""} ${selectedCaptions.includes(c.id) ? "selected" : ""}`}
                     style={{ left: px(c.start_ms), width: Math.max(6, px(c.end_ms - c.start_ms)) }}
                     title={c.text}
                     onPointerDown={grab("cap")}

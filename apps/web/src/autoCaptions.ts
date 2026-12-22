@@ -18,6 +18,51 @@ export function isInvented(text: string): boolean {
   return INVENTED.some((re) => re.test(text));
 }
 
+/** Lines shorter than this flash past too fast to read. */
+const MIN_SHOW_MS = 300;
+
+/** Words compared without case or punctuation. */
+function norm(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[.,!?…;:"“”'()[\]-]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Removes a phrase repeated back to back ("A B C A B C A B C" becomes "A B C"), a loop speech
+ * models fall into. A single word has to come three times in a row, because Vietnamese doubles
+ * words on purpose ("dần dần", "từ từ").
+ */
+export function collapseRepeats(text: string): string {
+  const words = text.split(" ").filter(Boolean);
+  const key = (w: string) => norm(w);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let n = 1; n * 2 <= words.length && !changed; n++) {
+      for (let i = 0; i + 2 * n <= words.length; i++) {
+        let same = true;
+        for (let k = 0; k < n && same; k++) same = key(words[i + k]) === key(words[i + n + k]);
+        if (!same) continue;
+        if (n === 1) {
+          let run = 1;
+          while (i + run < words.length && key(words[i + run]) === key(words[i])) run++;
+          if (run < 3) continue;
+          words.splice(i + 1, run - 1);
+          changed = true;
+          break;
+        }
+        words.splice(i + n, n);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return words.join(" ");
+}
+
 /** At most two lines of this many characters fit nicely across a vertical video. */
 export const MAX_CHARS = 42;
 
@@ -28,7 +73,7 @@ export const MAX_CHARS = 42;
 export function chunksToCaptions(chunks: SpeechChunk[], totalMs: number, newId: () => string): Caption[] {
   const out: Caption[] = [];
   for (const c of chunks) {
-    const text = c.text.replace(/\s+/g, " ").trim();
+    const text = collapseRepeats(c.text.replace(/\s+/g, " ").trim());
     if (!text || isInvented(text)) continue;
     const start = Math.max(0, Math.round(c.timestamp[0] * 1000));
     const end = Math.min(totalMs, Math.round((c.timestamp[1] ?? totalMs / 1000) * 1000));
@@ -44,12 +89,28 @@ export function chunksToCaptions(chunks: SpeechChunk[], totalMs: number, newId: 
       t = piece.end_ms;
     });
   }
-  // Never overlapping, always in order.
+  // Whisper often hears the same words twice where its 30-second windows overlap, or loops on a
+  // phrase: one line, lasting as long as both.
   out.sort((a, b) => a.start_ms - b.start_ms);
-  for (let i = 0; i + 1 < out.length; i++) {
-    if (out[i].end_ms > out[i + 1].start_ms) out[i].end_ms = Math.max(out[i].start_ms + 100, out[i + 1].start_ms);
+  const merged: Caption[] = [];
+  for (const c of out) {
+    const prev = merged[merged.length - 1];
+    const a = prev ? norm(prev.text) : "";
+    const b = norm(c.text);
+    const [short, long] = a.length < b.length ? [a, b] : [b, a];
+    const repeat = a === b || (long.includes(short) && short.length >= long.length * 0.6);
+    if (prev && c.start_ms <= prev.end_ms + 1500 && repeat) {
+      if (b.length > a.length) prev.text = c.text;
+      prev.end_ms = Math.max(prev.end_ms, c.end_ms);
+      continue;
+    }
+    merged.push(c);
   }
-  const kept = out.filter((c) => c.end_ms > c.start_ms);
+  // Never overlapping, always in order, never too short to read.
+  for (let i = 0; i + 1 < merged.length; i++) {
+    if (merged[i].end_ms > merged[i + 1].start_ms) merged[i].end_ms = merged[i + 1].start_ms;
+  }
+  const kept = merged.filter((c) => c.end_ms - c.start_ms >= MIN_SHOW_MS);
   for (const c of kept) c.id = newId();
   return kept;
 }

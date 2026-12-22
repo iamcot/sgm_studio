@@ -1,6 +1,6 @@
 // Checks how recognised speech becomes subtitle lines (apps/web/src/autoCaptions.ts).
 import assert from "node:assert/strict";
-const { chunksToCaptions, splitText, isInvented, MAX_CHARS } = await import("../apps/web/src/autoCaptions.ts");
+const { chunksToCaptions, collapseRepeats, splitText, isInvented, MAX_CHARS } = await import("../apps/web/src/autoCaptions.ts");
 
 let n = 0;
 const id = () => `cap-${++n}`;
@@ -30,4 +30,35 @@ for (let i = 1; i < caps.length; i++) assert.ok(caps[i].start_ms >= caps[i - 1].
 assert.ok(!caps.some((c) => c.text === "à" || isInvented(c.text)));
 assert.equal(new Set(caps.map((c) => c.id)).size, caps.length);
 assert.deepEqual(splitText("ngắn thôi", 84), ["ngắn thôi"]);
+
+// Loops and repeats from the speech model collapse; doubled words Vietnamese uses on purpose stay.
+assert.equal(
+  collapseRepeats("các khách sức khả năng trong các khách sức khả năng trong các khách sức khả năng,"),
+  "các khách sức khả năng trong các khách sức khả năng,",
+);
+assert.equal(collapseRepeats("đi từ từ thôi"), "đi từ từ thôi");
+assert.equal(collapseRepeats("N N N N N"), "N");
+assert.equal(collapseRepeats("cảm ơn cảm ơn mọi người"), "cảm ơn mọi người");
+n = 0;
+const dup = chunksToCaptions(
+  [
+    { timestamp: [10, 12], text: "Hôm nay mình giới thiệu" },
+    { timestamp: [11.5, 12.6], text: "hôm nay mình giới thiệu." },
+    { timestamp: [12.6, 12.7], text: "à" },
+    { timestamp: [12.7, 12.75], text: "ừ" },
+    { timestamp: [13, 15], text: "Sản phẩm mới" },
+    { timestamp: [15, 17], text: "Sản phẩm mới" },
+    { timestamp: [17, 19], text: "và" },
+  ],
+  30_000,
+  id,
+);
+assert.deepEqual(
+  dup.map((c) => [c.text, c.start_ms, c.end_ms]),
+  [
+    ["Hôm nay mình giới thiệu", 10000, 12600],
+    ["Sản phẩm mới", 13000, 17000],
+    ["và", 17000, 19000],
+  ],
+);
 console.log(`auto subtitles: ${caps.length} lines`);

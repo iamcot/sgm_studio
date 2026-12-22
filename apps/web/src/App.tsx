@@ -24,7 +24,7 @@ import type {
   VectorContent,
 } from "./types";
 import { contentOf } from "./types";
-import { CaptionsDrawer, MusicDrawer, MusicPanel, type AutoState } from "./mediaPanels";
+import { CaptionsDrawer, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
 import { chunksToCaptions } from "./autoCaptions";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
@@ -268,6 +268,7 @@ export default function App() {
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
   const [selectedAudio, setSelectedAudio] = useState<string | null>(null);
   const [autoCaptions, setAutoCaptions] = useState<AutoState>(null);
+  const [selectedCaptions, setSelectedCaptions] = useState<string[]>([]);
   const asrWorker = useRef<Worker | null>(null);
   const asrCancel = useRef<(() => void) | null>(null);
   const exportCancel = useRef(false);
@@ -539,6 +540,11 @@ export default function App() {
         if (e.key.toLowerCase() === "s") return splitAtPlayhead();
         if ((e.key === "Delete" || e.key === "Backspace") && selectedClip && !live.length) return removeClip();
         if ((e.key === "Delete" || e.key === "Backspace") && selectedAudio && !live.length) return removeAudio();
+        if ((e.key === "Delete" || e.key === "Backspace") && selectedCaptions.length && !live.length) {
+          run({ op: "set_captions", captions: (doc?.captions ?? []).filter((c) => !selectedCaptions.includes(c.id)) });
+          setSelectedCaptions([]);
+          return;
+        }
         if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !live.length) {
           e.preventDefault();
           const step = e.shiftKey ? 1000 : 1000 / 30;
@@ -1103,7 +1109,7 @@ export default function App() {
   };
 
   /** Listens to the clips on this computer and fills in the subtitles. */
-  const runAutoCaptions = async (model: string) => {
+  const runAutoCaptions = async (model: string, language: SpeechLanguage) => {
     playerRef.current?.pause();
     setAutoCaptions({ stage: "preparing", progress: 0, loaded: 0, total: 0 });
     const d = doc;
@@ -1120,13 +1126,13 @@ export default function App() {
         worker.onmessage = (e: MessageEvent<AsrMessage>) => {
           const m = e.data;
           if (m.type === "download") setAutoCaptions({ stage: "download", progress: m.progress, loaded: m.loaded, total: m.total });
-          else if (m.type === "listening") setAutoCaptions({ stage: "listening", progress: 0, loaded: 0, total: 0 });
+          else if (m.type === "listening") setAutoCaptions({ stage: "listening", progress: 0, loaded: 0, total: 0, language: m.language });
           else if (m.type === "done") resolve(m.chunks);
           else reject(new Error(m.message));
         };
         worker.onerror = (e) => reject(new Error(e.message || "Bộ nhận giọng gặp lỗi"));
         asrCancel.current = () => reject(new Error("cancelled"));
-        worker.postMessage({ audio, model }, [audio.buffer]);
+        worker.postMessage({ audio, model, language }, [audio.buffer]);
       });
       const used = new Set([...d.layers.map((l) => l.id), ...(d.clips ?? []).map((c) => c.id), ...(d.audio ?? []).map((a) => a.id)]);
       let n = 1;
@@ -1138,6 +1144,7 @@ export default function App() {
         setNotice("Không nghe ra lời nói nào trong video");
       } else {
         s.apply(JSON.stringify({ op: "set_captions", captions }));
+        setSelectedCaptions([]);
         setVersion((v) => v + 1);
         setNotice(`Đã tạo ${captions.length} dòng phụ đề. Xem lại và sửa chữ sai; Ctrl+Z để bỏ.`);
       }
@@ -1714,6 +1721,8 @@ export default function App() {
                 auto={autoCaptions}
                 onAuto={runAutoCaptions}
                 onCancelAuto={cancelAutoCaptions}
+                selected={selectedCaptions}
+                onSelect={setSelectedCaptions}
               />
             )}
             {tool === "templates" && (
@@ -2072,6 +2081,16 @@ export default function App() {
             }}
             onSelectCaption={() => {
               setTool("captions");
+            }}
+            selectedCaptions={selectedCaptions}
+            onSelectCaptions={(ids) => {
+              setSelectedCaptions(ids);
+              if (ids.length) {
+                setTool("captions");
+                setSelectedClip(null);
+                setSelectedAudio(null);
+                setSelection([]);
+              }
             }}
             onSelectLayer={(id) => {
               setSelectedClip(null);

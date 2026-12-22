@@ -129,7 +129,22 @@ export const SPEECH_MODELS = [
 ] as const;
 
 /** Where automatic subtitles are: downloading the model, listening, or not running. */
-export type AutoState = { stage: "preparing" | "download" | "listening"; progress: number; loaded: number; total: number } | null;
+export type AutoState = {
+  stage: "preparing" | "download" | "listening";
+  progress: number;
+  loaded: number;
+  total: number;
+  /** The language being transcribed, once known. */
+  language?: string;
+} | null;
+
+export type SpeechLanguage = "auto" | "vi" | "en";
+const LANGUAGES: { id: SpeechLanguage; label: string }[] = [
+  { id: "auto", label: "Tự nhận" },
+  { id: "vi", label: "Tiếng Việt" },
+  { id: "en", label: "Tiếng Anh" },
+];
+const LANGUAGE_NAMES: Record<string, string> = { vi: "tiếng Việt", en: "tiếng Anh" };
 
 /** Drawer: the subtitle lines and how they look. */
 export function CaptionsDrawer({
@@ -146,6 +161,8 @@ export function CaptionsDrawer({
   auto,
   onAuto,
   onCancelAuto,
+  selected,
+  onSelect,
 }: {
   doc: SgmDocument;
   time: number;
@@ -158,10 +175,13 @@ export function CaptionsDrawer({
   onExport: () => void;
   onNotice: (s: string) => void;
   auto: AutoState;
-  onAuto: (model: string) => void;
+  onAuto: (model: string, language: SpeechLanguage) => void;
   onCancelAuto: () => void;
+  selected: string[];
+  onSelect: (ids: string[]) => void;
 }) {
   const [model, setModel] = useState<string>(SPEECH_MODELS[1].id);
+  const [language, setLanguage] = useState<SpeechLanguage>("auto");
   const mb = (n: number) => Math.round(n / 1e6);
   const caps = doc.captions ?? [];
   const style = doc.caption_style ?? DEFAULT_CAPTION_STYLE;
@@ -210,13 +230,13 @@ export function CaptionsDrawer({
                 ? "Đang lấy tiếng từ các đoạn video…"
                 : auto.stage === "download"
                   ? `Đang tải model nhận giọng: ${mb(auto.loaded)} / ${mb(auto.total) || "?"} MB. Chỉ tải lần đầu.`
-                  : "Đang nghe và chép lời. Video dài thì chờ lâu hơn một chút."}
+                  : `Đang nghe và chép lời${auto.language ? ` (${LANGUAGE_NAMES[auto.language] ?? auto.language})` : ""}. Video dài thì chờ lâu hơn một chút.`}
             </p>
             <button onClick={onCancelAuto}>Hủy</button>
           </>
         ) : (
           <>
-            <button className="primary wide" onClick={() => onAuto(model)} disabled={!(doc.clips ?? []).length}>
+            <button className="primary wide" onClick={() => onAuto(model, language)} disabled={!(doc.clips ?? []).length}>
               <WandSparkles size={16} /> Tự tạo phụ đề
             </button>
             <label className="field">
@@ -229,8 +249,18 @@ export function CaptionsDrawer({
                 ))}
               </select>
             </label>
+            <label className="field">
+              <span>Ngôn ngữ đang nói</span>
+              <select value={language} onChange={(e) => setLanguage(e.target.value as SpeechLanguage)}>
+                {LANGUAGES.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <p className="hint">
-              App nghe tiếng của các đoạn video rồi chép thành phụ đề, chạy ngay trên máy, không gửi tiếng đi đâu. Lần đầu dùng
+              App nghe tiếng của các đoạn video rồi chép đúng ngôn ngữ đang nói thành phụ đề, không dịch, chạy ngay trên máy, không gửi tiếng đi đâu. Lần đầu dùng
               cần tải model nhận giọng về máy. Nghe xong thì sửa lại chữ sai ở danh sách dưới.
             </p>
           </>
@@ -249,6 +279,20 @@ export function CaptionsDrawer({
           <Download size={14} /> Lưu file .srt
         </button>
       </div>
+      {selected.length > 0 ? (
+        <div className="selection-bar">
+          <span>Đã chọn {selected.length} dòng</span>
+          <button className="danger" onClick={() => {
+            run({ op: "set_captions", captions: caps.filter((c) => !selected.includes(c.id)) });
+            onSelect([]);
+          }}>
+            <Trash size={14} /> Xóa
+          </button>
+          <button onClick={() => onSelect([])}>Bỏ chọn</button>
+        </div>
+      ) : caps.length > 0 ? (
+        <p className="hint">Kéo chuột trên dòng phụ đề (vàng) dưới dòng thời gian để chọn nhiều dòng, rồi bấm Delete để xóa.</p>
+      ) : null}
       {caps.length === 0 ? (
         <p className="hint">Chưa có phụ đề. Thêm từng dòng tại vạch xem, hoặc nhập một file .srt có sẵn.</p>
       ) : (
@@ -256,7 +300,7 @@ export function CaptionsDrawer({
           {caps.map((c) => {
             const on = time >= c.start_ms && time < c.end_ms;
             return (
-              <div key={c.id} className={`caption-row ${on ? "active" : ""}`}>
+              <div key={c.id} className={`caption-row ${on ? "active" : ""} ${selected.includes(c.id) ? "selected" : ""}`}>
                 <button className="caption-time" title="Tới dòng này" onClick={() => onSeek(c.start_ms)}>
                   {formatTime(c.start_ms)} – {formatTime(c.end_ms)}
                 </button>
@@ -284,6 +328,18 @@ export function CaptionsDrawer({
             );
           })}
         </div>
+      )}
+      {caps.length > 0 && (
+        <button
+          className="danger"
+          onClick={() => {
+            run({ op: "set_captions", captions: [] });
+            onSelect([]);
+            onNotice("Đã xóa hết phụ đề. Ctrl+Z để lấy lại");
+          }}
+        >
+          <Trash size={14} /> Xóa hết phụ đề
+        </button>
       )}
       <h4 className="subhead">Kiểu phụ đề</h4>
       <Slider
