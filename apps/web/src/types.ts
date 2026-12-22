@@ -15,7 +15,15 @@ type LayerBase = {
   shadow?: Shadow;
   /** Layers sharing a group id are selected and moved together. */
   group?: string;
+  /** In a video, when the layer shows; missing = the whole time. */
+  time?: TimeRange;
 };
+
+/** Milliseconds on the video timeline, from start_ms up to, not including, end_ms. */
+export type TimeRange = { start_ms: number; end_ms: number };
+
+/** A piece of a source video on the main track. */
+export type Clip = { id: string; asset: string; in_ms: number; out_ms: number; volume?: number };
 
 /** A soft shadow under a layer: offset and blur in canvas pixels. */
 export type Shadow = { color: string; x: number; y: number; blur: number };
@@ -86,6 +94,10 @@ export type SgmDocument = {
   width: number;
   height: number;
   background: string;
+  /** How long a video without clips plays. */
+  duration_ms?: number;
+  /** The main video track, played in order. */
+  clips?: Clip[];
   layers: Layer[];
 };
 
@@ -102,6 +114,7 @@ export type LayerPatch = Partial<{
   flip_y: boolean;
   shadow: Shadow | null;
   group: string;
+  time: TimeRange | null;
   content: TextContent | ShapeContent | ImageContent | VectorContent;
 }>;
 
@@ -111,6 +124,12 @@ export type Command =
   | { op: "update_layer"; id: string; patch: LayerPatch }
   | { op: "move_layer"; id: string; index: number }
   | { op: "set_canvas"; width?: number; height?: number; background?: string }
+  | { op: "add_clip"; clip: Clip; index?: number }
+  | { op: "remove_clip"; id: string }
+  | { op: "update_clip"; id: string; in_ms?: number; out_ms?: number; volume?: number }
+  | { op: "move_clip"; id: string; index: number }
+  | { op: "split_clip"; id: string; at_ms: number; new_id: string }
+  | { op: "set_duration"; duration_ms: number }
   | { op: "batch"; label?: string; commands: Command[] };
 
 /** Splits a layer into its content part, for `update_layer` patches that replace content. */
@@ -127,6 +146,7 @@ export function contentOf(layer: Layer): TextContent | ShapeContent | ImageConte
     flip_y: _fy,
     shadow: _s,
     group: _g,
+    time: _t,
     ...content
   } = layer;
   return content as TextContent | ShapeContent | ImageContent | VectorContent;

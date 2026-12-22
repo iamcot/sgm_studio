@@ -3,6 +3,7 @@
 
 use crate::color::Color;
 use crate::model::{Content, Document, Frame, Layer, Shadow};
+use crate::timeline::{Clip, TimeRange, MIN_CLIP_MS};
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,40 @@ pub enum Command {
         height: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<Color>,
+    },
+    /// Puts a clip on the main track. Without `index` it goes at the end.
+    AddClip {
+        clip: Clip,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<usize>,
+    },
+    RemoveClip {
+        id: String,
+    },
+    /// Trims a clip or changes its volume. Missing fields stay as they are.
+    UpdateClip {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        out_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volume: Option<f32>,
+    },
+    /// Moves a clip to a new place on the main track (0 = first).
+    MoveClip {
+        id: String,
+        index: usize,
+    },
+    /// Cuts a clip in two at timeline moment `at_ms`; the second half gets `new_id`.
+    SplitClip {
+        id: String,
+        at_ms: u64,
+        new_id: String,
+    },
+    /// Sets how long a document without clips plays.
+    SetDuration {
+        duration_ms: u64,
     },
     /// Several commands applied and undone as one step. If one fails, none apply.
     Batch {
@@ -81,6 +116,13 @@ pub struct LayerPatch {
     /// Group id; an empty string takes the layer out of its group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// When the layer shows in a video; `null` shows it the whole time.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub time: Option<Option<TimeRange>>,
 }
 
 /// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
@@ -101,6 +143,12 @@ impl Command {
             Command::UpdateLayer { id, .. } => format!("Sửa {id}"),
             Command::MoveLayer { id, .. } => format!("Đổi thứ tự {id}"),
             Command::SetCanvas { .. } => "Đổi khung".to_string(),
+            Command::AddClip { .. } => "Thêm đoạn video".to_string(),
+            Command::RemoveClip { .. } => "Xóa đoạn video".to_string(),
+            Command::UpdateClip { .. } => "Cắt đoạn video".to_string(),
+            Command::MoveClip { .. } => "Đổi thứ tự đoạn video".to_string(),
+            Command::SplitClip { .. } => "Tách đoạn video".to_string(),
+            Command::SetDuration { .. } => "Đổi thời lượng".to_string(),
             Command::Batch { label, commands } => label
                 .clone()
                 .unwrap_or_else(|| format!("{} thao tác", commands.len())),
@@ -182,6 +230,118 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             *doc = next;
             Ok(inverse)
         }
+        Command::AddClip { clip, index } => {
+            clip.validate()?;
+            if doc.clip(&clip.id).is_some() || doc.layer(&clip.id).is_some() {
+                return Err(CoreError::Invalid(format!(
+                    "id {:?} is used twice",
+                    clip.id
+                )));
+            }
+            let at = index.unwrap_or(doc.clips.len());
+            if at > doc.clips.len() {
+                return Err(CoreError::IndexOutOfRange(at));
+            }
+            doc.clips.insert(at, clip.clone());
+            Ok(Command::RemoveClip {
+                id: clip.id.clone(),
+            })
+        }
+        Command::RemoveClip { id } => {
+            let at = find_clip(doc, id)?;
+            let clip = doc.clips.remove(at);
+            Ok(Command::AddClip {
+                clip,
+                index: Some(at),
+            })
+        }
+        Command::UpdateClip {
+            id,
+            in_ms,
+            out_ms,
+            volume,
+        } => {
+            let at = find_clip(doc, id)?;
+            let before = doc.clips[at].clone();
+            let mut after = before.clone();
+            if let Some(v) = in_ms {
+                after.in_ms = *v;
+            }
+            if let Some(v) = out_ms {
+                after.out_ms = *v;
+            }
+            if let Some(v) = volume {
+                after.volume = *v;
+            }
+            after.validate()?;
+            doc.clips[at] = after;
+            Ok(Command::UpdateClip {
+                id: id.clone(),
+                in_ms: in_ms.map(|_| before.in_ms),
+                out_ms: out_ms.map(|_| before.out_ms),
+                volume: volume.map(|_| before.volume),
+            })
+        }
+        Command::MoveClip { id, index } => {
+            let from = find_clip(doc, id)?;
+            if *index >= doc.clips.len() {
+                return Err(CoreError::IndexOutOfRange(*index));
+            }
+            let clip = doc.clips.remove(from);
+            doc.clips.insert(*index, clip);
+            Ok(Command::MoveClip {
+                id: id.clone(),
+                index: from,
+            })
+        }
+        Command::SplitClip { id, at_ms, new_id } => {
+            let at = find_clip(doc, id)?;
+            let start = doc.clip_starts()[at];
+            let clip = doc.clips[at].clone();
+            let cut = clip.in_ms + at_ms.saturating_sub(start);
+            if *at_ms < start + MIN_CLIP_MS || cut + MIN_CLIP_MS > clip.out_ms {
+                return Err(CoreError::Invalid(
+                    "split point must leave at least 100 ms on each side".into(),
+                ));
+            }
+            let first = Clip {
+                out_ms: cut,
+                ..clip.clone()
+            };
+            let second = Clip {
+                id: new_id.clone(),
+                in_ms: cut,
+                ..clip.clone()
+            };
+            // Add the second half first, so a bad id fails before anything changes.
+            let undo_add = apply(
+                doc,
+                &Command::AddClip {
+                    clip: second,
+                    index: Some(at + 1),
+                },
+            )?;
+            doc.clips[at] = first;
+            Ok(Command::Batch {
+                label: None,
+                commands: vec![
+                    undo_add,
+                    Command::UpdateClip {
+                        id: id.clone(),
+                        in_ms: None,
+                        out_ms: Some(clip.out_ms),
+                        volume: None,
+                    },
+                ],
+            })
+        }
+        Command::SetDuration { duration_ms } => {
+            let before = doc.duration_ms;
+            doc.duration_ms = *duration_ms;
+            Ok(Command::SetDuration {
+                duration_ms: before,
+            })
+        }
         Command::Batch { label, commands } => {
             let mut inverses = Vec::with_capacity(commands.len());
             for c in commands {
@@ -202,6 +362,11 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             })
         }
     }
+}
+
+fn find_clip(doc: &Document, id: &str) -> Result<usize, CoreError> {
+    doc.clip_index(id)
+        .ok_or_else(|| CoreError::Invalid(format!("no clip with id {id:?}")))
 }
 
 fn find(doc: &Document, id: &str) -> Result<usize, CoreError> {
@@ -289,6 +454,9 @@ fn patch_layer(layer: &mut Layer, p: &LayerPatch) -> Result<LayerPatch, CoreErro
     }
     if let Some(v) = &p.group {
         inv.group = Some(std::mem::replace(&mut layer.group, v.clone()));
+    }
+    if let Some(v) = p.time {
+        inv.time = Some(std::mem::replace(&mut layer.time, v));
     }
     Ok(inv)
 }

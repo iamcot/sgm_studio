@@ -5,6 +5,7 @@ import sampleAiEdit from "../../../examples/ai-edit.json?raw";
 import productCarUrl from "../../../examples/product-car.png?url";
 import type {
   Adjust,
+  Clip,
   Command,
   Frame,
   ImageContent,
@@ -70,20 +71,41 @@ import {
   Undo2,
   WandSparkles,
   X,
+  Film,
+  Scissors,
 } from "lucide-react";
+import { Timeline } from "./timeline";
+import { Player, clipAt, exportVideo, formatTime, loadVideo, timelineMs, drawVideoFrame, type VideoMedia } from "./video";
 
-type Tool = "templates" | "text" | "photos" | "stickers" | "shapes" | "collage" | "brand" | "layers" | "ai";
+type Tool = "templates" | "media" | "text" | "photos" | "stickers" | "shapes" | "collage" | "brand" | "layers" | "ai";
+type Mode = "image" | "video";
 
 const TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
   { id: "templates", label: "Mẫu", icon: LayoutTemplate },
   { id: "text", label: "Chữ", icon: Type },
   { id: "photos", label: "Ảnh", icon: ImageIcon },
   { id: "stickers", label: "Sticker", icon: Sticker },
-  { id: "shapes", label: "Hình", icon: Shapes },
+  { id: "shapes", label: "Hình khối", icon: Shapes },
   { id: "collage", label: "Ghép ảnh", icon: LayoutGrid },
   { id: "brand", label: "Thương hiệu", icon: Palette },
   { id: "layers", label: "Layer", icon: Layers },
   { id: "ai", label: "Lệnh AI", icon: Bot },
+];
+
+/** Video mode keeps the tools that make sense over moving pictures. */
+const VIDEO_TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
+  { id: "media", label: "Video", icon: Film },
+  ...TOOLS.filter((t) => ["text", "photos", "stickers", "shapes", "brand", "layers"].includes(t.id)),
+];
+
+/** A new video: vertical 9:16 on black, empty until clips are added. */
+const NEW_VIDEO = JSON.stringify({ version: 1, width: 1080, height: 1920, background: "#000000", duration_ms: 5000, layers: [] });
+
+/** Frame sizes for video. */
+const VIDEO_SIZES: { label: string; w: number; h: number; note: string }[] = [
+  { label: "Dọc 9:16", w: 1080, h: 1920, note: "TikTok, Reels, Shorts" },
+  { label: "Vuông 1:1", w: 1080, h: 1080, note: "Bài đăng Facebook, Shopee" },
+  { label: "Ngang 16:9", w: 1920, h: 1080, note: "YouTube, màn hình ngang" },
 ];
 
 /** Resize handles: which way each one moves the left/right and top/bottom edges. */
@@ -197,6 +219,18 @@ export default function App() {
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [brand, setBrand] = useState<Brand>(() => loadBrand());
+  // Image and Video each keep their own document and undo history.
+  const [mode, setMode] = useState<Mode>("image");
+  const studios = useRef<Record<Mode, Studio | null>>({ image: null, video: null });
+  const [media, setMedia] = useState<Record<string, VideoMedia>>({});
+  const mediaRef = useRef(media);
+  mediaRef.current = media;
+  const playerRef = useRef<Player | null>(null);
+  const [playTime, setPlayTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [selectedClip, setSelectedClip] = useState<string | null>(null);
+  const exportCancel = useRef(false);
+  const [videoExport, setVideoExport] = useState<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -212,6 +246,7 @@ export default function App() {
       const [w, h] = s.assetSize("product");
       if (!cancelled) {
         setAssets({ product: { url: productCarUrl, width: w, height: h } });
+        studios.current.image = s;
         setStudio(s);
       }
     })().catch((e) => setError(String(e)));
@@ -255,7 +290,7 @@ export default function App() {
 
   // Render with the Rust renderer: the same pixels the PNG export produces.
   useEffect(() => {
-    if (!studio || !canvasRef.current) return;
+    if (!studio || !canvasRef.current || mode === "video") return;
     const dpr = window.devicePixelRatio || 1;
     const scale = viewScale * dpr;
     try {
@@ -272,7 +307,75 @@ export default function App() {
     } catch (e) {
       setError(String(e));
     }
-  }, [studio, version, viewScale, crop?.layerId, editing?.id]);
+  }, [studio, version, viewScale, crop?.layerId, editing?.id, mode]);
+
+  // Video mode: the preview is the current video frame with the layers showing at that moment
+  // on top. The layers are drawn by the Rust renderer, and drawn again only when the set of
+  // showing layers or the document changes.
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const overlayCache = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
+  const drawVideoRef = useRef<() => void>(() => {});
+  drawVideoRef.current = () => {
+    const canvas = canvasRef.current;
+    const player = playerRef.current;
+    if (mode !== "video" || !studio || !doc || !canvas || !player) return;
+    const dpr = window.devicePixelRatio || 1;
+    const scale = viewScale * dpr;
+    const w = Math.max(1, Math.round(doc.width * scale));
+    const h = Math.max(1, Math.round(doc.height * scale));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    canvas.style.width = `${doc.width * viewScale}px`;
+    canvas.style.height = `${doc.height * viewScale}px`;
+    const ctx = canvas.getContext("2d")!;
+    const cur = player.current();
+    const el = cur && cur.el.readyState >= 2 ? cur.el : null;
+    drawVideoFrame(ctx, w, h, doc.background, el, el?.videoWidth ?? 0, el?.videoHeight ?? 0);
+    const t = player.time;
+    const hide = crop?.layerId ?? editing?.id ?? "";
+    try {
+      const key = `${version}|${studio.layersAt(t).join(",")}|${w}x${h}|${hide}`;
+      let oc = overlayCache.current;
+      if (!oc || oc.key !== key) {
+        const rgba = studio.renderOverlayRgba(scale, t, hide || undefined);
+        const c = oc?.canvas ?? document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        c.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0);
+        oc = overlayCache.current = { key, canvas: c };
+      }
+      ctx.drawImage(oc.canvas, 0, 0);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  // Redraw after every render in video mode (cheap: the layer picture is cached).
+  useEffect(() => drawVideoRef.current());
+
+  // One player for the video document; it tells us when the picture or the time changes.
+  const lastTick = useRef(0);
+  useEffect(() => {
+    if (mode !== "video" || playerRef.current) return;
+    const player = new Player(
+      () => docRef.current!,
+      (id) => mediaRef.current[id],
+      () => {
+        drawVideoRef.current();
+        const now = performance.now();
+        // The timeline and time read-out update about 20 times a second while playing.
+        if (!player.playing || now - lastTick.current > 50) {
+          lastTick.current = now;
+          setPlayTime(player.time);
+          setPlaying(player.playing);
+        }
+      },
+    );
+    playerRef.current = player;
+  }, [mode]);
+  useEffect(() => () => playerRef.current?.dispose(), []);
 
   // The brand logo is an image asset like any other, so layers and saved projects can use it.
   useEffect(() => {
@@ -383,6 +486,19 @@ export default function App() {
         }
         return;
       }
+      if (mode === "video" && !mod) {
+        if (e.key === " ") {
+          e.preventDefault();
+          return togglePlay();
+        }
+        if (e.key.toLowerCase() === "s") return splitAtPlayhead();
+        if ((e.key === "Delete" || e.key === "Backspace") && selectedClip && !live.length) return removeClip();
+        if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !live.length) {
+          e.preventDefault();
+          const step = e.shiftKey ? 1000 : 1000 / 30;
+          return seekTo((playerRef.current?.time ?? 0) + (e.key === "ArrowLeft" ? -step : step));
+        }
+      }
       if (mod && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -425,6 +541,10 @@ export default function App() {
     return <div className="loading">{error ?? "Đang tải SGM Studio…"}</div>;
   }
 
+  /** Topmost layer under a canvas point; in video mode only layers showing right now count. */
+  const hitAt = (x: number, y: number) =>
+    mode === "video" ? studio.hitTestAt(x, y, playerRef.current?.time ?? 0) : studio.hitTest(x, y);
+
   const toDoc = (e: React.PointerEvent) => {
     const r = canvasRef.current!.getBoundingClientRect();
     return { x: (e.clientX - r.left) / viewScale, y: (e.clientY - r.top) / viewScale };
@@ -439,7 +559,7 @@ export default function App() {
       return;
     }
     const p = toDoc(e);
-    const id = studio.hitTest(p.x, p.y) ?? null;
+    const id = hitAt(p.x, p.y) ?? null;
     if (e.shiftKey && id) return toggleSelected(id);
     // Clicking a layer that is already selected keeps the whole selection, so it drags together.
     const ids = id ? (live.includes(id) ? live : withGroup(id)) : [];
@@ -639,7 +759,7 @@ export default function App() {
   const onDoubleClick = (e: React.MouseEvent) => {
     if (crop || brush) return;
     const r = canvasRef.current!.getBoundingClientRect();
-    const id = studio.hitTest((e.clientX - r.left) / viewScale, (e.clientY - r.top) / viewScale);
+    const id = hitAt((e.clientX - r.left) / viewScale, (e.clientY - r.top) / viewScale);
     const hit = doc.layers.find((l) => l.id === id);
     if (hit?.type === "text" && !hit.locked) {
       setSelection([hit.id]);
@@ -751,7 +871,165 @@ export default function App() {
   };
 
   const add = (l: Layer) => {
+    if (mode === "video" && !l.time) {
+      const total = timelineMs(doc);
+      const t = Math.round(playerRef.current?.time ?? 0);
+      if (total > 0) {
+        const start = t >= total - 500 ? 0 : t;
+        l = { ...l, time: { start_ms: start, end_ms: Math.min(total, start + 3000) } };
+      }
+    }
     if (run({ op: "add_layer", layer: l })) setSelected(l.id);
+  };
+
+  // ---- Video mode -------------------------------------------------------------------------
+
+  /** `count` ids like `doan-3` that no clip or layer uses yet. */
+  const freeIds = (prefix: string, count: number) => {
+    const used = new Set([...doc.layers.map((l) => l.id), ...(doc.clips ?? []).map((c) => c.id)]);
+    const out: string[] = [];
+    for (let n = 1; out.length < count; n++) if (!used.has(`${prefix}-${n}`)) out.push(`${prefix}-${n}`);
+    return out;
+  };
+
+  const switchMode = (m: Mode) => {
+    if (m === mode) return;
+    playerRef.current?.pause();
+    studios.current[mode] = studio;
+    let next = studios.current[m];
+    if (!next) {
+      next = new Studio(m === "video" ? NEW_VIDEO : sampleDoc);
+      studios.current[m] = next;
+    }
+    // Pictures live in each side's renderer; bring over the ones only the other side has.
+    for (const id of studio.assetIds()) {
+      if (next.assetSize(id).length) continue;
+      const png = studio.assetPng(id);
+      if (png) next.addPngAsset(id, png);
+    }
+    setSelection([]);
+    setSelectedClip(null);
+    setCrop(null);
+    setBrush(null);
+    setCollage(null);
+    setEditing(null);
+    setExportOpen(false);
+    setTool(m === "video" ? "media" : "templates");
+    setZoom(1);
+    overlayCache.current = null;
+    setMode(m);
+    setStudio(next);
+    setVersion((v) => v + 1);
+  };
+
+  const seekTo = (t: number) => {
+    setEditing(null);
+    playerRef.current?.seek(Math.round(t));
+  };
+  const togglePlay = () => {
+    const p = playerRef.current;
+    if (!p) return;
+    setEditing(null);
+    if (p.playing) p.pause();
+    else p.play();
+  };
+
+  /** Puts these videos at the end of the main track. */
+  const appendClips = (items: VideoMedia[]) => {
+    const usable = items.filter((m) => m.duration_ms >= 100);
+    if (!usable.length) return;
+    const ids = freeIds("doan", usable.length);
+    run({
+      op: "batch",
+      label: "Thêm video",
+      commands: usable.map((m, i) => ({ op: "add_clip", clip: { id: ids[i], asset: m.id, in_ms: 0, out_ms: m.duration_ms } }) as Command),
+    });
+  };
+
+  const addVideos = async () => {
+    const files = await pickFiles("video/*", true);
+    if (!files.length) return;
+    setBusy("Đang đọc video…");
+    try {
+      const have = new Set(Object.keys(mediaRef.current));
+      const added: VideoMedia[] = [];
+      for (const f of files) {
+        let n = have.size + 1;
+        while (have.has(`video-${n}`)) n++;
+        have.add(`video-${n}`);
+        added.push(await loadVideo(f, `video-${n}`));
+      }
+      const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
+      mediaRef.current = next;
+      setMedia(next);
+      appendClips(added);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const splitAtPlayhead = () => {
+    const t = Math.round(playerRef.current?.time ?? 0);
+    const at = clipAt(doc, t);
+    if (!at) return;
+    const clip = doc.clips![at.index];
+    const len = clip.out_ms - clip.in_ms;
+    if (t - at.start < 100 || at.start + len - t < 100) {
+      setNotice("Đưa vạch xem vào giữa một đoạn rồi bấm Tách");
+      return;
+    }
+    run({ op: "split_clip", id: clip.id, at_ms: t, new_id: freeIds("doan", 1)[0] });
+  };
+
+  const removeClip = () => {
+    if (!selectedClip) return;
+    if (run({ op: "remove_clip", id: selectedClip })) setSelectedClip(null);
+  };
+
+  const exportVideoFile = async () => {
+    playerRef.current?.pause();
+    exportCancel.current = false;
+    setVideoExport(0);
+    const s = studio;
+    const d = doc;
+    let lastKey = "";
+    let last: ImageData | null = null;
+    let shown = 0;
+    try {
+      const res = await exportVideo({
+        doc: d,
+        media: (id) => mediaRef.current[id],
+        overlay: (t) => {
+          const ids = s.layersAt(t);
+          if (!ids.length) return null;
+          const key = ids.join(",");
+          if (key !== lastKey) {
+            last = new ImageData(new Uint8ClampedArray(s.renderOverlayRgba(1, t, undefined)), d.width, d.height);
+            lastKey = key;
+          }
+          return last;
+        },
+        onProgress: (p) => {
+          if (p - shown >= 0.01 || p === 1) {
+            shown = p;
+            setVideoExport(p);
+          }
+        },
+        cancelled: () => exportCancel.current,
+      });
+      const where = await saveBytes(res.bytes, "video.mp4", "mp4");
+      if (where) {
+        const extra = res.soundSkipped ? " Máy này chưa mã hóa được âm thanh nên video không có tiếng." : "";
+        setNotice(`Đã xuất video: ${where}.${extra}`);
+      }
+    } catch (e) {
+      if (exportCancel.current) setNotice("Đã hủy xuất video");
+      else setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setVideoExport(null);
+    }
   };
   const center = (w: number, h: number): Frame => ({
     x: Math.round((doc.width - w) / 2),
@@ -768,7 +1046,8 @@ export default function App() {
       type: "text",
       text: style ? style.label : label,
       font_size: size,
-      color: brand.dark,
+      // Over video, plain text starts white so it shows on most footage.
+      color: mode === "video" ? "#FFFFFF" : brand.dark,
       weight: kind === "body" ? "regular" : "extra_bold",
       align: "center",
       font: fontFor(brand, size),
@@ -779,7 +1058,11 @@ export default function App() {
       id: studio.nextId("text"),
       name: style ? style.label : label,
       frame: center(kind === "body" ? 600 : 820, Math.round(size * 1.4)),
-      ...(style?.shadow ? { shadow: style.shadow } : {}),
+      ...(style?.shadow
+        ? { shadow: style.shadow }
+        : mode === "video"
+          ? { shadow: { color: "#00000099", x: 0, y: 4, blur: 10 } }
+          : {}),
       ...content,
     });
   };
@@ -1021,8 +1304,10 @@ export default function App() {
     if (i >= 0 && i < doc.layers.length) run({ op: "move_layer", id: layer.id, index: i });
   };
 
+  const nowMs = playerRef.current?.time ?? playTime;
+  const showsNow = (l: Layer) => mode !== "video" || !l.time || (nowMs >= l.time.start_ms && nowMs < l.time.end_ms);
   const selBoxes = doc.layers
-    .filter((l) => live.includes(l.id))
+    .filter((l) => live.includes(l.id) && showsNow(l))
     .map((l) => {
       const moving = drag?.ids.includes(l.id);
       return {
@@ -1070,16 +1355,18 @@ export default function App() {
 
   return (
     <SwatchContext.Provider value={brandColors(brand)}>
-      <div className={`app ${tool ? "drawer-open" : ""} ${rightOpen ? "right-open" : ""}`}>
+      <div className={`app ${tool ? "drawer-open" : ""} ${rightOpen ? "right-open" : ""} ${mode === "video" ? "video-mode" : ""}`}>
         <header className="topbar">
           <div className="brand">
             <span className="logo">Σ</span>
             <span className="brand-name">SGM Studio</span>
           </div>
           <div className="modes">
-            <button className="mode active">Cọ</button>
-            <button className="mode" disabled title="Dựng video, sắp có">
-              Cuộn
+            <button className={`mode ${mode === "image" ? "active" : ""}`} onClick={() => switchMode("image")}>
+              Hình
+            </button>
+            <button className={`mode ${mode === "video" ? "active" : ""}`} onClick={() => switchMode("video")}>
+              Video
             </button>
           </div>
           <span className="spacer" />
@@ -1103,10 +1390,16 @@ export default function App() {
               <Redo2 size={18} />
             </button>
           </div>
-          <button className="ghost" onClick={openProject}>
+          <button
+            className="ghost"
+            onClick={mode === "video" ? () => setNotice("Lưu và mở dự án video sắp có. Bây giờ anh xuất ra MP4 được.") : openProject}
+          >
             <FolderOpen size={16} /> Mở
           </button>
-          <button className="ghost" onClick={saveProject}>
+          <button
+            className="ghost"
+            onClick={mode === "video" ? () => setNotice("Lưu và mở dự án video sắp có. Bây giờ anh xuất ra MP4 được.") : saveProject}
+          >
             <Save size={16} /> Lưu
           </button>
           <button className="primary" onClick={() => setExportOpen(!exportOpen)}>
@@ -1115,7 +1408,7 @@ export default function App() {
         </header>
 
         <nav className="rail">
-          {TOOLS.map((t) => (
+          {(mode === "video" ? VIDEO_TOOLS : TOOLS).map((t) => (
             <button key={t.id} className={tool === t.id ? "active" : ""} onClick={() => pickTool(t.id)}>
               <t.icon size={22} strokeWidth={1.75} />
               <span>{t.label}</span>
@@ -1128,6 +1421,26 @@ export default function App() {
             <button className="drawer-close icon" title="Đóng" onClick={() => setTool(null)}>
               <X size={16} />
             </button>
+            {tool === "media" && (
+              <>
+                <h3>Video</h3>
+                <button className="primary wide" onClick={addVideos} disabled={!!busy}>
+                  <Plus size={16} /> Thêm video
+                </button>
+                <p className="hint">
+                  Video nằm ngay trên máy, không gửi đi đâu. Chọn nhiều tệp một lần thì chúng nối vào nhau theo thứ tự chọn. Bấm
+                  vào một video dưới đây để thêm lần nữa vào cuối.
+                </p>
+                <div className="photo-grid">
+                  {Object.values(media).map((m) => (
+                    <button key={m.id} className="photo video-thumb" title={m.name} onClick={() => appendClips([m])}>
+                      {m.thumb && <img src={m.thumb} alt="" />}
+                      <span>{formatTime(m.duration_ms)}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             {tool === "templates" && (
               <TemplatePanel
                 brand={brand}
@@ -1461,6 +1774,33 @@ export default function App() {
           </button>
         </div>
 
+        {mode === "video" && (
+          <Timeline
+            doc={doc}
+            media={media}
+            time={playTime}
+            playing={playing}
+            selectedClip={selectedClip}
+            selectedLayers={live}
+            onSeek={seekTo}
+            onPlayPause={togglePlay}
+            onSelectClip={(id) => {
+              setSelectedClip(id);
+              setSelection([]);
+            }}
+            onSelectLayer={(id) => {
+              setSelectedClip(null);
+              setSelected(id);
+            }}
+            onAddVideo={addVideos}
+            onSplit={splitAtPlayhead}
+            onDelete={removeClip}
+            run={run}
+            runMerging={runMerging}
+            endMerge={endMerge}
+          />
+        )}
+
         {rightOpen && (
           <aside className="panel right">
             {crop ? (
@@ -1490,6 +1830,16 @@ export default function App() {
                 )}
                 onChange={setBrush}
                 onDone={() => setBrush(null)}
+              />
+            ) : exportOpen && mode === "video" ? (
+              <VideoExportPanel
+                width={doc.width}
+                height={doc.height}
+                durationMs={timelineMs(doc)}
+                progress={videoExport}
+                onExport={exportVideoFile}
+                onCancel={() => (exportCancel.current = true)}
+                onClose={() => setExportOpen(false)}
               />
             ) : exportOpen ? (
               <ExportPanel width={doc.width} height={doc.height} busy={!!busy} onExport={exportDesign} onClose={() => setExportOpen(false)} />
@@ -1524,12 +1874,26 @@ export default function App() {
                 endMerge={endMerge}
               />
             ) : (
+              mode === "video" ? (
+                <VideoPanel
+                  doc={doc}
+                  clip={(doc.clips ?? []).find((c) => c.id === selectedClip) ?? null}
+                  media={media}
+                  onVolume={(v) => selectedClip && runMerging({ op: "update_clip", id: selectedClip, volume: v }, `volume:${selectedClip}`)}
+                  onEnd={endMerge}
+                  onRemove={removeClip}
+                  onSplit={splitAtPlayhead}
+                  onBackground={(c) => run({ op: "set_canvas", background: c })}
+                  onSize={(w, h) => resizeCanvas(w, h, true)}
+                />
+              ) : (
               <>
                 <h3>Khung</h3>
                 <p className="hint">Chưa chọn layer nào. Bấm vào một thứ trên khung để sửa nó.</p>
                 <ColorField label="Màu nền" value={doc.background} onChange={(c) => run({ op: "set_canvas", background: c })} />
                 <CanvasSize key={`${doc.width}x${doc.height}`} width={doc.width} height={doc.height} onResize={resizeCanvas} />
               </>
+              )
             )}
           </aside>
         )}
@@ -1575,4 +1939,120 @@ function stylePreview(st: (typeof TEXT_STYLES)[number]): React.CSSProperties {
       ...(st.shadow ? [`${st.shadow.x / 3}px ${st.shadow.y / 3}px ${st.shadow.blur / 2}px ${st.shadow.color}`] : []),
     ].join(", ") || undefined,
   };
+}
+
+/** Right panel in video mode when no layer is selected: the clip, or the frame. */
+function VideoPanel({
+  doc,
+  clip,
+  media,
+  onVolume,
+  onEnd,
+  onRemove,
+  onSplit,
+  onBackground,
+  onSize,
+}: {
+  doc: SgmDocument;
+  clip: Clip | null;
+  media: Record<string, VideoMedia>;
+  onVolume: (v: number) => void;
+  onEnd: () => void;
+  onRemove: () => void;
+  onSplit: () => void;
+  onBackground: (c: string) => void;
+  onSize: (w: number, h: number) => void;
+}) {
+  if (clip) {
+    const m = media[clip.asset];
+    return (
+      <>
+        <h3>Đoạn video</h3>
+        <p className="hint">
+          {m?.name ?? "Thiếu tệp gốc, hãy thêm lại video này"}. Dài {formatTime(clip.out_ms - clip.in_ms)}, lấy từ{" "}
+          {formatTime(clip.in_ms)} đến {formatTime(clip.out_ms)} của tệp gốc.
+        </p>
+        <Slider
+          label="Âm lượng"
+          value={Math.round((clip.volume ?? 1) * 100)}
+          min={0}
+          max={200}
+          unit="%"
+          onChange={(v) => onVolume(v / 100)}
+          onEnd={onEnd}
+        />
+        <div className="row">
+          <button onClick={onSplit}>
+            <Scissors size={14} /> Tách tại vạch xem
+          </button>
+          <button className="danger" onClick={onRemove}>
+            <Trash size={14} /> Xóa đoạn
+          </button>
+        </div>
+        <p className="hint">Kéo hai mép đoạn trên dòng thời gian để cắt đầu, cắt đuôi. Kéo cả đoạn để đổi thứ tự.</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <h3>Khung video</h3>
+      <p className="hint">Bấm một đoạn trên dòng thời gian để chỉnh đoạn đó, hoặc bấm vào chữ, sticker trên khung để sửa.</p>
+      <div className="preset-list">
+        {VIDEO_SIZES.map((p) => (
+          <button key={p.label} className={doc.width === p.w && doc.height === p.h ? "active" : ""} onClick={() => onSize(p.w, p.h)}>
+            <b>{p.label}</b> {p.w}×{p.h}
+            <small>{p.note}</small>
+          </button>
+        ))}
+      </div>
+      <ColorField label="Màu nền (hiện ở hai bên khi video không vừa khung)" value={doc.background} onChange={onBackground} />
+      <p className="hint">Dài {formatTime(timelineMs(doc))}.</p>
+    </>
+  );
+}
+
+/** Right panel when exporting a video. */
+function VideoExportPanel({
+  width,
+  height,
+  durationMs,
+  progress,
+  onExport,
+  onCancel,
+  onClose,
+}: {
+  width: number;
+  height: number;
+  durationMs: number;
+  progress: number | null;
+  onExport: () => void;
+  onCancel: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      <div className="panel-head">
+        <h3>Xuất video</h3>
+        <button className="icon" title="Đóng" onClick={onClose} disabled={progress !== null}>
+          <X size={16} />
+        </button>
+      </div>
+      <p className="hint">
+        MP4, {width}×{height}, 30 hình mỗi giây, dài {formatTime(durationMs)}. Máy tự xử lý, không gửi video đi đâu.
+      </p>
+      {progress === null ? (
+        <button className="primary wide" onClick={onExport} disabled={!durationMs}>
+          <Download size={16} /> Xuất video MP4
+        </button>
+      ) : (
+        <>
+          <div className="progress">
+            <div style={{ width: `${Math.round(progress * 100)}%` }} />
+          </div>
+          <p className="hint">Đang xuất {Math.round(progress * 100)}%. Video dài thì chờ lâu hơn một chút.</p>
+          <button onClick={onCancel}>Hủy</button>
+        </>
+      )}
+    </>
+  );
 }

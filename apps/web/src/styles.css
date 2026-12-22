@@ -350,3 +350,82 @@ button.wide { width: 100%; padding: 10px; }
 .curve-grid line { stroke: rgb(0 0 0 / 0.08); }
 .curve-diagonal { stroke: rgb(0 0 0 / 0.18); stroke-dasharray: 4 4; }
 .curve-point { fill: white; stroke-width: 2; cursor: grab; }
+
+/* ---------- Video mode ---------- */
+.app.video-mode {
+  grid-template-rows: 56px 1fr 248px;
+  grid-template-areas: "top top top top" "rail drawer stage right" "rail drawer timeline right";
+}
+.app.video-mode .zoom-bar { margin-bottom: 14px; }
+.timeline {
+  grid-area: timeline; background: var(--panel); border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; min-width: 0; user-select: none;
+}
+.tl-bar { display: flex; align-items: center; gap: 4px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.tl-bar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
+.tl-bar button.play { background: var(--grad); color: white; border-radius: 50%; }
+.tl-bar button.play:hover:not(:disabled) { background: var(--grad); filter: brightness(1.08); }
+.tl-time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); min-width: 120px; margin-left: 6px; }
+.tl-time b { color: var(--ink); font-weight: 600; }
+.tl-scroll { flex: 1; overflow: auto; position: relative; padding: 0 16px 8px; }
+.tl-inner { position: relative; min-height: 100%; }
+.tl-ruler {
+  height: 26px; position: sticky; top: 0; z-index: 2; background: var(--panel); cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.tl-ruler .tick {
+  position: absolute; top: 4px; font-size: 10px; color: var(--muted); padding-left: 4px;
+  border-left: 1px solid #d4d4d8; height: 18px; line-height: 18px;
+}
+.tl-row { position: relative; height: 30px; margin-top: 6px; }
+.tl-row.main { height: 58px; margin-top: 8px; }
+.tl-clip {
+  position: absolute; top: 0; bottom: 0; border-radius: 8px; overflow: hidden; cursor: grab;
+  background-color: #27272a; background-size: auto 100%; background-repeat: repeat-x;
+  box-shadow: inset 0 0 0 2px #00000022;
+}
+.tl-clip.active { box-shadow: inset 0 0 0 3px var(--sel), 0 0 0 2px #fff; }
+.tl-clip.dragging { opacity: 0.85; z-index: 3; cursor: grabbing; box-shadow: 0 8px 20px rgb(0 0 0 / 0.3); }
+.tl-clip-label {
+  position: absolute; left: 6px; bottom: 4px; font-size: 10px; font-weight: 600; color: white;
+  background: rgb(0 0 0 / 0.55); padding: 1px 6px; border-radius: 6px; pointer-events: none;
+}
+.tl-edge { position: absolute; top: 0; bottom: 0; width: 10px; cursor: ew-resize; }
+.tl-edge.left { left: 0; }
+.tl-edge.right { right: 0; }
+.tl-clip.active .tl-edge, .tl-layer.active .tl-edge { background: var(--sel); }
+.tl-clip.active .tl-edge.left { border-radius: 8px 0 0 8px; }
+.tl-clip.active .tl-edge.right { border-radius: 0 8px 8px 0; }
+.tl-layer {
+  position: absolute; top: 2px; bottom: 2px; border-radius: 7px; cursor: grab; overflow: hidden;
+  background: #fde7ef; border: 1px solid #f9a8d4; display: flex; align-items: center;
+}
+.tl-layer.kind-image { background: #e0f2fe; border-color: #7dd3fc; }
+.tl-layer.kind-shape { background: #dcfce7; border-color: #86efac; }
+.tl-layer.kind-vector { background: #ede9fe; border-color: #c4b5fd; }
+.tl-layer.always { opacity: 0.55; border-style: dashed; }
+.tl-layer.active { opacity: 1; box-shadow: 0 0 0 2px var(--sel); }
+.tl-layer.active .tl-edge.left { border-radius: 6px 0 0 6px; }
+.tl-layer.active .tl-edge.right { border-radius: 0 6px 6px 0; }
+.tl-layer-label { font-size: 11px; padding: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.tl-layer-label b { font-weight: 700; margin-right: 4px; }
+.tl-playhead {
+  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #f43f5e; z-index: 4;
+  pointer-events: none;
+}
+.tl-playhead::before {
+  content: ""; position: absolute; top: 0; left: -6px; width: 14px; height: 14px; border-radius: 3px 3px 7px 7px;
+  background: #f43f5e;
+}
+.tl-empty {
+  position: absolute; inset: 0; width: 100%; border: 2px dashed var(--line); border-radius: 10px; background: transparent;
+  display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted);
+}
+.tl-empty:hover { border-color: var(--sel); color: var(--sel); }
+.video-thumb { position: relative; background: #18181b; }
+.video-thumb span {
+  position: absolute; right: 6px; bottom: 6px; font-size: 11px; color: white; background: rgb(0 0 0 / 0.6);
+  padding: 1px 6px; border-radius: 6px;
+}
+.progress { height: 8px; border-radius: 4px; background: var(--bg); overflow: hidden; }
+.progress > div { height: 100%; background: var(--grad); transition: width 0.2s; }

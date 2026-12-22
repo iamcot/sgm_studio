@@ -153,11 +153,29 @@ impl Renderer {
 
     /// Renders the document at `scale` (1.0 = canvas size in pixels).
     pub fn render(&mut self, doc: &Document, scale: f32) -> Result<Pixmap, RenderError> {
+        self.render_frame(doc, scale, None, false)
+    }
+
+    /// One moment `t` of a video: only layers whose time covers `t` are drawn. With
+    /// `transparent` the background is left clear, so the layers can go over a video frame.
+    pub fn render_frame(
+        &mut self,
+        doc: &Document,
+        scale: f32,
+        t: Option<u64>,
+        transparent: bool,
+    ) -> Result<Pixmap, RenderError> {
         let w = ((doc.width as f32) * scale).round().max(1.0) as u32;
         let h = ((doc.height as f32) * scale).round().max(1.0) as u32;
         let mut canvas = Pixmap::new(w, h).ok_or(RenderError::TooLarge(w, h))?;
-        canvas.fill(sk_color(doc.background));
-        for layer in doc.layers.iter().filter(|l| l.visible && l.opacity > 0.0) {
+        if !transparent {
+            canvas.fill(sk_color(doc.background));
+        }
+        for layer in doc
+            .layers
+            .iter()
+            .filter(|l| l.visible && l.opacity > 0.0 && l.shows_at(t))
+        {
             self.draw_layer(&mut canvas, layer, scale);
         }
         Ok(canvas)
@@ -172,6 +190,18 @@ impl Renderer {
     /// Straight (not premultiplied) RGBA bytes, the layout an HTML canvas `ImageData` wants.
     pub fn render_rgba(&mut self, doc: &Document, scale: f32) -> Result<Vec<u8>, RenderError> {
         let pixmap = self.render(doc, scale)?;
+        Ok(demultiply(&pixmap))
+    }
+
+    /// `render_frame` as straight RGBA bytes.
+    pub fn render_frame_rgba(
+        &mut self,
+        doc: &Document,
+        scale: f32,
+        t: Option<u64>,
+        transparent: bool,
+    ) -> Result<Vec<u8>, RenderError> {
+        let pixmap = self.render_frame(doc, scale, t, transparent)?;
         Ok(demultiply(&pixmap))
     }
 

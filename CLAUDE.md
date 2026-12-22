@@ -22,3 +22,9 @@
 - CI only runs by hand (workflow_dispatch), because the owner found the run mails too noisy. Run
   fmt, clippy, tests and the web scripts locally before pushing; start CI by hand only when a
   build for every OS is needed.
+- The two modes are called **Hình** (image design) and **Video** in the UI and docs, never Cọ/Cuộn.
+  The left-rail shapes tool is "Hình khối".
+- Video mode: the timeline lives in `sgm-core/src/timeline.rs` (clips on one main track, `Layer.time`
+  for when a layer shows). Decoding, preview and MP4 export run in the browser with Mediabunny
+  (`apps/web/src/video.ts`, MPL-2.0, WebCodecs); the core only renders the overlay per moment
+  (`renderOverlayRgba`). Clip ids and layer ids share one namespace.

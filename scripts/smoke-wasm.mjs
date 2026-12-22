@@ -128,3 +128,38 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   g.free();
   console.log("tone curves match the editor");
 }
+
+// Video timeline: clips play one after another, cuts and moves undo, layers show only in their time.
+{
+  const v = new Studio(JSON.stringify({ width: 90, height: 160, background: "#000000", layers: [] }));
+  v.addRgbaAsset("still", 1, 1, new Uint8Array([0, 0, 0, 255]));
+  const clip = (id, out_ms) => JSON.stringify({ op: "add_clip", clip: { id, asset: "still", in_ms: 0, out_ms } });
+  v.apply(clip("clip-1", 4000));
+  v.apply(clip(v.nextClipId("clip"), 3000));
+  assert.equal(v.timelineMs(), 7000);
+  assert.deepEqual([...v.clipAt(5000)], [1, 4000, 1000]);
+  v.apply('{"op":"split_clip","id":"clip-1","at_ms":1500,"new_id":"clip-3"}');
+  const ids = () => JSON.parse(v.documentJson()).clips.map((c) => c.id).join(",");
+  assert.equal(ids(), "clip-1,clip-3,clip-2");
+  assert.equal(v.timelineMs(), 7000);
+  v.apply('{"op":"move_clip","id":"clip-2","index":0}');
+  assert.equal(ids(), "clip-2,clip-1,clip-3");
+  v.undo();
+  v.undo();
+  assert.equal(ids(), "clip-1,clip-2");
+  assert.throws(() => v.apply('{"op":"update_clip","id":"clip-1","out_ms":10}'));
+
+  v.apply(JSON.stringify({ op: "add_layer", layer: { id: "title", frame: { x: 0, y: 0, w: 90, h: 40 }, type: "shape", shape: "rect", fill: "#FFFFFF", time: { start_ms: 2000, end_ms: 3000 } } }));
+  assert.deepEqual(v.layersAt(1000), []);
+  assert.deepEqual(v.layersAt(2500), ["title"]);
+  assert.equal(v.hitTestAt(10, 10, 2500), "title");
+  assert.equal(v.hitTestAt(10, 10, 3000), undefined);
+  const shown = v.renderOverlayRgba(1, 2500);
+  const hidden = v.renderOverlayRgba(1, 1000);
+  assert.deepEqual([...shown.slice(0, 4)], [255, 255, 255, 255]);
+  assert.equal(hidden[3], 0); // see-through, the video shows below
+  v.apply('{"op":"update_layer","id":"title","patch":{"time":null}}');
+  assert.deepEqual(v.layersAt(6000), ["title"]);
+  v.free();
+  console.log("video timeline works");
+}

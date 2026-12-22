@@ -9,11 +9,13 @@ pub mod editor;
 pub mod model;
 pub mod path;
 pub mod resize;
+pub mod timeline;
 
 pub use color::Color;
 pub use command::{apply, Command, LayerPatch};
 pub use editor::Editor;
 pub use model::*;
+pub use timeline::{Clip, ClipAt, TimeRange, MIN_CLIP_MS};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {

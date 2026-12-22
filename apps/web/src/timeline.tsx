@@ -1,0 +1,248 @@
+// The timeline under the preview in Video mode: the main track of clips, a row for each layer
+// showing when it appears, the ruler and the playhead. Every change is a core command, so it
+// can be undone; a whole drag is one undo step.
+import { useEffect, useRef, useState } from "react";
+import { Minus, Pause, Play, Plus, Scissors, Trash, Film } from "lucide-react";
+import type { Command, Layer, SgmDocument } from "./types";
+import { clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
+
+const MIN_MS = 100;
+
+type Drag =
+  | { kind: "clip"; id: string; x0: number; moved: boolean }
+  | { kind: "clip-in" | "clip-out"; id: string; x0: number; in0: number; out0: number; key: string }
+  | { kind: "layer" | "layer-start" | "layer-end"; id: string; x0: number; start0: number; end0: number; key: string }
+  | { kind: "seek" };
+
+const KIND_LABEL: Record<Layer["type"], string> = { text: "Chữ", image: "Ảnh", shape: "Hình", vector: "Sticker" };
+
+export function Timeline({
+  doc,
+  media,
+  time,
+  playing,
+  selectedClip,
+  selectedLayers,
+  onSeek,
+  onPlayPause,
+  onSelectClip,
+  onSelectLayer,
+  onAddVideo,
+  onSplit,
+  onDelete,
+  run,
+  runMerging,
+  endMerge,
+}: {
+  doc: SgmDocument;
+  media: Record<string, VideoMedia>;
+  time: number;
+  playing: boolean;
+  selectedClip: string | null;
+  selectedLayers: string[];
+  onSeek: (t: number) => void;
+  onPlayPause: () => void;
+  onSelectClip: (id: string | null) => void;
+  onSelectLayer: (id: string) => void;
+  onAddVideo: () => void;
+  onSplit: () => void;
+  onDelete: () => void;
+  run: (c: Command) => unknown;
+  runMerging: (c: Command, key: string) => unknown;
+  endMerge: () => void;
+}) {
+  const clips = doc.clips ?? [];
+  const total = timelineMs(doc);
+  const starts = clipStarts(clips);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Pixels per second. Until the user zooms, the whole video fits the visible width.
+  const [pps, setPps] = useState(0);
+  const [userZoom, setUserZoom] = useState(false);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [dx, setDx] = useState(0);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (userZoom || !total || !el) return;
+    const fit = () => setPps(Math.max(8, Math.min(200, (el.clientWidth - 80) / (total / 1000))));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [total, userZoom]);
+  const k = pps || 60;
+  const px = (ms: number) => (ms / 1000) * k;
+  const msAt = (clientX: number) => {
+    const r = scrollRef.current!.getBoundingClientRect();
+    return Math.max(0, ((clientX - r.left + scrollRef.current!.scrollLeft - 16) / k) * 1000);
+  };
+
+  const begin = (d: Drag) => (e: React.PointerEvent) => {
+    e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    setDrag(d);
+    setDx(0);
+    if (d.kind === "seek") onSeek(Math.min(total, msAt(e.clientX)));
+  };
+  const onMove = (e: React.PointerEvent) => {
+    if (!drag) return;
+    if (drag.kind === "seek") return onSeek(Math.min(total, msAt(e.clientX)));
+    const moved = e.clientX - drag.x0;
+    setDx(moved);
+    const dms = Math.round((moved / k) * 1000);
+    if (drag.kind === "clip") {
+      if (Math.abs(moved) > 4 && !drag.moved) setDrag({ ...drag, moved: true });
+    } else if (drag.kind === "clip-in") {
+      const in_ms = Math.min(Math.max(0, drag.in0 + dms), drag.out0 - MIN_MS);
+      runMerging({ op: "update_clip", id: drag.id, in_ms }, drag.key);
+    } else if (drag.kind === "clip-out") {
+      const c = clips.find((x) => x.id === drag.id);
+      const max = media[c?.asset ?? ""]?.duration_ms ?? drag.out0;
+      const out_ms = Math.max(Math.min(max, drag.out0 + dms), drag.in0 + MIN_MS);
+      runMerging({ op: "update_clip", id: drag.id, out_ms }, drag.key);
+    } else if (drag.kind === "layer" || drag.kind === "layer-start" || drag.kind === "layer-end") {
+      let { start0: s, end0: en } = drag;
+      if (drag.kind === "layer") {
+        const shift = Math.max(-s, dms);
+        s += shift;
+        en += shift;
+      } else if (drag.kind === "layer-start") s = Math.min(Math.max(0, s + dms), en - MIN_MS);
+      else en = Math.max(s + MIN_MS, en + dms);
+      runMerging({ op: "update_layer", id: drag.id, patch: { time: { start_ms: s, end_ms: en } } }, drag.key);
+    }
+  };
+  const onUp = () => {
+    if (drag?.kind === "clip" && drag.moved) {
+      // Drop the clip where its middle landed.
+      const i = clips.findIndex((c) => c.id === drag.id);
+      const c = clips[i];
+      const mid = starts[i] + (dx / k) * 1000 + (c.out_ms - c.in_ms) / 2;
+      const index = clips.filter((o, j) => j !== i && starts[j] + (o.out_ms - o.in_ms) / 2 < mid).length;
+      if (index !== i) run({ op: "move_clip", id: c.id, index });
+    } else if (drag && drag.kind !== "seek" && drag.kind !== "clip") {
+      endMerge();
+    }
+    setDrag(null);
+    setDx(0);
+  };
+
+  // Ruler ticks: every second, labelled every 1, 2, 5 or 10 s depending on zoom.
+  const every = k > 80 ? 1 : k > 40 ? 2 : k > 16 ? 5 : 10;
+  const ticks: number[] = [];
+  for (let s = 0; s <= Math.ceil(total / 1000) + 1; s += every) ticks.push(s);
+  const width = Math.max(px(total) + 120, 400);
+  const layers = [...doc.layers].reverse();
+
+  return (
+    <div className="timeline" onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+      <div className="tl-bar">
+        <button className="icon play" title={playing ? "Dừng (Space)" : "Phát (Space)"} onClick={onPlayPause} disabled={!total}>
+          {playing ? <Pause size={18} /> : <Play size={18} />}
+        </button>
+        <span className="tl-time">
+          <b>{formatTime(time)}</b> / {formatTime(total)}
+        </span>
+        <span className="sep" />
+        <button className="ghost" onClick={onAddVideo}>
+          <Plus size={16} /> Thêm video
+        </button>
+        <button className="ghost" onClick={onSplit} disabled={!clips.length} title="Tách đoạn tại vị trí đang xem (S)">
+          <Scissors size={16} /> Tách
+        </button>
+        <button className="ghost" onClick={onDelete} disabled={!selectedClip} title="Xóa đoạn đang chọn (Delete)">
+          <Trash size={16} /> Xóa đoạn
+        </button>
+        <span className="spacer" />
+        <button className="icon" title="Thu nhỏ dòng thời gian" onClick={() => (setUserZoom(true), setPps(Math.max(8, k / 1.5)))}>
+          <Minus size={16} />
+        </button>
+        <button className="icon" title="Phóng to dòng thời gian" onClick={() => (setUserZoom(true), setPps(Math.min(400, k * 1.5)))}>
+          <Plus size={16} />
+        </button>
+      </div>
+      <div className="tl-scroll" ref={scrollRef}>
+        <div className="tl-inner" style={{ width }}>
+          <div className="tl-ruler" onPointerDown={begin({ kind: "seek" })}>
+            {ticks.map((s) => (
+              <span key={s} className="tick" style={{ left: px(s * 1000) }}>
+                {s % 60 === 0 && s ? `${s / 60}p` : `${s % 60}s`}
+              </span>
+            ))}
+          </div>
+          <div className="tl-row main" onPointerDown={begin({ kind: "seek" })}>
+            {!clips.length && (
+              <button className="tl-empty" onPointerDown={(e) => e.stopPropagation()} onClick={onAddVideo}>
+                <Film size={16} /> Thêm video để bắt đầu
+              </button>
+            )}
+            {clips.map((c, i) => {
+              const m = media[c.asset];
+              const dragging = drag?.kind === "clip" && drag.id === c.id && drag.moved;
+              return (
+                <div
+                  key={c.id}
+                  className={`tl-clip ${selectedClip === c.id ? "active" : ""} ${dragging ? "dragging" : ""}`}
+                  style={{
+                    left: px(starts[i]),
+                    width: Math.max(4, px(c.out_ms - c.in_ms)),
+                    backgroundImage: m?.thumb ? `url(${m.thumb})` : undefined,
+                    transform: dragging ? `translateX(${dx}px)` : undefined,
+                  }}
+                  title={m?.name}
+                  onPointerDown={(e) => {
+                    onSelectClip(c.id);
+                    begin({ kind: "clip", id: c.id, x0: e.clientX, moved: false })(e);
+                  }}
+                >
+                  <span className="tl-clip-label">
+                    {m ? "" : "Thiếu tệp · "}
+                    {formatTime(c.out_ms - c.in_ms)}
+                  </span>
+                  <span
+                    className="tl-edge left"
+                    onPointerDown={(e) => {
+                      onSelectClip(c.id);
+                      begin({ kind: "clip-in", id: c.id, x0: e.clientX, in0: c.in_ms, out0: c.out_ms, key: `trim:${c.id}:${Date.now()}` })(e);
+                    }}
+                  />
+                  <span
+                    className="tl-edge right"
+                    onPointerDown={(e) => {
+                      onSelectClip(c.id);
+                      begin({ kind: "clip-out", id: c.id, x0: e.clientX, in0: c.in_ms, out0: c.out_ms, key: `trim:${c.id}:${Date.now()}` })(e);
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          {layers.map((l) => {
+            const s = l.time?.start_ms ?? 0;
+            const en = l.time?.end_ms ?? Math.max(total, 1000);
+            const name = l.name || (l.type === "text" ? l.text.split("\n")[0] : l.id);
+            const grab = (kind: "layer" | "layer-start" | "layer-end") => (e: React.PointerEvent) => {
+              onSelectLayer(l.id);
+              begin({ kind, id: l.id, x0: e.clientX, start0: s, end0: en, key: `time:${l.id}:${Date.now()}` })(e);
+            };
+            return (
+              <div key={l.id} className="tl-row" onPointerDown={begin({ kind: "seek" })}>
+                <div
+                  className={`tl-layer kind-${l.type} ${selectedLayers.includes(l.id) ? "active" : ""} ${l.time ? "" : "always"}`}
+                  style={{ left: px(s), width: Math.max(6, px(en - s)) }}
+                  onPointerDown={grab("layer")}
+                  title={l.time ? `${formatTime(s)} đến ${formatTime(en)}` : "Hiện suốt video"}
+                >
+                  <span className="tl-layer-label">
+                    <b>{KIND_LABEL[l.type]}</b> {name}
+                  </span>
+                  <span className="tl-edge left" onPointerDown={grab("layer-start")} />
+                  <span className="tl-edge right" onPointerDown={grab("layer-end")} />
+                </div>
+              </div>
+            );
+          })}
+          <div className="tl-playhead" style={{ left: px(time) }} />
+        </div>
+      </div>
+    </div>
+  );
+}

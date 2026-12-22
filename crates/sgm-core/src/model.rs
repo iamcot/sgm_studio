@@ -19,6 +19,9 @@ pub struct Document {
     pub background: Color,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub duration_ms: u64,
+    /// The main video track, played in order. Empty for a still design.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clips: Vec<crate::Clip>,
     /// Bottom to top: the last layer is drawn on top.
     #[serde(default)]
     pub layers: Vec<Layer>,
@@ -40,6 +43,7 @@ impl Document {
             height,
             background: Color::WHITE,
             duration_ms: 0,
+            clips: Vec::new(),
             layers: Vec::new(),
         }
     }
@@ -72,10 +76,15 @@ impl Document {
 
     /// Topmost visible layer whose frame contains the point (rotation is ignored for now).
     pub fn hit_test(&self, x: f32, y: f32) -> Option<&Layer> {
+        self.hit_test_at(x, y, None)
+    }
+
+    /// Like `hit_test`, but at a moment of the video: layers outside their time are skipped.
+    pub fn hit_test_at(&self, x: f32, y: f32, t: Option<u64>) -> Option<&Layer> {
         self.layers
             .iter()
             .rev()
-            .find(|l| l.visible && l.frame.contains(x, y))
+            .find(|l| l.visible && l.shows_at(t) && l.frame.contains(x, y))
     }
 
     pub fn validate(&self) -> Result<(), crate::CoreError> {
@@ -95,6 +104,12 @@ impl Document {
                 return Err(crate::CoreError::DuplicateLayerId(layer.id.clone()));
             }
             layer.validate()?;
+        }
+        for clip in &self.clips {
+            if !seen.insert(clip.id.as_str()) {
+                return Err(Invalid(format!("id {:?} is used twice", clip.id)));
+            }
+            clip.validate()?;
         }
         Ok(())
     }
@@ -146,6 +161,9 @@ pub struct Layer {
     /// Layers with the same non-empty group id are selected and moved together.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub group: String,
+    /// In a video, when the layer shows. `None` shows it the whole time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<crate::TimeRange>,
     #[serde(flatten)]
     pub content: Content,
 }
@@ -195,7 +213,16 @@ impl Layer {
             flip_y: false,
             shadow: None,
             group: String::new(),
+            time: None,
             content,
+        }
+    }
+
+    /// Whether the layer shows at moment `t` of a video (`None` = not a video, always).
+    pub fn shows_at(&self, t: Option<u64>) -> bool {
+        match (t, self.time) {
+            (Some(t), Some(range)) => range.contains(t),
+            _ => true,
         }
     }
 
@@ -204,6 +231,11 @@ impl Layer {
         let bad = |what: &str| Err(Invalid(format!("layer {:?}: {what}", self.id)));
         if self.id.trim().is_empty() {
             return Err(Invalid("layer id must not be empty".into()));
+        }
+        if let Some(t) = self.time {
+            if t.end_ms <= t.start_ms {
+                return bad("time end_ms must be after start_ms");
+            }
         }
         let f = self.frame;
         if ![f.x, f.y, f.w, f.h, self.rotation, self.opacity]

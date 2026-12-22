@@ -1,7 +1,7 @@
 # SGM Studio
 
 App thiết kế ảnh và dựng video có AI, chạy trên **Windows, macOS** và một **bản web nhẹ**.
-Một app, hai chế độ: **Cọ** (thiết kế ảnh) và **Cuộn** (dựng video, chưa làm).
+Một app, hai chế độ: **Hình** (thiết kế ảnh) và **Video** (dựng video ngắn, bản đầu).
 
 Ý tưởng cốt lõi: AI là "người dùng thứ hai". Mọi thay đổi trên thiết kế, dù do người bấm
 hay do AI, đều là một **lệnh JSON** đi qua cùng một hệ lệnh, nên mọi thứ AI làm đều xem lại,
@@ -21,7 +21,9 @@ sửa tay và undo được.
 
 Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
 
-## Trạng thái (21/12/2026)
+![Chế độ Video: dòng thời gian, đoạn đã tách, chữ hiện từ giây 2,7](docs/images/video.png)
+
+## Trạng thái (22/12/2026)
 
 - [x] Lõi tài liệu (`sgm-core`): mô hình layer chữ, hình, ảnh; hệ lệnh `add/remove/update/move/set_canvas/batch`; undo, redo; test ngẫu nhiên xác nhận undo luôn trả về đúng trạng thái cũ.
 - [x] Bộ vẽ (`sgm-render`): tiny-skia + cosmic-text, font Be Vietnam Pro đóng gói sẵn, dấu tiếng Việt chuẩn, xoay, độ mờ, bo góc, viền.
@@ -45,8 +47,10 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Đường cong màu (Curves) cho ảnh: kênh chung và từng kênh đỏ, lục, lam; kéo điểm để uốn, 5 kiểu có sẵn; cả lần kéo là một bước undo.
 - [x] Thêm 3 phông chữ có đủ dấu tiếng Việt: Nunito, Playfair Display, Dancing Script (giấy phép SIL OFL).
 - [x] Giao diện mới: dải công cụ bên trái mở từng ngăn, khung ở giữa, cột chỉnh chi tiết bên phải; kéo góc đổi cỡ, nút xoay, sửa chữ ngay trên khung, thanh nổi trên layer, bảng Layer kéo đổi thứ tự, phóng to thu nhỏ. Biểu tượng từ Lucide (giấy phép ISC).
-- [ ] Chế độ Cuộn (video) là việc tiếp theo; mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
-- [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
+- [x] Chế độ **Video** (bản đầu): thêm nhiều video nối nhau, khung dọc 9:16, vuông hoặc ngang; dòng thời gian có ảnh xem trước, kéo mép để cắt đầu đuôi, kéo để đổi thứ tự, tách đoạn tại đầu phát (phím S), chỉnh âm lượng từng đoạn. Chữ, ảnh, sticker, hình khối đặt lên video và chọn được giây bắt đầu, kết thúc. Xuất MP4 có tiếng, ngay trên máy. Mọi thao tác undo được. Đọc và ghi video bằng thư viện Mediabunny (giấy phép MPL-2.0).
+- [ ] Video tiếp theo: lưu và mở dự án video, chuyển cảnh, hiệu ứng chữ chạy, nhạc nền riêng, phụ đề tự động.
+- [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
+- [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
 ## Cấu trúc
 
@@ -132,14 +136,16 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
 
 ## Thử gì trong bản này
 
+Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước 1 đến 22 ở chế độ Hình, các bước sau ở chế độ Video.
+
 1. Mở app là có sẵn banner "Siêu sale 12.12". Dải công cụ tối bên trái mở từng ngăn: **Mẫu**, **Chữ**, **Ảnh**,
-   **Sticker**, **Hình**, **Ghép ảnh**, **Thương hiệu**, **Layer**, **Lệnh AI**. Bấm lại hoặc bấm X để đóng ngăn.
+   **Sticker**, **Hình khối**, **Ghép ảnh**, **Thương hiệu**, **Layer**, **Lệnh AI**. Bấm lại hoặc bấm X để đóng ngăn.
 2. Bấm vào chữ hoặc hình để chọn, kéo để di chuyển. Kéo các nút ở góc để đổi cỡ (ảnh giữ đúng tỉ lệ), kéo nút
    tròn bên dưới để xoay (tự bắt vào 0°, 45°, 90°…, giữ Shift để xoay từng 15°). Thanh nhỏ nổi phía trên layer có
    Nhân đôi (Ctrl+D), Đưa lên, Đưa xuống, Khóa, Xóa. Cột phải để chỉnh chi tiết: màu, cỡ chữ, phông, độ mờ…
 3. Nhấp đúp vào một chữ để sửa ngay trên khung, bấm ra ngoài là xong, Esc để hủy. Ctrl + con lăn chuột,
    hoặc các nút ở góc dưới bên phải, để phóng to thu nhỏ; Ctrl+0 để vừa khung.
-4. Ngăn **Chữ**: thêm tiêu đề, tiêu đề phụ, đoạn chữ, hoặc bấm một kiểu chữ có sẵn. Ngăn **Hình**: chữ nhật,
+4. Ngăn **Chữ**: thêm tiêu đề, tiêu đề phụ, đoạn chữ, hoặc bấm một kiểu chữ có sẵn. Ngăn **Hình khối**: chữ nhật,
    bo góc, tròn, đường kẻ. Ngăn **Ảnh**: tải ảnh từ máy.
 5. Ngăn **Layer**: kéo để đổi thứ tự, bấm ổ khóa để khóa, bấm con mắt để ẩn hiện.
 6. Ngăn **Lệnh AI** có sẵn đoạn JSON giống lệnh AI sẽ gửi. Bấm **Áp dụng**: banner đổi thành "Sale cuối năm",
@@ -175,6 +181,17 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
     bấm **Thay ảnh** để đặt ảnh sản phẩm của mình. Ctrl+Z để quay lại thiết kế cũ.
 22. Chọn một ảnh, ở cột phải kéo xuống **Đường cong màu**: bấm **Tương phản** hay **Phim cũ**, hoặc bấm lên
     đường để thêm điểm rồi kéo. Chọn **Đỏ**, **Lục**, **Lam** để chỉnh riêng từng màu. Nhấp đúp vào điểm để bỏ.
+23. Bấm **Video** ở trên cùng, rồi **Thêm video**, chọn hai ba video ngắn (MP4 hoặc WebM) cùng lúc: chúng nối
+    nhau trên dòng thời gian bên dưới. Bấm nút phát hoặc phím cách để xem; bấm lên thước để nhảy tới giây đó,
+    phím ← → đi từng khung hình (giữ Shift để đi từng giây).
+24. Kéo mép trái hoặc phải của một đoạn để cắt bớt, kéo cả đoạn sang chỗ khác để đổi thứ tự. Đưa đầu phát tới
+    giữa một đoạn, bấm **Tách** (phím S) để cắt làm đôi; chọn một đoạn rồi **Xóa đoạn** (phím Delete). Ctrl+Z để quay lại.
+25. Mở ngăn **Chữ**, thêm tiêu đề: chữ hiện 3 giây kể từ chỗ đầu phát. Dưới các đoạn video có thanh của chữ đó,
+    kéo hai mép để đổi lúc hiện và lúc tắt. Sticker, ảnh, hình khối cũng làm được như vậy.
+26. Bấm một đoạn: cột phải có **Âm lượng** (0 đến 200%). Bấm ra chỗ trống: chọn khung Dọc 9:16, Vuông 1:1,
+    Ngang 16:9 và màu nền.
+27. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+    máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
 
@@ -186,7 +203,15 @@ Giới hạn đã biết:
 - Kéo thanh màu trên ảnh rất lớn (trên 12 MP) có thể hơi giật.
 - Khi đang sửa mép, chưa xem được ảnh gốc mờ bên dưới để biết chỗ nào khôi phục được.
 - Mỗi nét cọ lưu một bản ảnh mới trong bộ nhớ, sửa rất nhiều nét trên ảnh lớn sẽ tốn RAM (lưu file chỉ giữ bản đang dùng).
-- Chưa có chế độ Cuộn (video), AI sinh bố cục, MCP server.
+- Chưa lưu và mở được dự án video: nút Lưu và Mở ở chế độ Video chỉ báo "sắp có". Đổi qua lại Hình và Video thì
+  mỗi bên giữ nguyên việc đang làm.
+- Video luôn được đặt vừa trong khung (thừa thì có viền màu nền), chưa phóng to cho kín khung hay kéo vị trí.
+- Video xuất ra 30 khung một giây, H.264 nếu trình duyệt hay máy hỗ trợ. Tiếng là AAC trên Windows và macOS;
+  một số bản Chromium trên Linux không có AAC nên tiếng là Opus.
+- Video chạy bằng tính năng có sẵn của trình duyệt (WebCodecs): cần Chrome, Edge hoặc Safari mới; Firefox cũ chưa chạy.
+- Video đã thử trên Chromium. App desktop Windows dùng WebView2 (Chromium) nên chạy như bản web; app desktop macOS
+  dùng WebView của Safari, máy macOS đời cũ có thể xuất được hình nhưng không có tiếng (app sẽ báo).
+- Chưa có AI sinh bố cục, MCP server.
 - Logo Σ là bản tạm, ráp bằng hình khối.
 - Bộ nhận diện lưu trên từng máy (bản web lưu trong trình duyệt), chưa đồng bộ giữa các máy.
 - Chưa thêm được phông chữ riêng của shop, chỉ chọn trong 4 phông có sẵn.
@@ -204,3 +229,13 @@ Một lệnh, hoặc một mảng lệnh (áp dụng và undo như một bước
 ```
 
 Lệnh lỗi không làm thay đổi gì: cả mảng lệnh bị hủy, tài liệu giữ nguyên.
+
+Video dùng cùng hệ lệnh: `add_clip`, `remove_clip`, `update_clip` (cắt đầu đuôi, âm lượng), `move_clip`,
+`split_clip`, `set_duration`; mỗi layer có thêm `time` (`start_ms`, `end_ms`) để chọn lúc hiện.
+
+```json
+[
+  { "op": "split_clip", "id": "clip-1", "at_ms": 2000, "new_id": "clip-3" },
+  { "op": "update_layer", "id": "title", "patch": { "time": { "start_ms": 2000, "end_ms": 5000 } } }
+]
+```

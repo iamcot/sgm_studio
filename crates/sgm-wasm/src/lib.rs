@@ -138,6 +138,74 @@ impl Studio {
         result.map_err(js_err)
     }
 
+    /// The layers showing at moment `t_ms` of the video, on a clear background, as straight
+    /// RGBA. The app draws the video frame first and these on top.
+    #[wasm_bindgen(js_name = renderOverlayRgba)]
+    pub fn render_overlay_rgba(
+        &mut self,
+        scale: f32,
+        t_ms: f64,
+        hide: Option<String>,
+    ) -> Result<Vec<u8>, JsError> {
+        let t = Some(t_ms.max(0.0) as u64);
+        let doc = self.editor.document();
+        let result = match hide {
+            Some(id) => {
+                let mut doc = doc.clone();
+                if let Some(l) = doc.layers.iter_mut().find(|l| l.id == id) {
+                    l.visible = false;
+                }
+                self.renderer.render_frame_rgba(&doc, scale, t, true)
+            }
+            None => self.renderer.render_frame_rgba(doc, scale, t, true),
+        };
+        result.map_err(js_err)
+    }
+
+    /// Ids of the layers showing at `t_ms`, bottom to top. The app redraws the overlay only
+    /// when this list (or the document) changes.
+    #[wasm_bindgen(js_name = layersAt)]
+    pub fn layers_at(&self, t_ms: f64) -> Vec<String> {
+        let t = Some(t_ms.max(0.0) as u64);
+        self.editor
+            .document()
+            .layers
+            .iter()
+            .filter(|l| l.visible && l.shows_at(t))
+            .map(|l| l.id.clone())
+            .collect()
+    }
+
+    /// Like `hitTest`, skipping layers that do not show at `t_ms`.
+    #[wasm_bindgen(js_name = hitTestAt)]
+    pub fn hit_test_at(&self, x: f32, y: f32, t_ms: f64) -> Option<String> {
+        self.editor
+            .document()
+            .hit_test_at(x, y, Some(t_ms.max(0.0) as u64))
+            .map(|l| l.id.clone())
+    }
+
+    /// Length of the video in milliseconds.
+    #[wasm_bindgen(js_name = timelineMs)]
+    pub fn timeline_ms(&self) -> f64 {
+        self.editor.document().timeline_ms() as f64
+    }
+
+    /// `[clip index, clip start on the timeline, moment in the source]` at `t_ms`, or empty.
+    #[wasm_bindgen(js_name = clipAt)]
+    pub fn clip_at(&self, t_ms: f64) -> Vec<f64> {
+        match self.editor.document().clip_at(t_ms.max(0.0) as u64) {
+            Some(c) => vec![c.index as f64, c.start_ms as f64, c.source_ms as f64],
+            None => Vec::new(),
+        }
+    }
+
+    /// An unused id for a new clip, such as `clip-2`.
+    #[wasm_bindgen(js_name = nextClipId)]
+    pub fn next_clip_id(&self, prefix: &str) -> String {
+        self.editor.document().next_clip_id(prefix)
+    }
+
     #[wasm_bindgen(js_name = renderPng)]
     pub fn render_png(&mut self, scale: f32) -> Result<Vec<u8>, JsError> {
         self.renderer
