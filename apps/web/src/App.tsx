@@ -297,6 +297,14 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // The app's look, kept between visits.
+  const [theme, setTheme] = useState<ThemeId>(() => (localStorage.getItem("sgm-theme") as ThemeId) || "co-ban");
+  const [themeOpen, setThemeOpen] = useState(false);
+  useEffect(() => {
+    if (theme === "co-ban") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+    localStorage.setItem("sgm-theme", theme);
+  }, [theme]);
   // Set to stop a running search for the person in a clip.
   const followCancel = useRef(false);
   // The voice-over being recorded, if any.
@@ -358,7 +366,8 @@ export default function App() {
     if (!doc || !stageRef.current) return;
     const fit = () => {
       const r = stageRef.current!.getBoundingClientRect();
-      setFitScale(Math.min((r.width - 96) / doc.width, (r.height - 96) / doc.height, 1));
+      // A stage squeezed to nothing keeps a small scale rather than 0.
+      setFitScale(Math.max(0.05, Math.min((r.width - 96) / doc.width, (r.height - 96) / doc.height, 1)));
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -368,7 +377,7 @@ export default function App() {
 
   // Render with the Rust renderer: the same pixels the PNG export produces.
   useEffect(() => {
-    if (!studio || !canvasRef.current || mode === "video") return;
+    if (!studio || !canvasRef.current || mode === "video" || !(viewScale > 0)) return;
     const dpr = window.devicePixelRatio || 1;
     const scale = viewScale * dpr;
     try {
@@ -397,7 +406,7 @@ export default function App() {
   drawVideoRef.current = () => {
     const canvas = canvasRef.current;
     const player = playerRef.current;
-    if (mode !== "video" || !studio || !doc || !canvas || !player) return;
+    if (mode !== "video" || !studio || !doc || !canvas || !player || !(viewScale > 0)) return;
     const dpr = window.devicePixelRatio || 1;
     const scale = viewScale * dpr;
     const w = Math.max(1, Math.round(doc.width * scale));
@@ -2071,6 +2080,31 @@ export default function App() {
               <Redo2 size={18} />
             </button>
           </div>
+          <div className="theme-pick" style={{ position: "relative" }}>
+            <button className={`ghost ${themeOpen ? "active" : ""}`} onClick={() => setThemeOpen((v) => !v)} title="Đổi giao diện">
+              <Palette size={16} /> Giao diện
+            </button>
+            {themeOpen && (
+              <div className="theme-menu">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    className={theme === t.id ? "active" : ""}
+                    onClick={() => {
+                      setTheme(t.id);
+                      setThemeOpen(false);
+                    }}
+                  >
+                    <span className="theme-swatch" style={{ background: t.swatch }} />
+                    <span>
+                      <b>{t.name}</b>
+                      <small>{t.note}</small>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <button
             className="ghost"
             onClick={openProject}
@@ -2847,6 +2881,15 @@ function AnimPanel({
     </div>
   );
 }
+
+type ThemeId = "co-ban" | "dem" | "kem" | "pop";
+/** The app's looks, shown in the Giao diện menu. */
+const THEMES: { id: ThemeId; name: string; note: string; swatch: string }[] = [
+  { id: "dem", name: "Đêm", note: "Tối như phòng dựng phim, thiết kế nổi bật ở giữa", swatch: "linear-gradient(135deg, #0b0c10 45%, #7c3aed 70%, #f97316)" },
+  { id: "kem", name: "Kem", note: "Sáng ấm như giấy, chữ kiểu tạp chí, nhẹ mắt", swatch: "linear-gradient(135deg, #f4eee5 55%, #d9482b)" },
+  { id: "pop", name: "Pop", note: "Màu rực, viền đậm, bóng cứng, trẻ trung", swatch: "linear-gradient(135deg, #c6ff3d 45%, #ff3d8b 46%, #7b5cff)" },
+  { id: "co-ban", name: "Như cũ", note: "Giao diện đang dùng", swatch: "linear-gradient(135deg, #eeeef3 55%, #f43f5e 56%, #8b5cf6)" },
+];
 
 /** Seconds since `since`, ticking while it shows. */
 function RecordClock({ since }: { since: number }) {

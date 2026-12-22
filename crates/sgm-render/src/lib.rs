@@ -50,6 +50,8 @@ pub enum RenderError {
     Encode(String),
     #[error("output size {0}x{1} is too large")]
     TooLarge(u32, u32),
+    #[error("scale {0} must be a number above 0")]
+    BadScale(f32),
 }
 
 pub struct Renderer {
@@ -165,6 +167,10 @@ impl Renderer {
         t: Option<u64>,
         transparent: bool,
     ) -> Result<Pixmap, RenderError> {
+        // A window squeezed to nothing asks for scale 0; drawing text at size 0 would panic.
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err(RenderError::BadScale(scale));
+        }
         let w = ((doc.width as f32) * scale).round().max(1.0) as u32;
         let h = ((doc.height as f32) * scale).round().max(1.0) as u32;
         let mut canvas = Pixmap::new(w, h).ok_or(RenderError::TooLarge(w, h))?;
@@ -1114,6 +1120,20 @@ mod tests {
         let mut d = Document::new(200, 100);
         d.layers.push(layer);
         d
+    }
+
+    #[test]
+    fn zero_scale_is_an_error_not_a_panic() {
+        let doc: Document = Document::from_json(
+            r##"{"width":200,"height":100,"background":"#000000","layers":[
+              {"id":"t","frame":{"x":0,"y":0,"w":200,"h":100},"type":"text","text":"Xin chào","font_size":30,"color":"#FFFFFF"}]}"##,
+        )
+        .unwrap();
+        let mut r = Renderer::new();
+        for bad in [0.0, -1.0, f32::NAN] {
+            assert!(matches!(r.render(&doc, bad), Err(RenderError::BadScale(_))));
+        }
+        assert!(r.render(&doc, 0.5).is_ok());
     }
 
     #[test]

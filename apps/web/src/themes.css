@@ -1,0 +1,156 @@
+/* The app's three looks. Each sets the theme tokens of styles.css, and a few rules give it its
+   own character. The original look is what applies with no data-theme. */
+
+input, select, textarea { background: var(--surface); color: var(--ink); accent-color: var(--accent); }
+
+/* ---------- Đêm: a dark studio, the work glows in the middle ---------- */
+:root[data-theme="dem"] {
+  color-scheme: dark;
+  --bg: #0b0c10;
+  --panel: #14161c;
+  --surface: #1b1e26;
+  --line: #272b36;
+  --line-strong: #3d4352;
+  --ink: #eef0f5;
+  --muted: #8b90a0;
+  --rail: #08090c;
+  --rail-ink: #7d8293;
+  --grad: linear-gradient(135deg, #7c3aed 0%, #db2777 55%, #f97316 100%);
+  --accent: #c084fc;
+  --sel: #a78bfa;
+  --sel-soft: #2a2142;
+  --soft: #2a2142;
+  --soft-ink: #d8b4fe;
+  --danger: #fb7185;
+  --toast: #1f2230;
+  --stage-dot: rgb(255 255 255 / 0.05);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px rgb(0 0 0 / 0.45);
+  --canvas-shadow: 0 0 0 1px rgb(255 255 255 / 0.06), 0 30px 90px rgb(124 58 237 / 0.28), 0 10px 30px rgb(0 0 0 / 0.6);
+  --primary-shadow: 0 4px 18px rgb(219 39 119 / 0.45);
+}
+:root[data-theme="dem"] .topbar { background: linear-gradient(180deg, #161922, #12141a); position: relative; }
+:root[data-theme="dem"] .topbar::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--grad); opacity: 0.7;
+}
+:root[data-theme="dem"] .stage {
+  background-image: radial-gradient(circle at 50% 40%, rgb(124 58 237 / 0.12), transparent 60%),
+    radial-gradient(var(--stage-dot) 1px, transparent 1px);
+  background-size: 100% 100%, 18px 18px;
+}
+:root[data-theme="dem"] .rail button.active svg { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.12), 0 6px 22px rgb(219 39 119 / 0.55); }
+:root[data-theme="dem"] .modes { background: #0b0c10; }
+:root[data-theme="dem"] button.active:not(.icon):not(.mode) { background: var(--sel-soft); }
+:root[data-theme="dem"] .tl-layer { background: #3a1730; border-color: #7a2a5c; color: #fbcfe8; }
+:root[data-theme="dem"] .tl-layer.kind-image { background: #10304a; border-color: #1f5f8b; color: #bae6fd; }
+:root[data-theme="dem"] .tl-layer.kind-shape { background: #10351f; border-color: #1f6b3d; color: #bbf7d0; }
+:root[data-theme="dem"] .tl-layer.kind-vector { background: #2a2142; border-color: #5b46a0; color: #ddd6fe; }
+:root[data-theme="dem"] .tl-music { background: #0f2e1d; border-color: #1f6b3d; color: #86efac; }
+:root[data-theme="dem"] .tl-music.voice { background: #2a2142; border-color: #5b46a0; color: #ddd6fe; }
+:root[data-theme="dem"] .tl-caption { background: #3a2a0a; border-color: #8a6416; color: #fde68a; }
+:root[data-theme="dem"] .selection-bar, :root[data-theme="dem"] .caption-row.selected { background: #3a2a0a; }
+:root[data-theme="dem"] .vtpl { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1), 0 8px 24px rgb(0 0 0 / 0.4); }
+:root[data-theme="dem"] .tl-clip.scene { background: repeating-linear-gradient(135deg, #1b1e26 0 10px, #232733 10px 20px); border-color: #3d4352; }
+
+/* ---------- Kem: warm paper, editorial type, soft and calm ---------- */
+:root[data-theme="kem"] {
+  --bg: #f4eee5;
+  --panel: #fffcf7;
+  --surface: #fffcf7;
+  --line: #e8dfd2;
+  --line-strong: #cbbba5;
+  --ink: #2b2118;
+  --muted: #8a7b6b;
+  --rail: #fffcf7;
+  --rail-ink: #8a7b6b;
+  --grad: linear-gradient(135deg, #d9482b 0%, #ee8f4a 100%);
+  --accent: #d9482b;
+  --sel: #d9482b;
+  --sel-soft: #fbe5dc;
+  --soft: #f6e3d6;
+  --soft-ink: #9a3412;
+  --danger: #c2410c;
+  --toast: #2b2118;
+  --radius: 14px;
+  --radius-lg: 18px;
+  --font-display: "Playfair Display", Georgia, serif;
+  --stage-dot: rgb(90 60 30 / 0.08);
+  --shadow: 0 1px 2px rgb(80 50 20 / 0.06), 0 12px 30px rgb(80 50 20 / 0.08);
+  --canvas-shadow: 0 1px 2px rgb(80 50 20 / 0.08), 0 24px 60px rgb(80 50 20 / 0.18);
+  --primary-shadow: 0 6px 16px rgb(217 72 43 / 0.25);
+}
+:root[data-theme="kem"] .rail { border-right: 1px solid var(--line); }
+:root[data-theme="kem"] .rail button:hover { color: var(--ink); background: var(--bg); }
+:root[data-theme="kem"] .rail button.active { color: var(--ink); font-weight: 700; }
+:root[data-theme="kem"] .rail button.active svg { box-shadow: 0 6px 14px rgb(217 72 43 / 0.3); color: white; }
+:root[data-theme="kem"] .brand-name { font-size: 19px; letter-spacing: 0; }
+:root[data-theme="kem"] .drawer h3, :root[data-theme="kem"] .panel h3 { font-size: 20px; font-weight: 700; }
+:root[data-theme="kem"] .row > button, :root[data-theme="kem"] button.primary, :root[data-theme="kem"] button.wide,
+:root[data-theme="kem"] .size-chip { border-radius: 999px; }
+:root[data-theme="kem"] button.active { background: var(--sel-soft); }
+:root[data-theme="kem"] .modes, :root[data-theme="kem"] .modes .mode { border-radius: 999px; }
+:root[data-theme="kem"] .drawer { margin: 12px 0 12px 12px; border-radius: var(--radius-lg); border: 1px solid var(--line); box-shadow: var(--shadow); }
+:root[data-theme="kem"] .panel.right { margin: 12px 12px 12px 0; border-radius: var(--radius-lg); border: 1px solid var(--line); box-shadow: var(--shadow); }
+:root[data-theme="kem"] .logo { border-radius: 50%; }
+:root[data-theme="kem"] .timeline { background: var(--panel); }
+
+/* ---------- Pop: loud colour, thick outlines, hard shadows ---------- */
+:root[data-theme="pop"] {
+  --bg: #fff4c7;
+  --panel: #ffffff;
+  --surface: #ffffff;
+  --line: #111111;
+  --line-strong: #111111;
+  --ink: #111111;
+  --muted: #3f3f46;
+  --rail: #111111;
+  --rail-ink: #ffffff;
+  --grad: linear-gradient(100deg, #ff3d8b 0%, #7b5cff 100%);
+  --accent: #7b5cff;
+  --sel: #7b5cff;
+  --sel-soft: #e9e3ff;
+  --soft: #c6ff3d;
+  --soft-ink: #111111;
+  --danger: #e11d48;
+  --toast: #111111;
+  --radius: 12px;
+  --radius-lg: 14px;
+  --border-w: 2px;
+  --font-display: "Nunito", "Be Vietnam Pro", sans-serif;
+  --stage-dot: rgb(17 17 17 / 0.14);
+  --shadow: 4px 4px 0 #111111;
+  --canvas-shadow: 0 0 0 3px #111111, 10px 10px 0 #111111;
+  --primary-shadow: 3px 3px 0 #111111;
+}
+:root[data-theme="pop"] .topbar { background: #c6ff3d; border-bottom: 3px solid #111; }
+:root[data-theme="pop"] .brand-name { font-size: 18px; font-weight: 800; }
+:root[data-theme="pop"] .logo { border: 2px solid #111; box-shadow: 2px 2px 0 #111; }
+:root[data-theme="pop"] .modes { background: #fff; border: 2px solid #111; }
+:root[data-theme="pop"] .modes .mode.active { background: #111; color: #c6ff3d; box-shadow: none; }
+:root[data-theme="pop"] .size-chip { background: #fff; border: 2px solid #111; font-weight: 700; }
+:root[data-theme="pop"] .drawer { border-right: 3px solid #111; box-shadow: none; }
+:root[data-theme="pop"] .panel.right { border-left: 3px solid #111; }
+:root[data-theme="pop"] .drawer h3, :root[data-theme="pop"] .panel h3 { font-size: 20px; font-weight: 800; }
+:root[data-theme="pop"] button:not(.icon):not(.ghost):not(.mode):not(.vtpl):not(.photo):not(.tl-cut) { box-shadow: var(--button-shadow, 2px 2px 0 #111); font-weight: 700; }
+:root[data-theme="pop"] button:not(.icon):not(.ghost):not(.mode):not(.photo):active { transform: translate(2px, 2px); box-shadow: none; }
+:root[data-theme="pop"] button.primary { border: 2px solid #111; }
+:root[data-theme="pop"] button.active:not(.icon):not(.mode) { background: #7b5cff; color: #fff; }
+:root[data-theme="pop"] .rail button.active svg { background: #c6ff3d; color: #111; box-shadow: none; }
+:root[data-theme="pop"] .rail button:hover { background: #2a2a2a; }
+:root[data-theme="pop"] .photo, :root[data-theme="pop"] .style-card, :root[data-theme="pop"] .vtpl,
+:root[data-theme="pop"] .add-text { border: 2px solid #111; box-shadow: 3px 3px 0 #111; }
+:root[data-theme="pop"] .zoom-bar, :root[data-theme="pop"] .context-bar { border: 2px solid #111; }
+:root[data-theme="pop"] .timeline { border-top: 3px solid #111; }
+:root[data-theme="pop"] .tl-clip { box-shadow: inset 0 0 0 2px #111; }
+:root[data-theme="pop"] .tl-layer, :root[data-theme="pop"] .tl-music, :root[data-theme="pop"] .tl-caption { border-width: 2px; border-color: #111; }
+:root[data-theme="pop"] .tl-playhead { background: #ff3d8b; }
+
+/* The theme picker in the top bar. */
+.theme-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; display: grid; gap: 6px; padding: 10px; width: 260px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow);
+}
+.theme-menu button { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px; border-radius: var(--radius); }
+.theme-menu button.active { border-color: var(--sel); box-shadow: 0 0 0 1px var(--sel); }
+.theme-swatch { flex: none; width: 44px; height: 30px; border-radius: 8px; border: 1px solid rgb(0 0 0 / 0.15); }
+.theme-menu b { display: block; font-size: 13px; }
+.theme-menu small { display: block; color: var(--muted); font-size: 11px; }

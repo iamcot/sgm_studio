@@ -61,3 +61,9 @@
 - Video templates: `apps/web/src/videoTemplates.ts`. An empty scene is a clip whose asset is
   `scene-…` with no media yet; `update_clip` with `asset` fills it. scripts/smoke-wasm.mjs applies
   every template through the core.
+- Themes: colours, radii, fonts and shadows are CSS variables in `apps/web/src/styles.css` (`:root`);
+  `apps/web/src/themes.css` overrides them per theme on `:root[data-theme="dem"|"kem"|"pop"]`. The
+  default look has no `data-theme`. The choice is kept in localStorage `sgm-theme`. New colours go in
+  as variables, never hard-coded, so every theme picks them up.
+- The renderer refuses a scale that is not a number above 0 (`RenderError::BadScale`): a squeezed
+  window used to ask for scale 0, which panicked in wasm and left the `Studio` object unusable.

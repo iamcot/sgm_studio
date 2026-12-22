@@ -56,7 +56,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Video đợt 5: mỗi đoạn và ảnh có màu riêng (6 bộ lọc giống chế độ Hình, độ sáng, tương phản, độ rực màu, ấm lạnh), xoay 90°, lật ngang, cắt khung 9:16, 1:1, 4:5, 16:9 và chọn phần giữ lại; thu giọng đọc bằng micro ngay trong app (video phát theo, bản thu đặt đúng chỗ bắt đầu, nằm lớp riêng nếu chồng lên nhạc).
 - [x] Video đợt 6: nút **Theo người trong hình** cắt đoạn theo khung của video và cho khung trượt theo người (hay vật chính) suốt đoạn, dùng luôn model tách nền chạy trên máy; tìm nhịp nhạc của bài (hiện chấm xanh trên dòng nhạc), kéo chữ và phụ đề tự bám vào nhịp, nút **Chữ mỗi 1, 2, 4 nhịp** cho các chữ hiện lần lượt theo nhịp, nút **Khớp chỗ nối video với nhịp**.
 - [x] 4 mẫu video dựng sẵn cho shop (Ra mắt sản phẩm 15 giây, Sale chớp nhoáng 10 giây, Đập hộp 20 giây, Kể chuyện 3 cảnh 12 giây): chọn mẫu, thêm video hay ảnh là chúng lần lượt vào các cảnh trống, chữ, chuyển cảnh, nhịp đã sẵn; bấm cảnh trống để chọn tệp riêng cho cảnh đó.
-- [ ] Tiếp theo: xem lộ trình trong tài liệu plan.
+- [x] 3 giao diện để chọn ở nút **Giao diện** trên thanh trên cùng: **Đêm** (tối, thiết kế phát sáng ở giữa), **Kem** (sáng ấm, chữ kiểu tạp chí, bảng nổi), **Pop** (màu rực, viền đậm, bóng cứng), hoặc **Như cũ**. App nhớ lựa chọn cho lần mở sau.
+- [ ] Tiếp theo: phần AI, bắt đầu bằng ảnh sản phẩm thành video bán hàng dọc có lồng tiếng để đăng lên sàn; xem lộ trình trong tài liệu plan.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
