@@ -52,6 +52,9 @@ export type Crop = { x: number; y: number; w: number; h: number };
 /** Colour adjustments, each from -1 to 1. Missing means 0 (unchanged). */
 export type Adjust = Partial<{ brightness: number; contrast: number; saturation: number; warmth: number }>;
 
+/** Tone curves: [input, output] points from 0 to 1 for all colours, or one colour. */
+export type Curves = Partial<Record<"rgb" | "red" | "green" | "blue", [number, number][]>>;
+
 /** Shape an image is cut to. */
 export type ImageMask = "rect" | "ellipse" | "heart" | "star" | "hexagon";
 
@@ -66,6 +69,7 @@ export type ImageContent = {
   border?: { color: string; width: number };
   /** Sticker-style outline around the opaque pixels (for cut-outs). */
   outline?: { color: string; width: number };
+  curves?: Curves;
 };
 
 /** A vector drawing (stickers): SVG-style paths in a view box, scaled to fit the frame. */

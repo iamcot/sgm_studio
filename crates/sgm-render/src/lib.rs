@@ -468,6 +468,12 @@ impl Renderer {
             ]
             .map(f32::to_bits)
         );
+        let luts = img.curves.luts();
+        let key = match &luts {
+            // The tables say everything the curves do, and hash cheaply into the key.
+            Some(l) => format!("{key}|{:x}", fnv(l.as_flattened())),
+            None => key,
+        };
         if let Some(p) = self.prepared.get(&key) {
             return Some(p.clone());
         }
@@ -486,6 +492,9 @@ impl Renderer {
         };
         if !img.adjust.is_neutral() {
             adjust_colors(&mut out, &img.adjust);
+        }
+        if let Some(l) = &luts {
+            apply_curves(&mut out, l);
         }
         if self.prepared.len() >= 24 {
             self.prepared.clear();
@@ -515,6 +524,30 @@ fn adjust_colors(p: &mut Pixmap, a: &Adjust) {
             rgb.map(|v| ((lum + (v - lum) * saturation).clamp(0.0, 1.0) * 255.0).round() as u8);
         *px = tiny_skia::ColorU8::from_rgba(out[0], out[1], out[2], c.alpha()).premultiply();
     }
+}
+
+/// Tone curves through lookup tables, on straight colour.
+fn apply_curves(p: &mut Pixmap, luts: &[[u8; 256]; 3]) {
+    for px in p.pixels_mut() {
+        let c = px.demultiply();
+        if c.alpha() == 0 {
+            continue;
+        }
+        *px = tiny_skia::ColorU8::from_rgba(
+            luts[0][c.red() as usize],
+            luts[1][c.green() as usize],
+            luts[2][c.blue() as usize],
+            c.alpha(),
+        )
+        .premultiply();
+    }
+}
+
+/// FNV-1a, a small stable hash for cache keys.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ *b as u64).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// Outline of a frame shape filling `r`.
@@ -1146,6 +1179,43 @@ mod tests {
             .collect();
         r.add_rgba_asset("grey", 2, 2, &white).unwrap();
         assert_eq!(px(&mut r, Adjust::default()), (255, 255, 255));
+    }
+
+    #[test]
+    fn curves_change_pixels_and_are_cached_apart() {
+        let mut r = Renderer::new();
+        grey_photo(&mut r);
+        let px = |r: &mut Renderer, curves: sgm_core::Curves| {
+            let p = r
+                .render(
+                    &photo_doc(Image {
+                        curves,
+                        ..Image::new("grey")
+                    }),
+                    1.0,
+                )
+                .unwrap();
+            let c = p.pixel(50, 50).unwrap();
+            (c.red(), c.green(), c.blue())
+        };
+        let lift = sgm_core::Curves {
+            rgb: vec![[0.0, 0.0], [0.5, 0.75], [1.0, 1.0]],
+            ..Default::default()
+        };
+        let light = px(&mut r, lift.clone());
+        assert!(
+            light.0 > 170 && light.0 == light.2,
+            "lighter grey: {light:?}"
+        );
+        let blue = px(
+            &mut r,
+            sgm_core::Curves {
+                blue: vec![[0.0, 0.3], [1.0, 1.0]],
+                ..lift
+            },
+        );
+        assert!(blue.2 > blue.0, "bluer: {blue:?}");
+        assert_eq!(px(&mut r, Default::default()), (128, 128, 128));
     }
 
     #[test]

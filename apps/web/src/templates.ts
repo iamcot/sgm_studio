@@ -95,6 +95,73 @@ function wideRibbon(frame: [number, number, number, number], color: string): Lay
   };
 }
 
+type Box = {
+  radius?: number;
+  stroke?: [string, number];
+  shadow?: Layer["shadow"];
+  rotation?: number;
+  ellipse?: boolean;
+};
+
+/** A rectangle or ellipse with an optional outline and shadow (hard shadows have blur 0). */
+function box(name: string, frame: [number, number, number, number], fill: string, o: Box = {}): Layer {
+  const [x, y, w, h] = frame;
+  return {
+    id: id(o.ellipse ? "ellipse" : "rect"),
+    name,
+    frame: { x, y, w, h },
+    ...(o.rotation ? { rotation: o.rotation } : {}),
+    ...(o.shadow ? { shadow: o.shadow } : {}),
+    type: "shape",
+    shape: o.ellipse ? "ellipse" : "rect",
+    fill,
+    ...(o.radius ? { corner_radius: o.radius } : {}),
+    ...(o.stroke ? { stroke: { color: o.stroke[0], width: o.stroke[1] } } : {}),
+  };
+}
+
+type Ink = { fill?: string; stroke?: [string, number] };
+
+/** Drawn paths in the frame's own pixels (the view box is the frame size). */
+function draw(name: string, frame: [number, number, number, number], paths: [string, Ink][], rotation = 0): Layer {
+  const [x, y, w, h] = frame;
+  return {
+    id: id("draw"),
+    name,
+    frame: { x, y, w, h },
+    ...(rotation ? { rotation } : {}),
+    type: "vector",
+    view_box: [w, h],
+    paths: paths.map(([d, ink]) => ({
+      d,
+      ...(ink.fill ? { fill: ink.fill } : {}),
+      ...(ink.stroke ? { stroke: { color: ink.stroke[0], width: ink.stroke[1] } } : {}),
+    })),
+  };
+}
+
+/** Evenly spaced lines across a w×h box, as one path. */
+function gridPath(w: number, h: number, step: number): string {
+  let d = "";
+  for (let x = step; x < w; x += step) d += `M${x} 0V${h}`;
+  for (let y = step; y < h; y += step) d += `M0 ${y}H${w}`;
+  return d;
+}
+
+/** A small hand-drawn looking circle-ish blob, made of four curves that miss each other a little. */
+function blob(cx: number, cy: number, r: number, wobble = 0.08): string {
+  const k = 0.56 * r;
+  const a = r * (1 + wobble);
+  const b = r * (1 - wobble);
+  return (
+    `M${cx} ${cy - a}` +
+    `C${cx + k} ${cy - a} ${cx + b} ${cy - k} ${cx + b} ${cy}` +
+    `C${cx + b} ${cy + k} ${cx + k} ${cy + a} ${cx} ${cy + a}` +
+    `C${cx - k} ${cy + a} ${cx - a} ${cy + k} ${cx - a} ${cy}` +
+    `C${cx - a} ${cy - k} ${cx - k} ${cy - b} ${cx + 4} ${cy - b}Z`
+  );
+}
+
 /** The product photo, or a grey box to swap for one ("Thay ảnh"). */
 function product(ctx: Ctx, frame: [number, number, number, number]): Layer[] {
   const [x, y, w, h] = frame;
@@ -281,6 +348,305 @@ const BUILDERS: Record<string, { info: TemplateInfo; build: (c: Ctx) => SgmDocum
         sticker("heart", [140, 820, 110, 110], b.primary, -12),
         sticker("heart", [830, 820, 110, 110], b.accent, 12),
         ...logo(c, [440, 840, 200, 120]),
+      ]);
+    },
+  },
+  blueprint: {
+    info: { id: "blueprint", name: "Bản vẽ kỹ thuật", note: "Khoe từng chi tiết sản phẩm, dọc 4:5" },
+    build: (c) => {
+      const b = c.brand;
+      const ink = "#E0F2FE";
+      const line: Ink = { stroke: [ink, 3] };
+      const dot = (x: number, y: number): [string, Ink] => [blob(x, y, 9, 0), { fill: ink }];
+      const label = (n: string, title: string, x: number, y: number, align: "left" | "right"): Layer[] => [
+        text(`Số ${n}`, [x, y, 260, 44], n, 34, b.accent, b.heading, { align, letter_spacing: 0.1 }),
+        text(`Chi tiết ${n}`, [x, y + 44, 260, 90], title, 34, ink, b.body, { align, weight: "bold", line_height: 1.2 }),
+      ];
+      return doc(1080, 1350, "#1E3A8A", [
+        draw("Lưới", [0, 0, 1080, 1350], [[gridPath(1080, 1350, 54), { stroke: ["#FFFFFF1A", 2] }]]),
+        box("Khung bản vẽ", [40, 40, 1000, 1270], "#00000000", { stroke: [ink, 3] }),
+        text("Nhãn", [80, 80, 700, 50], "BẢN VẼ CHI TIẾT · SỐ 01", 30, ink, b.body, {
+          align: "left",
+          weight: "bold",
+          letter_spacing: 0.18,
+        }),
+        text("Tên sản phẩm", [80, 130, 920, 120], "XE ĐỊA HÌNH X1", 104, "#FFFFFF", b.heading, { align: "left" }),
+        ...product(c, [250, 360, 580, 520]),
+        draw(
+          "Đường chỉ dẫn",
+          [0, 0, 1080, 1350],
+          [
+            ["M330 470L220 430H90", line],
+            dot(330, 470),
+            ["M760 520L880 460H990", line],
+            dot(760, 520),
+            ["M440 820L330 970H90", line],
+            dot(440, 820),
+            // Dimension line with arrow heads under the product.
+            ["M250 960H830M250 935V985M830 935V985", line],
+            ["M250 960L280 948V972ZM830 960L800 948V972Z", { fill: ink }],
+          ],
+        ),
+        ...label("01", "Khung nhựa chống va đập", 90, 290, "left"),
+        ...label("02", "Pin sạc USB-C, chạy 40 phút", 730, 320, "right"),
+        ...label("03", "Bánh cao su bám mọi địa hình", 90, 985, "left"),
+        text("Kích thước", [440, 975, 200, 50], "32 cm", 38, ink, b.body, { weight: "bold" }),
+        box("Khung tên", [600, 1110, 400, 160], "#00000000", { stroke: [ink, 3] }),
+        draw("Chia ô", [600, 1110, 400, 160], [["M0 70H400", line]]),
+        text("Tỉ lệ", [620, 1122, 360, 46], "GIÁ BÁN", 28, ink, b.body, { align: "left", weight: "bold", letter_spacing: 0.18 }),
+        text("Giá", [620, 1180, 360, 80], "399.000đ", 64, b.accent, b.heading, { align: "left" }),
+        ...logo(c, [80, 1150, 200, 120]),
+      ]);
+    },
+  },
+  scanner: {
+    info: { id: "scanner", name: "Camera săn deal", note: "Flash deal kiểu màn hình camera, vuông" },
+    build: (c) => {
+      const b = c.brand;
+      const acid = "#A3E635";
+      const corner = (x: number, y: number, sx: number, sy: number) => `M${x} ${y + sy * 70}V${y}H${x + sx * 70}`;
+      return doc(1080, 1080, "#0B0B0C", [
+        draw("Vạch quét", [0, 0, 1080, 1080], [[gridPath(1080, 1080, 6).replace(/M\d+ 0V1080/g, ""), { stroke: ["#FFFFFF08", 2] }]]),
+        draw(
+          "Góc khung hình",
+          [0, 0, 1080, 1080],
+          [[corner(40, 40, 1, 1) + corner(1040, 40, -1, 1) + corner(40, 1040, 1, -1) + corner(1040, 1040, -1, -1), { stroke: ["#FFFFFF", 5] }]],
+        ),
+        box("Chấm ghi hình", [80, 82, 30, 30], "#EF4444", { ellipse: true }),
+        text("Ghi hình", [122, 72, 200, 50], "REC", 38, "#FFFFFF", b.body, { align: "left", weight: "bold", letter_spacing: 0.12 }),
+        text("Giờ", [560, 74, 440, 50], "22.12.2026  20:00:00", 32, "#FFFFFF", b.body, {
+          align: "right",
+          weight: "bold",
+          letter_spacing: 0.08,
+        }),
+        ...product(c, [270, 250, 540, 460]),
+        draw(
+          "Khung nhận diện",
+          [230, 210, 620, 540],
+          [[corner(4, 4, 1, 1) + corner(616, 4, -1, 1) + corner(4, 536, 1, -1) + corner(616, 536, -1, -1), { stroke: [acid, 8] }]],
+        ),
+        box("Nhãn nhận diện", [230, 150, 560, 60], acid),
+        text("Chữ nhận diện", [244, 158, 540, 46], "PHÁT HIỆN: DEAL HỜI 98%", 32, "#0B0B0C", b.body, {
+          align: "left",
+          weight: "bold",
+          letter_spacing: 0.04,
+        }),
+        draw("Tâm ngắm", [870, 560, 140, 140], [
+          [blob(70, 70, 46, 0), { stroke: ["#FFFFFF99", 3] }],
+          ["M70 0V40M70 100V140M0 70H40M100 70H140", { stroke: ["#FFFFFF99", 3] }],
+        ]),
+        text("Tiêu đề", [40, 790, 1000, 150], "GIẢM 50%", 136, "#FFFFFF", b.heading, { letter_spacing: 0.04 }),
+        text("Thời gian", [40, 950, 1000, 60], "CHỈ TRONG 2 GIỜ · SỐ LƯỢNG CÓ HẠN", 34, acid, b.body, {
+          weight: "bold",
+          letter_spacing: 0.12,
+        }),
+      ]);
+    },
+  },
+  doodle: {
+    info: { id: "doodle", name: "Vẽ tay ngây ngô", note: "Nét bút màu cho đồ trẻ em, vuông" },
+    build: (c) => {
+      const ink: Ink = { stroke: ["#1F2937", 6] };
+      return doc(1080, 1080, "#FFF8E7", [
+        draw("Mặt trời cười", [40, 30, 260, 260], [
+          ["M130 8L138 44M222 52L196 80M252 140L216 136M210 226L186 198M48 220L76 196M10 132L46 134M44 46L72 74", {
+            stroke: ["#F59E0B", 8],
+          }],
+          [blob(130, 134, 66, 0.1), { fill: "#FDE047", stroke: ["#1F2937", 5] }],
+          ["M106 122C108 116 114 116 116 122M144 122C146 116 152 116 154 122", ink],
+          ["M104 150C116 170 146 172 158 148", ink],
+        ]),
+        draw("Mây", [760, 70, 280, 150], [
+          ["M40 120C10 118 8 80 40 76C36 40 80 28 104 52C118 18 176 18 186 58C226 48 256 84 232 116C226 124 214 126 200 124Z", {
+            fill: "#BAE6FD",
+            stroke: ["#1F2937", 5],
+          }],
+        ]),
+        text("Dòng 1", [300, 120, 480, 130], "Đồ chơi", 112, "#EF4444", "Nunito", { rotation: -4 }),
+        text("Dòng 2", [250, 240, 600, 130], "cho bé yêu", 104, "#2563EB", "Nunito", { rotation: 3 }),
+        draw("Gạch chân nguệch ngoạc", [300, 368, 500, 50], [
+          ["M10 30C60 8 90 44 140 22C190 0 220 46 270 22C320 0 350 44 400 20C440 6 470 30 490 18", { stroke: ["#22C55E", 9] }],
+        ]),
+        draw("Vệt nền", [200, 430, 680, 520], [[blob(340, 260, 236, 0.12), { fill: "#BBF7D0", stroke: ["#1F2937", 5] }]]),
+        ...product(c, [260, 470, 560, 440]),
+        draw("Ngôi sao giá", [740, 700, 300, 300], [
+          ["M150 12L188 104L284 110L210 172L236 266L150 214L66 268L92 174L16 112L112 104Z", {
+            fill: "#FDE047",
+            stroke: ["#1F2937", 6],
+          }],
+        ], 8),
+        text("Giá", [800, 805, 180, 100], "chỉ\n199k", 44, "#1F2937", "Nunito", { rotation: 8, line_height: 1.0 }),
+        draw("Tim nhỏ", [80, 620, 120, 110], [
+          ["M60 100C24 74 8 56 10 36C12 16 36 8 52 22C56 26 58 30 60 34C62 28 70 16 84 14C104 12 116 30 108 50C100 70 82 84 60 100Z", {
+            stroke: ["#EC4899", 7],
+          }],
+        ], -12),
+        draw("Chấm", [0, 0, 1080, 1080], [
+          [blob(150, 500, 12, 0) + blob(950, 440, 10, 0) + blob(110, 900, 14, 0) + blob(620, 1010, 10, 0), { fill: "#F97316" }],
+        ]),
+        text("Lời nhắn", [140, 960, 600, 90], "Giao nhanh, đổi trả 7 ngày", 52, "#1F2937", "Dancing Script", { rotation: -2 }),
+        ...logo(c, [880, 960, 160, 100]),
+      ]);
+    },
+  },
+  zine: {
+    info: { id: "zine", name: "Cắt dán", note: "Bìa tạp chí cắt dán, dọc 4:5" },
+    build: (c) => {
+      const b = c.brand;
+      const tape = (x: number, y: number, r: number) => box("Băng dính", [x, y, 170, 52], "#FDE68ACC", { rotation: r });
+      return doc(1080, 1350, "#EDE3D1", [
+        draw("Chấm giấy", [0, 0, 1080, 1350], [[gridPath(1080, 1350, 90), { stroke: ["#00000010", 2] }]]),
+        box("Tờ ảnh", [150, 330, 780, 700], "#FFFFFF", {
+          rotation: -3,
+          shadow: { color: "#00000033", x: 0, y: 12, blur: 18 },
+        }),
+        ...product(c, [210, 390, 660, 560]),
+        tape(140, 320, -32),
+        tape(780, 320, 28),
+        tape(800, 990, -24),
+        box("Mảnh đen", [70, 90, 520, 130], "#111111", { rotation: -2 }),
+        text("Chữ đen", [70, 100, 520, 110], "HÀNG MỚI", 96, "#FFFFFF", b.heading, { rotation: -2 }),
+        box("Mảnh đỏ", [480, 190, 520, 130], b.primary, { rotation: 3 }),
+        text("Chữ đỏ", [480, 200, 520, 110], "VỀ RỒI!", 96, "#FFFFFF", b.heading, { rotation: 3 }),
+        text("Chữ tay", [70, 225, 400, 90], "bộ sưu tập", 60, "#111111", "Dancing Script", { rotation: -6 }),
+        box("Con dấu", [790, 870, 210, 210], "#00000000", { ellipse: true, stroke: ["#DC2626", 7], rotation: -14 }),
+        text("Chữ dấu", [800, 920, 190, 110], "NEW\n2026", 46, "#DC2626", b.heading, {
+          rotation: -14,
+          line_height: 1.0,
+          letter_spacing: 0.08,
+        }),
+        draw("Mũi tên tay", [40, 860, 220, 220], [
+          ["M30 190C40 120 90 70 170 50", { stroke: ["#111111", 6] }],
+          ["M140 30L176 48L150 80", { stroke: ["#111111", 6] }],
+        ]),
+        text("Ghi chú tay", [30, 1080, 360, 80], "mẫu hot nhất!", 56, "#111111", "Dancing Script", { rotation: -4 }),
+        box("Giấy note", [600, 1120, 400, 170], "#FEF08A", {
+          rotation: 4,
+          shadow: { color: "#00000026", x: 0, y: 8, blur: 10 },
+        }),
+        text("Chữ note", [620, 1150, 360, 110], "Inbox shop\nđể đặt nhé", 46, "#111111", b.body, {
+          rotation: 4,
+          weight: "bold",
+          line_height: 1.15,
+        }),
+        ...logo(c, [420, 1180, 160, 110]),
+      ]);
+    },
+  },
+  bigtype: {
+    info: { id: "bigtype", name: "Chữ khổng lồ", note: "Sale với chữ tràn khung, story 9:16" },
+    build: (c) => {
+      const b = c.brand;
+      const band = (y: number, r: number) => [
+        box("Băng chữ", [-200, y, 1480, 110], "#111111", { rotation: r }),
+        text("Chữ chạy", [-200, y + 22, 1480, 70], "SALE • SALE • SALE • SALE • SALE", 52, "#FFFFFF", b.heading, {
+          rotation: r,
+          letter_spacing: 0.12,
+        }),
+      ];
+      return doc(1080, 1920, b.primary, [
+        { ...text("Chữ nền", [-60, 300, 1200, 1300], "SA\nLE", 600, "#FFFFFF", b.heading, { line_height: 0.9 }), opacity: 0.14 },
+        ...band(120, -4),
+        ...logo(c, [440, 300, 200, 120]),
+        text("Giảm tới", [40, 440, 1000, 130], "giảm tới", 110, "#FFFFFF", "Dancing Script"),
+        text("Phần trăm", [40, 560, 1000, 330], "50%", 300, "#FFFFFF", b.heading, {
+          line_height: 1.0,
+          shadow: { color: b.dark, x: 16, y: 16, blur: 0 },
+        }),
+        ...product(c, [190, 930, 700, 580]),
+        box("Nút", [190, 1560, 700, 130], "#FFFFFF", { radius: 65, shadow: { color: b.dark, x: 10, y: 10, blur: 0 } }),
+        text("Nút chữ", [190, 1585, 700, 80], "Mua ngay", 64, b.primary, b.heading),
+        ...band(1760, 3),
+      ]);
+    },
+  },
+  signal: {
+    info: { id: "signal", name: "Tín hiệu 90s", note: "Màu rực, hình va nhau, vuông" },
+    build: (c) => {
+      const b = c.brand;
+      const pink = "#FF3EA5";
+      const yellow = "#FFE14D";
+      const green = "#2BD67B";
+      return doc(1080, 1080, "#2B1BD8", [
+        box("Tròn hồng", [600, -180, 640, 640], pink, { ellipse: true }),
+        box("Vuông vàng", [-120, 640, 420, 420], yellow, { rotation: 18 }),
+        draw("Tam giác xanh", [760, 720, 300, 300], [["M150 10L290 280H10Z", { fill: green }]], -12),
+        draw("Ziczac", [60, 60, 420, 120], [["M10 90L70 30L130 90L190 30L250 90L310 30L370 90L410 50", { stroke: ["#FFFFFF", 12] }]]),
+        draw("Chấm", [700, 520, 340, 160], [
+          [
+            Array.from({ length: 18 }, (_, i) => {
+              const x = 20 + (i % 6) * 60;
+              const y = 20 + Math.floor(i / 6) * 60;
+              return `M${x} ${y - 9}L${x + 9} ${y}L${x} ${y + 9}L${x - 9} ${y}Z`;
+            }).join(""),
+            { fill: "#FFFFFF" },
+          ],
+        ]),
+        text("Tiêu đề", [60, 190, 700, 420], "SIÊU\nTIỆC\nSALE", 150, "#FFFFFF", b.heading, {
+          align: "left",
+          line_height: 0.92,
+          rotation: -6,
+          shadow: { color: pink, x: 12, y: 12, blur: 0 },
+        }),
+        ...product(c, [470, 380, 520, 420]),
+        sticker("sale-burst", [80, 690, 300, 300], yellow, -10),
+        text("Giảm", [110, 770, 240, 140], "-50%", 76, "#2B1BD8", b.heading, { rotation: -10 }),
+        box("Nhãn ngày", [690, 880, 300, 100], green, { rotation: 4, shadow: { color: "#000000", x: 8, y: 8, blur: 0 } }),
+        text("Ngày", [690, 896, 300, 70], "12.12", 64, "#111111", b.heading, { rotation: 4 }),
+        ...logo(c, [880, 40, 160, 100]),
+      ]);
+    },
+  },
+  showcase: {
+    info: { id: "showcase", name: "Trưng bày", note: "Bộ sưu tập 4 món, kiểu tạp chí, dọc 4:5" },
+    build: (c) => {
+      const b = c.brand;
+      const cell = (i: number, name: string, price: string): Layer[] => {
+        const x = 80 + (i % 2) * 470;
+        const y = 330 + Math.floor(i / 2) * 470;
+        return [
+          box(`Ô ${i + 1}`, [x, y, 450, 340], "#FFFFFF", { radius: 6, shadow: { color: "#0000001A", x: 0, y: 6, blur: 12 } }),
+          ...product(c, [x + 40, y + 30, 370, 280]),
+          text(`Số ${i + 1}`, [x, y + 356, 110, 40], `No.0${i + 1}`, 26, "#9CA3AF", b.body, { align: "left", weight: "bold", letter_spacing: 0.1 }),
+          text(`Tên ${i + 1}`, [x + 110, y + 352, 230, 46], name, 32, "#1C1917", b.body, { align: "left", weight: "bold" }),
+          text(`Giá ${i + 1}`, [x + 330, y + 352, 120, 46], price, 32, b.primary, b.body, { align: "right", weight: "bold" }),
+        ];
+      };
+      return doc(1080, 1350, "#F5F1EA", [
+        text("Nhãn", [80, 70, 920, 44], "MÙA ĐÔNG 2026 · BỘ SƯU TẬP MỚI", 28, "#78716C", b.body, {
+          align: "left",
+          weight: "bold",
+          letter_spacing: 0.2,
+        }),
+        text("Tiêu đề", [80, 120, 920, 150], "Đồ chơi gỗ", 120, "#1C1917", "Playfair Display", { align: "left", weight: "bold" }),
+        draw("Đường kẻ", [80, 290, 920, 10], [["M0 4H920", { stroke: ["#1C1917", 3] }]]),
+        ...cell(0, "Xe địa hình", "199k"),
+        ...cell(1, "Xe cứu hỏa", "249k"),
+        ...cell(2, "Xe buýt", "179k"),
+        ...cell(3, "Xe cảnh sát", "229k"),
+        ...logo(c, [880, 60, 120, 80]),
+      ]);
+    },
+  },
+  brutal: {
+    info: { id: "brutal", name: "Giá hời viền đậm", note: "Khối màu, viền đen, bóng cứng, vuông" },
+    build: (c) => {
+      const b = c.brand;
+      const hard = { color: "#111111", x: 14, y: 14, blur: 0 };
+      const edge: [string, number] = ["#111111", 6];
+      return doc(1080, 1080, b.accent, [
+        box("Thẻ tiêu đề", [60, 60, 600, 300], "#FFFFFF", { stroke: edge, shadow: hard, radius: 20 }),
+        text("Tiêu đề", [90, 100, 550, 230], "GIÁ HỜI\nCUỐI TUẦN", 78, "#111111", b.heading, { align: "left", line_height: 1.0 }),
+        box("Thẻ giảm", [720, 60, 300, 300], "#A3E635", { ellipse: true, stroke: edge, shadow: hard }),
+        text("Giảm", [720, 140, 300, 140], "-40%", 96, "#111111", b.heading, { rotation: -8 }),
+        box("Thẻ sản phẩm", [60, 420, 640, 560], b.primary, { stroke: edge, shadow: hard, radius: 20 }),
+        ...product(c, [100, 460, 560, 480]),
+        box("Thẻ giá", [760, 420, 260, 300], "#FFFFFF", { stroke: edge, shadow: hard, radius: 20 }),
+        text("Giá cũ", [760, 450, 260, 60], "299k", 48, "#6B7280", b.heading),
+        draw("Gạch giá cũ", [800, 470, 180, 20], [["M0 10H180", { stroke: ["#EF4444", 6] }]]),
+        text("Giá mới", [760, 540, 260, 140], "179k", 96, "#111111", b.heading),
+        box("Nút", [760, 780, 260, 200], "#111111", { radius: 20, shadow: { color: "#FFFFFF", x: 10, y: 10, blur: 0 } }),
+        text("Nút chữ", [760, 820, 260, 130], "MUA\nNGAY", 52, "#FFFFFF", b.heading, { line_height: 1.1 }),
       ]);
     },
   },

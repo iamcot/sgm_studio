@@ -107,3 +107,24 @@ assert.throws(() => Studio.fromProject(new Uint8Array([1, 2, 3])));
 const out = process.argv[2];
 if (out) writeFileSync(out, png);
 console.log(`wasm smoke test passed (${png.length} byte PNG)`);
+
+// Tone curves: the core draws the same curve the editor shows, and refuses bad points.
+{
+  const { curveAt, CURVE_PRESETS } = await import("../apps/web/src/toneCurves.ts");
+  const g = new Studio(JSON.stringify({ width: 4, height: 4, background: "#FFFFFF", layers: [] }));
+  g.addRgbaAsset("grey", 1, 1, new Uint8Array([100, 100, 100, 255]));
+  for (const preset of CURVE_PRESETS) {
+    g.apply(JSON.stringify({ op: "add_layer", layer: { id: "g", frame: { x: 0, y: 0, w: 4, h: 4 }, type: "image", asset: "grey", fit: "fill", curves: preset.curves } }));
+    const px = g.renderRgba(1).slice(0, 3);
+    const all = (ch) => curveAt(preset.curves[ch] ?? [], curveAt(preset.curves.rgb ?? [], 100 / 255));
+    const want = ["red", "green", "blue"].map((ch) => Math.round(all(ch) * 255));
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(px[i] - want[i]) <= 1, `${preset.label}: ${[...px]} vs ${want}`);
+    g.apply('{"op":"remove_layer","id":"g"}');
+  }
+  assert.throws(
+    () => g.apply(JSON.stringify({ op: "add_layer", layer: { id: "b", frame: { x: 0, y: 0, w: 4, h: 4 }, type: "image", asset: "grey", curves: { rgb: [[0.5, 0], [0.4, 1]] } } })),
+    /rise/,
+  );
+  g.free();
+  console.log("tone curves match the editor");
+}

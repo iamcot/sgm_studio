@@ -281,6 +281,9 @@ impl Layer {
                 {
                     return bad("colour adjustments must be between -1 and 1");
                 }
+                if let Err(e) = i.curves.validate() {
+                    return bad(e);
+                }
                 if !(i.corner_radius.is_finite() && i.corner_radius >= 0.0) {
                     return bad("corner_radius must not be negative");
                 }
@@ -448,6 +451,9 @@ pub struct Image {
     /// A sticker-style outline that follows the opaque pixels (for cut-out images).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Stroke>,
+    /// Tone curves, applied after `adjust`.
+    #[serde(default, skip_serializing_if = "Curves::is_neutral")]
+    pub curves: Curves,
 }
 
 impl Image {
@@ -461,7 +467,135 @@ impl Image {
             corner_radius: 0.0,
             border: None,
             outline: None,
+            curves: Curves::default(),
         }
+    }
+}
+
+/// Tone curves: one for all three colours, and one each for red, green and blue.
+///
+/// Each curve is a list of `[input, output]` points from 0 to 1, with inputs rising. An empty
+/// list leaves that channel as it is. The curve runs smoothly through the points (monotone
+/// cubic, so it never overshoots), and is flat before the first point and after the last.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Curves {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rgb: Vec<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub red: Vec<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub green: Vec<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blue: Vec<[f32; 2]>,
+}
+
+/// Most points a curve may have.
+pub const MAX_CURVE_POINTS: usize = 16;
+
+impl Curves {
+    /// True when every curve leaves its channel unchanged.
+    pub fn is_neutral(&self) -> bool {
+        self.channels().iter().all(|c| curve_lut(c).is_none())
+    }
+
+    fn channels(&self) -> [&Vec<[f32; 2]>; 4] {
+        [&self.rgb, &self.red, &self.green, &self.blue]
+    }
+
+    /// Checks the points: finite, from 0 to 1, inputs rising, not too many.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        for c in self.channels() {
+            if c.len() > MAX_CURVE_POINTS {
+                return Err("a curve has at most 16 points");
+            }
+            if !c
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+            {
+                return Err("curve points must be between 0 and 1");
+            }
+            if c.windows(2).any(|w| w[1][0] <= w[0][0]) {
+                return Err("curve point inputs must rise from left to right");
+            }
+        }
+        Ok(())
+    }
+
+    /// One lookup table per colour (red, green, blue), with the all-colours curve folded in.
+    /// `None` when the curves change nothing.
+    pub fn luts(&self) -> Option<[[u8; 256]; 3]> {
+        if self.is_neutral() {
+            return None;
+        }
+        let ident = identity_lut();
+        let rgb = curve_lut(&self.rgb).unwrap_or(ident);
+        let mut out = [ident; 3];
+        for (o, ch) in out.iter_mut().zip([&self.red, &self.green, &self.blue]) {
+            let ch = curve_lut(ch).unwrap_or(ident);
+            for (i, v) in o.iter_mut().enumerate() {
+                *v = ch[rgb[i] as usize];
+            }
+        }
+        Some(out)
+    }
+}
+
+fn identity_lut() -> [u8; 256] {
+    std::array::from_fn(|i| i as u8)
+}
+
+/// A 256-entry table for one curve, or `None` when it is the identity. Uses only + - * /,
+/// so the table is the same on every platform.
+pub fn curve_lut(points: &[[f32; 2]]) -> Option<[u8; 256]> {
+    if points.is_empty() {
+        return None;
+    }
+    let n = points.len();
+    let xs: Vec<f32> = points.iter().map(|p| p[0]).collect();
+    let ys: Vec<f32> = points.iter().map(|p| p[1]).collect();
+    // Fritsch-Carlson tangents: smooth, and never overshoots between points.
+    let mut d = vec![0.0f32; n.saturating_sub(1)];
+    for i in 0..n.saturating_sub(1) {
+        d[i] = (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]);
+    }
+    let mut m = vec![0.0f32; n];
+    if n >= 2 {
+        m[0] = d[0];
+        m[n - 1] = d[n - 2];
+        for i in 1..n - 1 {
+            m[i] = if d[i - 1] * d[i] <= 0.0 {
+                0.0
+            } else {
+                // Weighted harmonic mean of the slopes on each side.
+                let (h0, h1) = (xs[i] - xs[i - 1], xs[i + 1] - xs[i]);
+                let (w1, w2) = (2.0 * h1 + h0, h1 + 2.0 * h0);
+                (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+            };
+        }
+    }
+    let lut: [u8; 256] = std::array::from_fn(|i| {
+        let x = i as f32 / 255.0;
+        let y = if n == 1 || x <= xs[0] {
+            ys[0]
+        } else if x >= xs[n - 1] {
+            ys[n - 1]
+        } else {
+            let k = xs.windows(2).position(|w| x < w[1]).unwrap_or(n - 2);
+            let h = xs[k + 1] - xs[k];
+            let t = (x - xs[k]) / h;
+            let (t2, t3) = (t * t, t * t * t);
+            (2.0 * t3 - 3.0 * t2 + 1.0) * ys[k]
+                + (t3 - 2.0 * t2 + t) * h * m[k]
+                + (-2.0 * t3 + 3.0 * t2) * ys[k + 1]
+                + (t3 - t2) * h * m[k + 1]
+        };
+        (y.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    });
+    if lut == identity_lut() {
+        None
+    } else {
+        Some(lut)
     }
 }
 

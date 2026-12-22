@@ -21,6 +21,7 @@ import { pngUrl, type AssetInfo } from "./assets";
 import { applyRatio, dragBox, finishCrop, startCrop, RATIOS, type CropState, type Handle } from "./crop";
 import { pickFiles, saveBytes } from "./files";
 import { ADJUSTMENTS, FILTERS, cleanAdjust, sameAdjust } from "./filters";
+import { CURVE_PRESETS, CurvesEditor, cleanCurves, sameCurves } from "./curves";
 import { collageFrames, layoutFor, LAYOUTS, type CollageLayout } from "./collage";
 import { STICKERS } from "./stickers";
 import { alignFrames, bounds, distribute, snapMove, type AlignMode } from "./align";
@@ -300,6 +301,7 @@ export function ImageProperties({
     if (next.mask === "rect") delete next.mask;
     if (!next.border) delete next.border;
     if (!next.outline) delete next.outline;
+    if (!next.curves) delete next.curves;
     return next;
   };
   const setAdjust = (key: keyof Adjust, v: number) =>
@@ -379,6 +381,24 @@ export function ImageProperties({
           onEnd={endMerge}
         />
       ))}
+
+      <h3>Đường cong màu</h3>
+      <div className="row">
+        {CURVE_PRESETS.map((cp) => (
+          <button
+            key={cp.label}
+            className={sameCurves(content.curves, cp.curves) ? "active" : ""}
+            onClick={() => patch({ content: withContent({ curves: cleanCurves(cp.curves) }) })}
+          >
+            {cp.label}
+          </button>
+        ))}
+      </div>
+      <CurvesEditor
+        curves={content.curves}
+        onChange={(c, key) => patchMerging({ content: withContent({ curves: c }) }, `${key}:${layer.id}`)}
+        onEnd={endMerge}
+      />
 
       <h3>Khung</h3>
       <div className="row">

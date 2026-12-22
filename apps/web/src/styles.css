@@ -339,3 +339,14 @@ button.wide { width: 100%; padding: 10px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
 .topbar .brand { width: auto; padding-left: 21px; margin-right: 6px; }
 .style-card { font-family: "Be Vietnam Pro", sans-serif; }
+
+/* Tone curves */
+.curves { display: flex; flex-direction: column; gap: 6px; }
+.curve-tabs { display: flex; gap: 4px; }
+.curve-tabs button { flex: 1; padding: 4px 6px; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.curve-tabs .dot { width: 8px; height: 8px; border-radius: 50%; }
+.curve-box { width: 100%; aspect-ratio: 1; touch-action: none; cursor: crosshair; user-select: none; }
+.curve-bg { fill: var(--bg); rx: 6px; }
+.curve-grid line { stroke: rgb(0 0 0 / 0.08); }
+.curve-diagonal { stroke: rgb(0 0 0 / 0.18); stroke-dasharray: 4 4; }
+.curve-point { fill: white; stroke-width: 2; cursor: grab; }

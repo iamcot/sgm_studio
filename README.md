@@ -17,7 +17,7 @@ sửa tay và undo được.
 
 ![Chữ viền, bóng đổ, chữ cong](docs/images/text-effects.png)
 
-![8 mẫu theo dịp](docs/images/templates.png)
+![16 mẫu: 8 mẫu theo dịp và 8 mẫu theo phong cách mới](docs/images/templates.png)
 
 Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
 
@@ -41,10 +41,11 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Cỡ khung có sẵn (vuông, dọc 4:5, story 9:16, ngang, ảnh bìa, A4) và cỡ tự nhập; đổi cỡ có co giãn nội dung cho vừa.
 - [x] Xuất PNG, JPG, PDF (để in), gấp đôi độ nét; xuất nhiều cỡ một lần thành một tệp ZIP.
 - [x] Bộ nhận diện: tên shop, 4 màu, phông tiêu đề và nội dung, logo; màu shop hiện sẵn cạnh mọi ô chọn màu.
-- [x] 8 mẫu: Siêu sale, Flash sale, Hàng mới về, Freeship, Tết, 8/3, 20/10, Cảm ơn khách; tự lấy màu, phông, logo của shop.
+- [x] 16 mẫu. 8 mẫu theo dịp: Siêu sale, Flash sale, Hàng mới về, Freeship, Tết, 8/3, 20/10, Cảm ơn khách. 8 mẫu theo phong cách mới: Bản vẽ kỹ thuật, Camera săn deal, Vẽ tay ngây ngô, Cắt dán, Chữ khổng lồ, Tín hiệu 90s, Trưng bày, Giá hời viền đậm. Mẫu tự lấy màu, phông, logo của shop.
+- [x] Đường cong màu (Curves) cho ảnh: kênh chung và từng kênh đỏ, lục, lam; kéo điểm để uốn, 5 kiểu có sẵn; cả lần kéo là một bước undo.
 - [x] Thêm 3 phông chữ có đủ dấu tiếng Việt: Nunito, Playfair Display, Dancing Script (giấy phép SIL OFL).
 - [x] Giao diện mới: dải công cụ bên trái mở từng ngăn, khung ở giữa, cột chỉnh chi tiết bên phải; kéo góc đổi cỡ, nút xoay, sửa chữ ngay trên khung, thanh nổi trên layer, bảng Layer kéo đổi thứ tự, phóng to thu nhỏ. Biểu tượng từ Lucide (giấy phép ISC).
-- [ ] Curves (đường cong màu); thêm mẫu (plan nhắm khoảng 30); rồi sang Cuộn (video).
+- [ ] Chế độ Cuộn (video) là việc tiếp theo; mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 - [ ] Chế độ Cuộn (video), AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 
 ## Cấu trúc
@@ -172,6 +173,8 @@ cargo run --release -p sgm-cli -- remove-bg anh-san-pham.png -o da-tach-nen.png
     ô chọn màu. Bấm **Thêm logo vào thiết kế**.
 21. Mở ngăn **Mẫu**: các mẫu đã mang sẵn màu và logo của shop. Chọn một mẫu, bấm vào chữ để sửa, chọn ảnh rồi
     bấm **Thay ảnh** để đặt ảnh sản phẩm của mình. Ctrl+Z để quay lại thiết kế cũ.
+22. Chọn một ảnh, ở cột phải kéo xuống **Đường cong màu**: bấm **Tương phản** hay **Phim cũ**, hoặc bấm lên
+    đường để thêm điểm rồi kéo. Chọn **Đỏ**, **Lục**, **Lam** để chỉnh riêng từng màu. Nhấp đúp vào điểm để bỏ.
 
 Giới hạn đã biết:
 
