@@ -43,3 +43,8 @@
   worker, loaded only when the button is pressed. The ONNX runtime files are bundled (wasmPaths),
   never fetched from a CDN; the model downloads from Hugging Face, which the desktop CSP allows
   in connect-src. `autoCaptions.ts` turns chunks into lines (tested by scripts/test-captions.mjs).
+- Clip speed and slow zoom: `Clip::duration_ms` is the source length over `speed`, `Clip::source_at`
+  maps timeline to source; `clipLen`, `sourceAt`, `zoomAt` in `video.ts` must agree with them.
+  `CutRange` removes a stretch of the timeline (clips split, captions and timed layers move up,
+  music stays); its undo is a `SetTimeline` snapshot. Photos on the main track are media of kind
+  `image` (an ImageBitmap): the player runs them on the wall clock, export draws the same canvas.

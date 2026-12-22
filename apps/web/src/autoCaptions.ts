@@ -138,3 +138,61 @@ export function splitText(text: string, max: number): string[] {
   if (cur) pieces.push(cur);
   return pieces;
 }
+
+/**
+ * Commands that cut these stretches of the timeline out, as one undo step. Overlapping or touching
+ * stretches join; the last is cut first so the earlier times still point at the same moments.
+ */
+export function cutCommands(ranges: [number, number][], totalMs: number): { op: "cut_range"; start_ms: number; end_ms: number }[] {
+  const sorted = ranges
+    .map(([a, b]) => [Math.max(0, Math.round(a)), Math.min(totalMs, Math.round(b))] as [number, number])
+    .filter(([a, b]) => b - a >= 50)
+    .sort((x, y) => x[0] - y[0]);
+  const joined: [number, number][] = [];
+  for (const r of sorted) {
+    const last = joined[joined.length - 1];
+    if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+    else joined.push([...r]);
+  }
+  return joined.reverse().map(([start_ms, end_ms]) => ({ op: "cut_range", start_ms, end_ms }));
+}
+
+/**
+ * Quiet stretches of at least `minMs` in a sound (mono samples at `rate`), each kept `padMs` short
+ * at both ends so words don't get clipped. The level counts as quiet when it is well under the
+ * speech around it, judged from the sound itself.
+ */
+export function quietStretches(audio: Float32Array, rate: number, minMs = 600, padMs = 150): [number, number][] {
+  const step = Math.round(rate / 50); // 20 ms
+  const levels: number[] = [];
+  for (let i = 0; i < audio.length; i += step) {
+    let e = 0;
+    const end = Math.min(audio.length, i + step);
+    for (let j = i; j < end; j++) e += audio[j] * audio[j];
+    levels.push(Math.sqrt(e / Math.max(1, end - i)));
+  }
+  if (!levels.length) return [];
+  const sorted = [...levels].sort((a, b) => a - b);
+  const floor = sorted[Math.floor(sorted.length * 0.1)];
+  const loud = sorted[Math.floor(sorted.length * 0.95)];
+  if (loud < 0.003) return [];
+  const quiet = Math.max(0.002, Math.min(loud * 0.1, floor * 3 + loud * 0.02));
+  const out: [number, number][] = [];
+  let from = -1;
+  for (let i = 0; i <= levels.length; i++) {
+    const still = i < levels.length && levels[i] < quiet;
+    if (still && from < 0) from = i;
+    if (!still && from >= 0) {
+      const a = from * 20;
+      const b = Math.min(i * 20, Math.round((audio.length / rate) * 1000));
+      if (b - a >= minMs) {
+        // The very start and end of the video need no breathing room.
+        const s = a === 0 ? 0 : a + padMs;
+        const e = i === levels.length ? b : b - padMs;
+        if (e - s >= 100) out.push([s, e]);
+      }
+      from = -1;
+    }
+  }
+  return out;
+}

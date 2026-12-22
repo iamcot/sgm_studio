@@ -62,3 +62,27 @@ assert.deepEqual(
   ],
 );
 console.log(`auto subtitles: ${caps.length} lines`);
+
+// Cutting: stretches join, the last is cut first.
+const { cutCommands, quietStretches } = await import("../apps/web/src/autoCaptions.ts");
+assert.deepEqual(cutCommands([[1000, 2000], [1500, 2500], [5000, 6000], [9000, 12000]], 10_000), [
+  { op: "cut_range", start_ms: 9000, end_ms: 10_000 },
+  { op: "cut_range", start_ms: 5000, end_ms: 6000 },
+  { op: "cut_range", start_ms: 1000, end_ms: 2500 },
+]);
+// A sound that speaks 0–1 s, is quiet 1–3 s, speaks 3–4 s, has a short breath at 4–4.3 s and
+// speaks to 5 s: only the long quiet goes, with a little room left at each side.
+{
+  const rate = 16000;
+  const a = new Float32Array(rate * 5);
+  for (let i = 0; i < a.length; i++) {
+    const t = i / rate;
+    const speaking = t < 1 || (t >= 3 && t < 4) || t >= 4.3;
+    a[i] = (speaking ? 0.3 : 0.001) * Math.sin(2 * Math.PI * 220 * t) + 0.0005 * (Math.random() - 0.5);
+  }
+  const q = quietStretches(a, rate);
+  assert.equal(q.length, 1, JSON.stringify(q));
+  assert.ok(Math.abs(q[0][0] - 1150) <= 20 && Math.abs(q[0][1] - 2850) <= 20, JSON.stringify(q));
+  assert.deepEqual(quietStretches(new Float32Array(rate), rate), []);
+}
+console.log("cutting: ok");

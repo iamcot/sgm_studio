@@ -278,6 +278,8 @@ mod tests {
             volume: 1.0,
             transition: None,
             fit: Default::default(),
+            speed: 1.0,
+            zoom: None,
         });
         let media = [
             Media {

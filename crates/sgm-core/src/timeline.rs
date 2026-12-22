@@ -27,6 +27,45 @@ pub struct Clip {
     /// Whether the picture fits inside the frame or fills it.
     #[serde(default, skip_serializing_if = "ClipFit::is_contain")]
     pub fit: ClipFit,
+    /// Playback speed: 0.5 is half speed, 2 is twice as fast. The sound follows.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub speed: f32,
+    /// A slow zoom across the clip, the usual way to bring a still photo to life.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<ClipZoom>,
+}
+
+/// A slow zoom over a whole clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipZoom {
+    /// From the full picture to 20 % closer.
+    In,
+    /// From 20 % closer back to the full picture.
+    Out,
+}
+
+impl ClipZoom {
+    /// How much larger than normal the picture is drawn at `p` (0 = clip start, 1 = end).
+    pub fn scale_at(self, p: f32) -> f32 {
+        let p = p.clamp(0.0, 1.0);
+        match self {
+            ClipZoom::In => 1.0 + 0.2 * p,
+            ClipZoom::Out => 1.2 - 0.2 * p,
+        }
+    }
+}
+
+/// Slowest and fastest clip speed.
+pub const MIN_SPEED: f32 = 0.25;
+pub const MAX_SPEED: f32 = 4.0;
+
+/// When a layer shows, as `SetTimeline` restores it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LayerTime {
+    pub id: String,
+    #[serde(default)]
+    pub time: Option<TimeRange>,
 }
 
 /// How a clip's picture sits in the frame.
@@ -397,8 +436,27 @@ fn is_one(v: &f32) -> bool {
 }
 
 impl Clip {
-    pub fn duration_ms(&self) -> u64 {
+    /// How much of the source file the clip uses.
+    pub fn source_len_ms(&self) -> u64 {
         self.out_ms.saturating_sub(self.in_ms)
+    }
+
+    /// How long the clip plays on the timeline, after its speed.
+    pub fn duration_ms(&self) -> u64 {
+        if self.speed == 1.0 {
+            return self.source_len_ms();
+        }
+        ((self.source_len_ms() as f64) / (self.speed as f64)).round() as u64
+    }
+
+    /// Where in the source file the clip is, `into` milliseconds after it starts on the timeline.
+    pub fn source_at(&self, into: u64) -> u64 {
+        let s = if self.speed == 1.0 {
+            into
+        } else {
+            ((into as f64) * (self.speed as f64)).round() as u64
+        };
+        (self.in_ms + s).min(self.out_ms.saturating_sub(1).max(self.in_ms))
     }
 
     pub fn validate(&self) -> Result<(), CoreError> {
@@ -412,11 +470,14 @@ impl Clip {
         if self.out_ms <= self.in_ms {
             return bad("out_ms must be after in_ms");
         }
-        if self.duration_ms() < MIN_CLIP_MS {
+        if self.source_len_ms() < MIN_CLIP_MS || self.duration_ms() < MIN_CLIP_MS {
             return bad("a clip lasts at least 100 ms");
         }
         if !(self.volume.is_finite() && (0.0..=2.0).contains(&self.volume)) {
             return bad("volume must be between 0 and 2");
+        }
+        if !(self.speed.is_finite() && (MIN_SPEED..=MAX_SPEED).contains(&self.speed)) {
+            return bad("speed must be between 0.25 and 4");
         }
         if let Some(t) = self.transition {
             if t.duration_ms < MIN_CLIP_MS || t.duration_ms > MAX_TRANSITION_MS {
@@ -492,7 +553,7 @@ impl Document {
                 return Some(ClipAt {
                     index,
                     start_ms: start,
-                    source_ms: c.in_ms + into,
+                    source_ms: c.source_at(into),
                 });
             }
             start = end;
@@ -526,6 +587,93 @@ impl Document {
         (1..self.clips.len())
             .filter_map(|i| self.transition_at_cut(i))
             .find(|tr| t >= tr.start_ms && t < tr.end_ms)
+    }
+
+    /// Removes the stretch `start..end` of the timeline: the clips there are cut out, later
+    /// subtitles and timed layers move up to close the gap. Music stays where it is.
+    pub fn cut_range(&mut self, start: u64, end: u64) -> Result<(), CoreError> {
+        let total = self.timeline_ms();
+        let end = end.min(total);
+        if self.clips.is_empty() || end <= start || end - start < 50 {
+            return Err(CoreError::Invalid("nothing to cut there".into()));
+        }
+        if total - (end - start) < MIN_CLIP_MS {
+            return Err(CoreError::Invalid(
+                "a cut cannot remove the whole video".into(),
+            ));
+        }
+        let gap = end - start;
+        let starts = self.clip_starts();
+        let mut kept = Vec::new();
+        for (i, c) in self.clips.iter().enumerate() {
+            let (cs, ce) = (starts[i], starts[i] + c.duration_ms());
+            if ce <= start || cs >= end {
+                kept.push(c.clone());
+                continue;
+            }
+            // The part before the cut, then the part after it; too short a piece is dropped.
+            if cs < start {
+                let mut a = c.clone();
+                a.out_ms = c.source_at(start - cs);
+                if a.source_len_ms() >= MIN_CLIP_MS && a.duration_ms() >= MIN_CLIP_MS {
+                    kept.push(a);
+                }
+            }
+            if ce > end {
+                let mut b = c.clone();
+                b.in_ms = c.source_at(end - cs);
+                if cs < start {
+                    b.id = self.next_clip_id_except(&c.id, &kept);
+                    b.transition = None;
+                } else {
+                    b.transition = None;
+                }
+                if b.source_len_ms() >= MIN_CLIP_MS && b.duration_ms() >= MIN_CLIP_MS {
+                    kept.push(b);
+                }
+            }
+        }
+        let shift = |t: u64| {
+            if t >= end {
+                t - gap
+            } else if t > start {
+                start
+            } else {
+                t
+            }
+        };
+        let mut caps = Vec::new();
+        for c in &self.captions {
+            let (s, e) = (shift(c.start_ms), shift(c.end_ms));
+            if e > s {
+                caps.push(Caption {
+                    start_ms: s,
+                    end_ms: e,
+                    ..c.clone()
+                });
+            }
+        }
+        for l in &mut self.layers {
+            if let Some(r) = l.time {
+                let (s, e) = (shift(r.start_ms), shift(r.end_ms));
+                // A layer that only showed inside the cut keeps its length, from the cut on.
+                l.time = Some(if e > s {
+                    TimeRange::new(s, e)
+                } else {
+                    TimeRange::new(s, s + (r.end_ms - r.start_ms))
+                });
+            }
+        }
+        self.clips = kept;
+        self.captions = caps;
+        Ok(())
+    }
+
+    fn next_clip_id_except(&self, base: &str, taken: &[Clip]) -> String {
+        (2..)
+            .map(|n| format!("{base}-{n}"))
+            .find(|id| !self.id_in_use(id) && !taken.iter().any(|c| &c.id == id))
+            .expect("an unused id exists")
     }
 
     /// The subtitle line showing at `t`, if any.

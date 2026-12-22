@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines } from "lucide-react";
 import type { Command, Layer, SgmDocument } from "./types";
-import { clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
+import { clipLen, clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
 
 const MIN_MS = 100;
 
@@ -37,6 +37,8 @@ export function Timeline({
   onSelectLayer,
   onAddVideo,
   onSplit,
+  onCutQuiet,
+  busy,
   onDelete,
   run,
   runMerging,
@@ -59,6 +61,9 @@ export function Timeline({
   onSelectLayer: (id: string) => void;
   onAddVideo: () => void;
   onSplit: () => void;
+  /** Cuts the quiet stretches out of the whole video. */
+  onCutQuiet: () => void;
+  busy?: boolean;
   onDelete: () => void;
   run: (c: Command) => unknown;
   runMerging: (c: Command, key: string) => unknown;
@@ -114,12 +119,15 @@ export function Timeline({
     if (drag.kind === "clip") {
       if (Math.abs(moved) > 4 && !drag.moved) setDrag({ ...drag, moved: true });
     } else if (drag.kind === "clip-in") {
-      const in_ms = Math.min(Math.max(0, drag.in0 + dms), drag.out0 - MIN_MS);
+      // A faster clip uses more of its file for the same stretch of timeline.
+      const sp = clips.find((x) => x.id === drag.id)?.speed ?? 1;
+      const in_ms = Math.min(Math.max(0, drag.in0 + Math.round(dms * sp)), drag.out0 - MIN_MS * Math.max(1, sp));
       runMerging({ op: "update_clip", id: drag.id, in_ms }, drag.key);
     } else if (drag.kind === "clip-out") {
       const c = clips.find((x) => x.id === drag.id);
       const max = media[c?.asset ?? ""]?.duration_ms ?? drag.out0;
-      const out_ms = Math.max(Math.min(max, drag.out0 + dms), drag.in0 + MIN_MS);
+      const sp = c?.speed ?? 1;
+      const out_ms = Math.max(Math.min(max, drag.out0 + Math.round(dms * sp)), drag.in0 + MIN_MS * Math.max(1, sp));
       runMerging({ op: "update_clip", id: drag.id, out_ms }, drag.key);
     } else if (drag.kind === "layer" || drag.kind === "layer-start" || drag.kind === "layer-end") {
       let { start0: s, end0: en } = drag;
@@ -183,8 +191,8 @@ export function Timeline({
       // Drop the clip where its middle landed.
       const i = clips.findIndex((c) => c.id === drag.id);
       const c = clips[i];
-      const mid = starts[i] + (dx / k) * 1000 + (c.out_ms - c.in_ms) / 2;
-      const index = clips.filter((o, j) => j !== i && starts[j] + (o.out_ms - o.in_ms) / 2 < mid).length;
+      const mid = starts[i] + (dx / k) * 1000 + clipLen(c) / 2;
+      const index = clips.filter((o, j) => j !== i && starts[j] + clipLen(o) / 2 < mid).length;
       if (index !== i) run({ op: "move_clip", id: c.id, index });
     } else if (drag && drag.kind !== "seek" && drag.kind !== "clip") {
       endMerge();
@@ -210,7 +218,7 @@ export function Timeline({
           <b>{formatTime(time)}</b> / {formatTime(total)}
         </span>
         <span className="sep" />
-        <button className="ghost" onClick={onAddVideo}>
+        <button className="ghost" onClick={onAddVideo} disabled={busy} title="Thêm video hoặc ảnh vào cuối">
           <Plus size={16} /> Thêm video
         </button>
         <button className="ghost" onClick={onSplit} disabled={!clips.length} title="Tách đoạn tại vị trí đang xem (S)">
@@ -218,6 +226,9 @@ export function Timeline({
         </button>
         <button className="ghost" onClick={onDelete} disabled={!selectedClip} title="Xóa đoạn đang chọn (Delete)">
           <Trash size={16} /> Xóa đoạn
+        </button>
+        <button className="ghost" onClick={onCutQuiet} disabled={!clips.length || busy} title="Bỏ những chỗ không ai nói gì">
+          <AudioLines size={16} /> Cắt khoảng lặng
         </button>
         <span className="spacer" />
         <button className="icon" title="Thu nhỏ dòng thời gian" onClick={() => (setUserZoom(true), setPps(Math.max(8, k / 1.5)))}>
@@ -251,7 +262,7 @@ export function Timeline({
                   className={`tl-clip ${selectedClip === c.id ? "active" : ""} ${dragging ? "dragging" : ""}`}
                   style={{
                     left: px(starts[i]),
-                    width: Math.max(4, px(c.out_ms - c.in_ms)),
+                    width: Math.max(4, px(clipLen(c))),
                     backgroundImage: m?.thumb && !m.strip?.length ? `url(${m.thumb})` : undefined,
                     transform: dragging ? `translateX(${dx}px)` : undefined,
                   }}
@@ -261,10 +272,11 @@ export function Timeline({
                     begin({ kind: "clip", id: c.id, x0: e.clientX, moved: false })(e);
                   }}
                 >
-                  {m?.strip?.length ? <Filmstrip media={m} inMs={c.in_ms} width={px(c.out_ms - c.in_ms)} pxPerSec={k} /> : null}
+                  {m?.strip?.length ? <Filmstrip media={m} inMs={c.in_ms} speed={c.speed ?? 1} width={px(clipLen(c))} pxPerSec={k} /> : null}
                   <span className="tl-clip-label">
                     {m ? "" : "Thiếu tệp · "}
-                    {formatTime(c.out_ms - c.in_ms)}
+                    {formatTime(clipLen(c))}
+                    {(c.speed ?? 1) !== 1 ? ` · ${c.speed}×` : ""}
                   </span>
                   <span
                     className="tl-edge left"
@@ -416,13 +428,13 @@ export function Timeline({
 }
 
 /** Pictures from along the clip, each one taken near the moment it sits over. */
-function Filmstrip({ media, inMs, width, pxPerSec }: { media: VideoMedia; inMs: number; width: number; pxPerSec: number }) {
+function Filmstrip({ media, inMs, speed, width, pxPerSec }: { media: VideoMedia; inMs: number; speed: number; width: number; pxPerSec: number }) {
   const strip = media.strip ?? [];
   const tileW = Math.max(24, Math.round((58 * (media.width || 16)) / (media.height || 9)));
   const count = Math.min(200, Math.ceil(width / tileW));
   const tiles = [];
   for (let i = 0; i < count; i++) {
-    const at = inMs + ((i * tileW + tileW / 2) / pxPerSec) * 1000;
+    const at = inMs + ((i * tileW + tileW / 2) / pxPerSec) * 1000 * speed;
     let best = strip[0];
     for (const f of strip) if (Math.abs(f.t - at) < Math.abs(best.t - at)) best = f;
     tiles.push(<span key={i} className="tl-frame" style={{ left: i * tileW, width: tileW, backgroundImage: `url(${best.src})` }} />);

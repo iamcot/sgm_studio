@@ -197,6 +197,22 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   assert.deepEqual(withMusic.openedMediaIds().sort(), ["song", "still"]);
   assert.equal(withMusic.documentJson(), v.documentJson());
   withMusic.free();
+
+  // Speed, slow zoom, a photo clip, and cutting a stretch out (one undo puts it back).
+  const before = v.timelineMs();
+  v.apply('{"op":"update_clip","id":"clip-1","speed":2,"zoom":"in"}');
+  assert.equal(v.timelineMs(), before - 2000);
+  v.apply(JSON.stringify({ op: "add_clip", clip: { id: "photo-1", asset: "pic", in_ms: 0, out_ms: 3000, zoom: "out" } }));
+  v.stageMedia("pic", "anh.png", new Uint8Array([5]));
+  const withPhoto = Studio.fromProject(v.saveProject());
+  assert.equal(withPhoto.openedMediaName("pic"), "anh.png");
+  assert.equal(withPhoto.documentJson(), v.documentJson());
+  withPhoto.free();
+  const long = v.timelineMs();
+  v.apply('{"op":"cut_range","start_ms":500,"end_ms":1500}');
+  assert.equal(v.timelineMs(), long - 1000);
+  v.undo();
+  assert.equal(v.timelineMs(), long);
   v.free();
   console.log("video timeline works");
 }

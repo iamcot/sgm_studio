@@ -24,8 +24,10 @@ import type { AudioItem, Clip, ClipFit, SgmDocument, TransitionKind } from "./ty
 
 export type VideoMedia = {
   id: string;
-  /** A video for the main track, or a sound for the music track. */
-  kind?: "video" | "audio";
+  /** A video or a still photo for the main track, or a sound for the music track. */
+  kind?: "video" | "audio" | "image";
+  /** A photo, decoded once. */
+  bitmap?: ImageBitmap;
   /** Loudness outline of a sound, 0 to 1, for the timeline. */
   peaks?: number[];
   /** A sound, decoded once, for the export. */
@@ -110,6 +112,41 @@ export async function loadVideo(file: File, id: string): Promise<VideoMedia> {
   }
 }
 
+/** How long a photo can be stretched on the main track. */
+export const PHOTO_MAX_MS = 60_000;
+/** How long a photo shows when it is added. */
+export const PHOTO_MS = 3000;
+
+/** Reads a still photo for the main track. */
+export async function loadImage(file: File, id: string): Promise<VideoMedia> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    throw new Error(`Máy này chưa đọc được ảnh ${file.name}`);
+  }
+  const h = 96;
+  const w = Math.max(1, Math.round((bitmap.width / bitmap.height) * h));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  c.getContext("2d")!.drawImage(bitmap, 0, 0, w, h);
+  return {
+    id,
+    kind: "image",
+    bitmap,
+    name: file.name,
+    url: URL.createObjectURL(file),
+    file,
+    duration_ms: PHOTO_MAX_MS,
+    width: bitmap.width,
+    height: bitmap.height,
+    thumb: c.toDataURL("image/jpeg", 0.7),
+    strip: [],
+    hasAudio: false,
+  };
+}
+
 /** Reads a sound file (mp3, m4a, wav, ogg…) for the music track. */
 export async function loadAudio(file: File, id: string): Promise<VideoMedia> {
   let sound: AudioBuffer;
@@ -172,6 +209,12 @@ export function videoType(name: string): string {
       ogg: "audio/ogg",
       opus: "audio/ogg",
       flac: "audio/flac",
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      png: "image/png",
+      webp: "image/webp",
+      gif: "image/gif",
+      avif: "image/avif",
     } as Record<
       string,
       string
@@ -184,10 +227,10 @@ export function clipAt(doc: SgmDocument, t: number): { index: number; start: num
   const clips = doc.clips ?? [];
   let start = 0;
   for (let i = 0; i < clips.length; i++) {
-    const len = clips[i].out_ms - clips[i].in_ms;
+    const len = clipLen(clips[i]);
     if (t < start + len || i === clips.length - 1) {
       const into = Math.min(Math.max(0, t - start), len - 1);
-      return { index: i, start, source: clips[i].in_ms + into };
+      return { index: i, start, source: sourceAt(clips[i], into) };
     }
     start += len;
   }
@@ -196,16 +239,30 @@ export function clipAt(doc: SgmDocument, t: number): { index: number; start: num
 
 export function timelineMs(doc: SgmDocument): number {
   const clips = doc.clips ?? [];
-  return clips.length ? clips.reduce((n, c) => n + c.out_ms - c.in_ms, 0) : (doc.duration_ms ?? 0);
+  return clips.length ? clips.reduce((n, c) => n + clipLen(c), 0) : (doc.duration_ms ?? 0);
 }
 
 export function clipStarts(clips: Clip[]): number[] {
   let t = 0;
   return clips.map((c) => {
     const s = t;
-    t += c.out_ms - c.in_ms;
+    t += clipLen(c);
     return s;
   });
+}
+
+/** How long a clip plays on the timeline, after its speed: same rule as `Clip::duration_ms`. */
+export function clipLen(c: Clip): number {
+  const n = c.out_ms - c.in_ms;
+  const s = c.speed ?? 1;
+  return s === 1 ? n : Math.round(n / s);
+}
+
+/** Where in its source a clip is, `into` ms after it starts: same rule as `Clip::source_at`. */
+export function sourceAt(c: Clip, into: number): number {
+  const s = c.speed ?? 1;
+  const v = s === 1 ? into : Math.round(into * s);
+  return Math.min(c.in_ms + v, Math.max(c.in_ms, c.out_ms - 1));
 }
 
 /** `mm:ss.d` */
@@ -231,7 +288,7 @@ export function transitionAtCut(doc: SgmDocument, index: number, starts = clipSt
   if (index < 1 || index >= clips.length) return null;
   const tr = clips[index].transition;
   if (!tr) return null;
-  const len = Math.min(tr.duration_ms, clips[index].out_ms - clips[index].in_ms, clips[index - 1].out_ms - clips[index - 1].in_ms);
+  const len = Math.min(tr.duration_ms, clipLen(clips[index]), clipLen(clips[index - 1]));
   const start = starts[index] - Math.floor(len / 2);
   return { index, kind: tr.kind, start, end: start + len };
 }
@@ -248,10 +305,18 @@ export function transitionAt(doc: SgmDocument, t: number): TransitionAt | null {
 /** Where clip `index` is in its source at timeline moment `t` (may run past its ends in a transition). */
 export function sourceTime(doc: SgmDocument, index: number, t: number, starts = clipStarts(doc.clips ?? [])): number {
   const clip = doc.clips![index];
-  return Math.max(0, clip.in_ms + t - starts[index]);
+  return Math.max(0, clip.in_ms + (t - starts[index]) * (clip.speed ?? 1));
 }
 
-export type Picture = { src: CanvasImageSource; w: number; h: number; fit?: ClipFit } | null;
+/** `zoom` above 1 draws the picture larger, about its centre (a clip's slow zoom). */
+export type Picture = { src: CanvasImageSource; w: number; h: number; fit?: ClipFit; zoom?: number } | null;
+
+/** How much larger clip `c` (starting at `start` on the timeline) is drawn at `t`: same rule as `ClipZoom::scale_at`. */
+export function zoomAt(c: Clip, t: number, start: number): number {
+  if (!c.zoom) return 1;
+  const p = Math.min(1, Math.max(0, (t - start) / Math.max(1, clipLen(c))));
+  return c.zoom === "in" ? 1 + 0.2 * p : 1.2 - 0.2 * p;
+}
 
 /** Draws a frame fitted in the W×H box, moved by `dx` and scaled around the centre. */
 function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: string, pic: Picture, dx = 0, scale = 1) {
@@ -263,7 +328,14 @@ function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: st
   ctx.fillRect(0, 0, W, H);
   if (pic && pic.w && pic.h) {
     const b = containBox(pic.w, pic.h, W, H, pic.fit);
-    if (pic.fit === "cover") {
+    const z = pic.zoom ?? 1;
+    if (z !== 1) {
+      b.x -= (b.w * (z - 1)) / 2;
+      b.y -= (b.h * (z - 1)) / 2;
+      b.w *= z;
+      b.h *= z;
+    }
+    if (pic.fit === "cover" || z > 1) {
       ctx.beginPath();
       ctx.rect(0, 0, W, H);
       ctx.clip();
@@ -434,7 +506,7 @@ export class Player {
 
   private element(clip: Clip): HTMLVideoElement | null {
     const m = this.getMedia(clip.asset);
-    if (!m) return null;
+    if (!m || m.kind === "image") return null;
     let el = this.els.get(clip.id);
     if (el && el.dataset.asset !== clip.asset) {
       el.remove();
@@ -454,9 +526,17 @@ export class Player {
     return el;
   }
 
-  private picture(clip: Clip | undefined): Picture {
-    const el = clip ? this.element(clip) : null;
-    return el && el.readyState >= 2 ? { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip?.fit } : null;
+  private picture(clips: Clip[], index: number): Picture {
+    const clip = clips[index];
+    if (!clip) return null;
+    const start = clipStarts(clips)[index];
+    const m = this.getMedia(clip.asset);
+    if (m?.kind === "image") {
+      return m.bitmap ? { src: m.bitmap, w: m.width, h: m.height, fit: clip.fit, zoom: zoomAt(clip, this.time, start) } : null;
+    }
+    const el = this.element(clip);
+    if (!el || el.readyState < 2) return null;
+    return { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip.fit, zoom: zoomAt(clip, this.time, start) };
   }
 
   /** What to draw now: one clip's frame, or two clips in a transition. */
@@ -466,11 +546,11 @@ export class Player {
     const tr = transitionAt(doc, this.time);
     if (tr) {
       const p = Math.min(1, Math.max(0, (this.time - tr.start) / Math.max(1, tr.end - tr.start)));
-      return { tr, p, a: this.picture(clips[tr.index - 1]), b: this.picture(clips[tr.index]) };
+      return { tr, p, a: this.picture(clips, tr.index - 1), b: this.picture(clips, tr.index) };
     }
     const at = clipAt(doc, this.time);
     if (!at) return null;
-    return { pic: this.picture(clips[at.index]) };
+    return { pic: this.picture(clips, at.index) };
   }
 
   /** The clips that show at `t`, with where each is in its source. */
@@ -510,7 +590,12 @@ export class Player {
     const clip = doc.clips![index];
     const el = this.element(clip);
     this.active = index;
-    if (!el) return;
+    if (!el) {
+      // A photo (or a missing file) runs on the wall clock.
+      this.wallStart = performance.now();
+      this.timeStart = this.time;
+      return;
+    }
     el.currentTime = sourceMs / 1000;
     this.setVolume(el, clip, 1);
     void el.play().catch(() => {});
@@ -520,6 +605,9 @@ export class Player {
     const v = Math.min(1, Math.max(0, (clip.volume ?? 1) * k));
     el.volume = v;
     el.muted = v === 0;
+    // Faster or slower; the voice goes higher or lower with it, as it does in the exported file.
+    el.playbackRate = clip.speed ?? 1;
+    el.preservesPitch = false;
   }
 
   play() {
@@ -541,9 +629,11 @@ export class Player {
       const starts = clipStarts(clips);
       const clip = clips[this.active];
       const el = clip ? this.els.get(clip.id) : undefined;
-      if (clip && el && !el.paused && !el.seeking) {
+      if (clip && el && (!el.paused || el.ended) && !el.seeking) {
         // The video's own clock keeps picture and sound together.
-        this.time = starts[this.active] + el.currentTime * 1000 - clip.in_ms;
+        this.time = starts[this.active] + (el.currentTime * 1000 - clip.in_ms) / (clip.speed ?? 1);
+        // A file can stop a frame before its stated length; then the clip is over.
+        if (el.ended) this.time = Math.max(this.time, starts[this.active] + clipLen(clip));
         const next = clips[this.active + 1];
         if (next && this.time >= starts[this.active + 1]) {
           // Hand over to the next clip. In a transition it is already playing.
@@ -551,17 +641,23 @@ export class Player {
           const tr = transitionAtCut(d, this.active + 1, starts);
           this.active += 1;
           if (tr && nextEl && !nextEl.paused) {
-            this.time = starts[this.active] + nextEl.currentTime * 1000 - next.in_ms;
+            this.time = starts[this.active] + (nextEl.currentTime * 1000 - next.in_ms) / (next.speed ?? 1);
           } else {
             this.time = starts[this.active];
             this.startClip(this.active, next.in_ms);
           }
-        } else if (!next && el.currentTime * 1000 >= clip.out_ms - 15) {
+        } else if (!next && el.currentTime * 1000 >= clip.out_ms - 15 * (clip.speed ?? 1)) {
           this.time = end;
         }
         this.mixTransition(d, starts);
-      } else if (!clip) {
+      } else if (!clip || this.getMedia(clip.asset)?.kind === "image" || !this.getMedia(clip.asset)) {
         this.time = this.timeStart + performance.now() - this.wallStart;
+        const next = clips[this.active + 1];
+        if (clip && next && this.time >= starts[this.active + 1]) {
+          this.active += 1;
+          this.startClip(this.active, sourceAt(next, this.time - starts[this.active]));
+        }
+        if (clip) this.mixTransition(d, starts);
       }
       if (this.time >= end) {
         this.time = end;
@@ -632,6 +728,10 @@ export async function speechAudio(doc: SgmDocument, media: (id: string) => Video
 }
 
 /** Draws one frame of the video (without layers) onto a canvas of the document's size. */
+export function drawFrame(ctx: CanvasRenderingContext2D, W: number, H: number, background: string, pic: Picture) {
+  drawPicture(ctx, W, H, cssColor(background), pic);
+}
+
 export function drawVideoFrame(
   ctx: CanvasRenderingContext2D,
   W: number,
@@ -714,17 +814,37 @@ export async function exportVideo(opts: {
   const inputs: Input[] = [];
   const timeOf = (f: number) => (f * 1000) / fps;
   /** A reader of clip `i`'s frames, sized to fit the canvas. */
-  const openSink = async (i: number) => {
+  type FrameSource = { canvasesAtTimestamps(ts: number[]): AsyncIterable<{ canvas: HTMLCanvasElement | OffscreenCanvas } | null> };
+  const openSink = async (i: number): Promise<FrameSource> => {
     const m = opts.media(clips[i].asset);
     if (!m) throw new Error("Thiếu tệp video của một đoạn, hãy thêm lại video đó");
+    if (m.kind === "image" && m.bitmap) {
+      // A photo is the same picture at every moment, drawn once at the size it is shown.
+      const box = containBox(m.width, m.height, W, H, clips[i].fit);
+      const k = clips[i].zoom ? 1.2 : 1;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(box.w * k));
+      canvas.height = Math.max(1, Math.round(box.h * k));
+      const c2 = canvas.getContext("2d")!;
+      c2.imageSmoothingQuality = "high";
+      c2.drawImage(m.bitmap, 0, 0, canvas.width, canvas.height);
+      return {
+        async *canvasesAtTimestamps(ts: number[]) {
+          for (let n = 0; n < ts.length; n++) yield { canvas };
+        },
+      };
+    }
     const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
     inputs.push(input);
     const track = (await input.getPrimaryVideoTrack())!;
     const box = containBox(track.displayWidth, track.displayHeight, W, H, clips[i].fit);
-    return new CanvasSink(track, { width: Math.round(box.w), height: Math.round(box.h), fit: "fill" });
+    // A zooming clip is read larger so its closest moment stays sharp.
+    const k = clips[i].zoom ? 1.2 : 1;
+    return new CanvasSink(track, { width: Math.round(box.w * k), height: Math.round(box.h * k), fit: "fill" });
   };
-  const picOf = (w: { canvas: HTMLCanvasElement | OffscreenCanvas } | null, fit?: ClipFit): Picture =>
-    w ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height, fit } : null;
+  /** Clip `i`'s frame as drawn at timeline moment `t`. */
+  const picOf = (w: { canvas: HTMLCanvasElement | OffscreenCanvas } | null, i: number, t: number): Picture =>
+    w ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height, fit: clips[i].fit, zoom: zoomAt(clips[i], t, starts[i]) } : null;
   try {
     let frame = 0;
     const addFrame = async () => {
@@ -759,10 +879,14 @@ export async function exportVideo(opts: {
       if (out) {
         const next = await openSink(i + 1);
         const times: number[] = [];
+        const at: number[] = [];
         for (let f = frame; timeOf(f) < end && f < frames; f++) {
-          if (timeOf(f) >= out.start) times.push(sourceTime(doc, i + 1, timeOf(f), starts) / 1000);
+          if (timeOf(f) >= out.start) {
+            times.push(sourceTime(doc, i + 1, timeOf(f), starts) / 1000);
+            at.push(timeOf(f));
+          }
         }
-        for await (const w of next.canvasesAtTimestamps(times)) head.push(picOf(w, clips[i + 1].fit));
+        for await (const w of next.canvasesAtTimestamps(times)) head.push(picOf(w, i + 1, at[head.length]));
       }
       const sink = await openSink(i);
       const times: number[] = [];
@@ -779,7 +903,7 @@ export async function exportVideo(opts: {
       const nextTail: Picture[] = [];
       let n = 0;
       for await (const w of sink.canvasesAtTimestamps(times)) {
-        const pic = picOf(w, clips[i].fit);
+        const pic = picOf(w, i, timeOf(firstFrame + n));
         if (n >= ownCount) {
           nextTail.push(pic);
           n++;
@@ -793,7 +917,7 @@ export async function exportVideo(opts: {
         } else if (out && f >= headStart && head.length) {
           drawTransitionFrame(ctx, W, H, doc.background, out.kind, (t - out.start) / (out.end - out.start), pic, head[f - headStart]);
         } else {
-          drawVideoFrame(ctx, W, H, doc.background, pic?.src ?? null, pic?.w ?? 0, pic?.h ?? 0, clips[i].fit);
+          drawFrame(ctx, W, H, doc.background, pic);
         }
         await addFrame();
         n++;
@@ -849,8 +973,9 @@ async function mixSound(
       const out = transitionAtCut(doc, i + 1, starts);
       const headMs = into ? starts[i] - into.start : 0;
       const tailMs = out ? out.end - starts[i + 1] : 0;
-      const from = Math.max(0, clip.in_ms - headMs) / 1000;
-      const to = Math.min(m.duration_ms, clip.out_ms + tailMs) / 1000;
+      const speed = clip.speed ?? 1;
+      const from = Math.max(0, clip.in_ms - headMs * speed) / 1000;
+      const to = Math.min(m.duration_ms, clip.out_ms + tailMs * speed) / 1000;
       let joined: AudioBuffer | null = null;
       for await (const { buffer, timestamp } of sink.buffers(from, to)) {
         if (!joined) {
@@ -877,8 +1002,9 @@ async function mixSound(
       if (!joined) continue;
       const node = ctx.createBufferSource();
       node.buffer = joined;
+      node.playbackRate.value = speed;
       const gain = ctx.createGain();
-      const at = (starts[i] - (clip.in_ms - from * 1000)) / 1000;
+      const at = (starts[i] - (clip.in_ms - from * 1000) / speed) / 1000;
       gain.gain.setValueAtTime(into ? 0 : volume, 0);
       if (into) {
         gain.gain.setValueAtTime(0, into.start / 1000);
@@ -889,7 +1015,7 @@ async function mixSound(
         gain.gain.linearRampToValueAtTime(0, out.end / 1000);
       }
       node.connect(gain).connect(ctx.destination);
-      node.start(Math.max(0, at), at < 0 ? -at : 0);
+      node.start(Math.max(0, at), at < 0 ? -at * speed : 0);
     } finally {
       input.dispose();
     }

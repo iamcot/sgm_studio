@@ -4,7 +4,8 @@
 use crate::color::Color;
 use crate::model::{Content, Document, Frame, Layer, Shadow};
 use crate::timeline::{
-    Anim, AudioItem, Caption, CaptionStyle, Clip, ClipFit, TimeRange, Transition, MIN_CLIP_MS,
+    Anim, AudioItem, Caption, CaptionStyle, Clip, ClipFit, ClipZoom, LayerTime, TimeRange,
+    Transition, MIN_CLIP_MS,
 };
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
@@ -65,6 +66,26 @@ pub enum Command {
         transition: Option<Option<Transition>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fit: Option<ClipFit>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<f32>,
+        /// `null` stops the zoom.
+        #[serde(
+            default,
+            deserialize_with = "double_option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        zoom: Option<Option<ClipZoom>>,
+    },
+    /// Cuts the stretch `start_ms..end_ms` out of the video (see `Document::cut_range`).
+    CutRange {
+        start_ms: u64,
+        end_ms: u64,
+    },
+    /// Puts back clips, subtitles and layer times as they were; the undo of `CutRange`.
+    SetTimeline {
+        clips: Vec<Clip>,
+        captions: Vec<Caption>,
+        layer_times: Vec<LayerTime>,
     },
     /// Puts a sound on the sound track. Without `index` it goes last.
     AddAudio {
@@ -216,6 +237,8 @@ impl Command {
             Command::UpdateClip { .. } => "Cắt đoạn video".to_string(),
             Command::MoveClip { .. } => "Đổi thứ tự đoạn video".to_string(),
             Command::SplitClip { .. } => "Tách đoạn video".to_string(),
+            Command::CutRange { .. } => "Cắt bỏ đoạn".to_string(),
+            Command::SetTimeline { .. } => "Đặt lại dòng thời gian".to_string(),
             Command::AddAudio { .. } => "Thêm nhạc".to_string(),
             Command::RemoveAudio { .. } => "Xóa nhạc".to_string(),
             Command::UpdateAudio { .. } => "Sửa nhạc".to_string(),
@@ -336,6 +359,8 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             volume,
             transition,
             fit,
+            speed,
+            zoom,
         } => {
             let at = find_clip(doc, id)?;
             let before = doc.clips[at].clone();
@@ -355,6 +380,12 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             if let Some(v) = fit {
                 after.fit = *v;
             }
+            if let Some(v) = speed {
+                after.speed = *v;
+            }
+            if let Some(v) = zoom {
+                after.zoom = *v;
+            }
             after.validate()?;
             doc.clips[at] = after;
             Ok(Command::UpdateClip {
@@ -364,6 +395,8 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 volume: volume.map(|_| before.volume),
                 transition: transition.map(|_| before.transition),
                 fit: fit.map(|_| before.fit),
+                speed: speed.map(|_| before.speed),
+                zoom: zoom.map(|_| before.zoom),
             })
         }
         Command::MoveClip { id, index } => {
@@ -382,7 +415,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             let at = find_clip(doc, id)?;
             let start = doc.clip_starts()[at];
             let clip = doc.clips[at].clone();
-            let cut = clip.in_ms + at_ms.saturating_sub(start);
+            let cut = clip.source_at(at_ms.saturating_sub(start));
             if *at_ms < start + MIN_CLIP_MS || cut + MIN_CLIP_MS > clip.out_ms {
                 return Err(CoreError::Invalid(
                     "split point must leave at least 100 ms on each side".into(),
@@ -419,9 +452,59 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                         volume: None,
                         transition: None,
                         fit: None,
+                        speed: None,
+                        zoom: None,
                     },
                 ],
             })
+        }
+        Command::CutRange { start_ms, end_ms } => {
+            let before = Command::SetTimeline {
+                clips: doc.clips.clone(),
+                captions: doc.captions.clone(),
+                layer_times: doc
+                    .layers
+                    .iter()
+                    .map(|l| LayerTime {
+                        id: l.id.clone(),
+                        time: l.time,
+                    })
+                    .collect(),
+            };
+            let mut next = doc.clone();
+            next.cut_range(*start_ms, *end_ms)?;
+            next.validate()?;
+            *doc = next;
+            Ok(before)
+        }
+        Command::SetTimeline {
+            clips,
+            captions,
+            layer_times,
+        } => {
+            let before = Command::SetTimeline {
+                clips: doc.clips.clone(),
+                captions: doc.captions.clone(),
+                layer_times: doc
+                    .layers
+                    .iter()
+                    .map(|l| LayerTime {
+                        id: l.id.clone(),
+                        time: l.time,
+                    })
+                    .collect(),
+            };
+            let mut next = doc.clone();
+            next.clips = clips.clone();
+            next.captions = captions.clone();
+            for lt in layer_times {
+                if let Some(l) = next.layers.iter_mut().find(|l| l.id == lt.id) {
+                    l.time = lt.time;
+                }
+            }
+            next.validate()?;
+            *doc = next;
+            Ok(before)
         }
         Command::AddAudio { item, index } => {
             item.validate()?;

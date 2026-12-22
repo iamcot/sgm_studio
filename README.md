@@ -51,7 +51,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Video đợt 2: lưu và mở dự án video (file `.sgm` gói luôn các tệp video), 5 kiểu chuyển cảnh giữa các đoạn (Mờ dần, Qua màu nền, Đẩy sang, Quét, Phóng to) có cả chuyển tiếng, và hiệu ứng hiện, tắt cho chữ, sticker, ảnh (Hiện dần, Bay lên, Trượt vào, Nảy ra, Thu về, Gõ chữ từng chữ cái). Xem trước và file xuất ra giống nhau.
 - [x] Video đợt 3: dòng nhạc nền riêng (thêm nhiều bài, kéo dời, cắt hai đầu, âm lượng, to dần, nhỏ dần, một nút tắt tiếng gốc của mọi đoạn), từng đoạn chọn Vừa khung hay Kín khung, phụ đề (thêm từng dòng ở vạch xem, sửa chữ, kéo đổi lúc hiện, nhập và lưu file .srt, chỉnh cỡ, vị trí, phông, màu, viền, nền mờ).
 - [x] Nút **Tự tạo phụ đề**: nghe tiếng các đoạn video bằng Whisper chạy ngay trên máy (transformers.js, giấy phép Apache-2.0; model Whisper giấy phép MIT), rồi điền các dòng phụ đề có giờ. Lần đầu dùng tải model từ Hugging Face (Nhanh khoảng 80 MB, Chuẩn khoảng 250 MB), lần sau lấy từ bộ nhớ trình duyệt. Dùng card đồ họa nếu máy có WebGPU. *Chưa thử được với model thật trên máy chủ dựng app, xem Giới hạn.*
-- [ ] Video tiếp theo: đổi tốc độ đoạn, chữ chạy theo nhịp nhạc.
+- [x] Video đợt 4: cắt theo lời nói (nút kéo cắt cạnh mỗi dòng phụ đề bỏ luôn đoạn video của câu đó, chọn nhiều câu rồi **Cắt cả video**, nút **Cắt khoảng lặng** bỏ mọi chỗ im quá 0,6 giây), tốc độ từng đoạn 0,25× đến 4× (phụ đề co giãn theo), zoom chậm Tiến vào hoặc Lùi ra, thêm ảnh tĩnh vào dòng video (mặc định 3 giây có zoom), dòng thời gian hiện hình thật theo từng giây.
+- [ ] Video tiếp theo: lọc màu, xoay và cắt khung từng đoạn, thu âm giọng đọc, tự đặt khung dọc theo người trong hình, chữ chạy theo nhịp nhạc.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
@@ -209,7 +210,11 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
     Tiếng Anh), bấm **Tự tạo phụ đề**. Lần đầu sẽ thấy thanh tải model,
     sau đó là "Đang nghe và chép lời". Xong thì danh sách phụ đề hiện ra, sửa chữ sai rồi xem lại trên khung.
 34. Trên dòng phụ đề vàng, kéo chuột qua nhiều dòng để chọn (giữ Shift để chọn thêm), rồi bấm Delete để xóa một lần.
-35. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+35. Bấm **Cắt khoảng lặng** trên dòng thời gian: các chỗ không ai nói bị bỏ, phụ đề dời theo. Ctrl+Z để lấy lại.
+    Trong ngăn **Phụ đề**, nút kéo cắt cạnh một dòng bỏ luôn đoạn video của câu đó.
+36. Bấm một đoạn, chọn **Tốc độ** 2× và **Zoom chậm** Tiến vào. Bấm **Thêm video hoặc ảnh** và chọn một ảnh: ảnh nối
+    vào cuối, hiện 3 giây, kéo mép để dài hơn.
+37. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
@@ -227,7 +232,9 @@ Giới hạn đã biết:
 - Chuyển cảnh lấy thêm hình ở sau điểm cắt của đoạn trước và trước điểm cắt của đoạn sau; nếu đoạn đã sát đầu hay
   cuối tệp gốc thì phần thiếu đứng hình ở khung đầu hoặc cuối.
 - Kín khung luôn lấy phần giữa hình, chưa kéo chọn phần nào của hình được giữ lại.
-- Nhạc dài hơn video thì phần thừa bị cắt khi xuất.
+- Nhạc dài hơn video thì phần thừa bị cắt khi xuất. Cắt bỏ một đoạn không dời nhạc nền.
+- Đổi tốc độ thì giọng cao lên hoặc trầm xuống theo, cả lúc xem và trong file xuất.
+- Cắt khoảng lặng đo độ to của tiếng, nên video có nhạc nền to trong tiếng gốc sẽ ít chỗ được cắt.
 - Tự tạo phụ đề tự nhận ngôn ngữ từ 30 giây có nhiều tiếng nhất; video nói hai thứ tiếng xen kẽ thì nên chọn tay.
   Câu lặp và dòng trùng chỗ hai đoạn nghe nối nhau được gộp lại. Model Nhanh nghe tiếng Việt kém, nên dùng Chuẩn. Model có thể nghe ra
   câu không có thật lúc video im lặng (kiểu "hãy đăng ký kênh"); app tự bỏ vài câu hay gặp, còn lại cần sửa tay.
@@ -259,7 +266,9 @@ Video dùng cùng hệ lệnh: `add_clip`, `remove_clip`, `update_clip` (cắt �
 `move_clip`, `split_clip`, `set_duration`; mỗi layer có thêm `time` (`start_ms`, `end_ms`) để chọn lúc hiện, và
 `anim_in`, `anim_out` (`kind`: `fade`, `rise`, `slide`, `pop`, `zoom`, `type`) để chọn cách hiện và tắt.
 Nhạc: `add_audio`, `remove_audio`, `update_audio` (dời, cắt, âm lượng, `fade_in_ms`, `fade_out_ms`). Phụ đề:
-`set_captions`, `update_caption`, `set_caption_style`. `update_clip` nhận thêm `fit` (`contain` hoặc `cover`).
+`set_captions`, `update_caption`, `set_caption_style`. `update_clip` nhận thêm `fit` (`contain` hoặc `cover`),
+`speed` (0.25 đến 4) và `zoom` (`in`, `out` hoặc `null`). `cut_range` (`start_ms`, `end_ms`) bỏ một khúc của dòng
+thời gian, dời phụ đề và layer phía sau lên.
 
 ```json
 [

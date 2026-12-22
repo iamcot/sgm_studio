@@ -36,7 +36,12 @@ export type Clip = {
   volume?: number;
   transition?: Transition;
   fit?: ClipFit;
+  /** 1 = normal; 0.25 to 4. */
+  speed?: number;
+  /** A slow zoom across the clip. */
+  zoom?: ClipZoom;
 };
+export type ClipZoom = "in" | "out";
 export type AudioItem = {
   id: string;
   asset: string;
@@ -174,7 +179,10 @@ export type Command =
       volume?: number;
       transition?: Transition | null;
       fit?: ClipFit;
+      speed?: number;
+      zoom?: ClipZoom | null;
     }
+  | { op: "cut_range"; start_ms: number; end_ms: number }
   | { op: "add_audio"; item: AudioItem; index?: number }
   | { op: "remove_audio"; id: string }
   | {

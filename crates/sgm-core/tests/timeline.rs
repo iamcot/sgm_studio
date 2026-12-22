@@ -9,6 +9,8 @@ fn clip(id: &str, in_ms: u64, out_ms: u64) -> Clip {
         volume: 1.0,
         transition: None,
         fit: ClipFit::Contain,
+        speed: 1.0,
+        zoom: None,
     }
 }
 
@@ -90,6 +92,8 @@ fn split_trim_move_and_undo() {
         volume: Some(0.0),
         transition: None,
         fit: None,
+        speed: None,
+        zoom: None,
     })
     .unwrap();
     assert_eq!(ed.document().timeline_ms(), 4500);
@@ -107,6 +111,8 @@ fn split_trim_move_and_undo() {
             volume: None,
             transition: None,
             fit: None,
+            speed: None,
+            zoom: None,
         })
         .is_err(),
         "shorter than 100 ms"
@@ -186,6 +192,8 @@ fn transitions_sit_on_the_cut_and_undo() {
         volume: None,
         transition: Some(Some(fade)),
         fit: None,
+        speed: None,
+        zoom: None,
     })
     .unwrap();
     let d = ed.document();
@@ -207,6 +215,8 @@ fn transitions_sit_on_the_cut_and_undo() {
         volume: None,
         transition: None,
         fit: None,
+        speed: None,
+        zoom: None,
     })
     .unwrap();
     let tr = ed.document().transition_at_cut(1).unwrap();
@@ -237,6 +247,8 @@ fn transitions_sit_on_the_cut_and_undo() {
             duration_ms: 5000,
         })),
         fit: None,
+        speed: None,
+        zoom: None,
     };
     assert!(ed.apply(&too_long).is_err());
 }
@@ -394,6 +406,8 @@ fn music_captions_and_fit_undo() {
         volume: None,
         transition: None,
         fit: Some(ClipFit::Cover),
+        speed: None,
+        zoom: None,
     })
     .unwrap();
     assert_eq!(ed.document().clips[0].fit, ClipFit::Cover);
@@ -405,4 +419,90 @@ fn music_captions_and_fit_undo() {
     let d = ed.document();
     assert!(d.audio.is_empty() && d.captions.is_empty() && d.caption_style.is_none());
     assert_eq!(d.clips[0].fit, ClipFit::Contain);
+}
+
+#[test]
+fn speed_changes_length_and_source_time() {
+    let mut ed = video();
+    ed.apply(&Command::UpdateClip {
+        id: "a".into(),
+        in_ms: None,
+        out_ms: None,
+        volume: None,
+        transition: None,
+        fit: None,
+        speed: Some(2.0),
+        zoom: Some(Some(ClipZoom::In)),
+    })
+    .unwrap();
+    let d = ed.document();
+    // 3 s of source at twice the speed plays for 1.5 s.
+    assert_eq!(d.timeline_ms(), 3500);
+    assert_eq!(d.clip_at(1000).unwrap().source_ms, 3000);
+    assert_eq!(d.clip_at(1600).unwrap().source_ms, 100);
+    assert_eq!(ClipZoom::In.scale_at(0.5), 1.1);
+    assert_eq!(ClipZoom::Out.scale_at(1.0), 1.0);
+    let json = d.to_json_pretty();
+    assert_eq!(&Document::from_json(&json).unwrap(), d);
+    // Too slow is refused.
+    assert!(ed
+        .apply(&Command::UpdateClip {
+            id: "a".into(),
+            in_ms: None,
+            out_ms: None,
+            volume: None,
+            transition: None,
+            fit: None,
+            speed: Some(0.1),
+            zoom: None,
+        })
+        .is_err());
+    ed.undo();
+    assert_eq!(ed.document().clips[0].speed, 1.0);
+    assert_eq!(ed.document().clips[0].zoom, None);
+}
+
+#[test]
+fn cutting_a_stretch_closes_the_gap() {
+    let mut ed = video();
+    let caps = srt::parse(
+        "1\n00:00:00,500 --> 00:00:01,500\nMot\n\n2\n00:00:02,000 --> 00:00:02,800\nHai\n\n3\n00:00:03,500 --> 00:00:04,500\nBa",
+    );
+    ed.apply(&Command::SetCaptions { captions: caps }).unwrap();
+    let before = ed.document().clone();
+    // Cut 1.8 s .. 3.2 s: the end of clip a and the start of clip b.
+    ed.apply(&Command::CutRange {
+        start_ms: 1800,
+        end_ms: 3200,
+    })
+    .unwrap();
+    let d = ed.document();
+    assert_eq!(d.timeline_ms(), 3600);
+    assert_eq!(d.clips.len(), 2);
+    assert_eq!((d.clips[0].in_ms, d.clips[0].out_ms), (1000, 2800));
+    assert_eq!((d.clips[1].in_ms, d.clips[1].out_ms), (200, 2000));
+    // The line inside the cut is gone; the later one moved up.
+    let texts: Vec<_> = d.captions.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(texts, ["Mot", "Ba"]);
+    assert_eq!((d.captions[1].start_ms, d.captions[1].end_ms), (2100, 3100));
+    // Cutting inside one clip splits it in two.
+    ed.apply(&Command::CutRange {
+        start_ms: 500,
+        end_ms: 1000,
+    })
+    .unwrap();
+    let d = ed.document();
+    assert_eq!(d.clips.len(), 3);
+    assert_eq!(d.timeline_ms(), 3100);
+    assert_ne!(d.clips[0].id, d.clips[1].id);
+    // The whole video cannot be cut.
+    assert!(ed
+        .apply(&Command::CutRange {
+            start_ms: 0,
+            end_ms: 9000,
+        })
+        .is_err());
+    ed.undo();
+    ed.undo();
+    assert_eq!(ed.document(), &before);
 }

@@ -1,7 +1,7 @@
 // Panels for Video mode's sound and subtitles: the music drawer, the selected music piece, and
 // the subtitle list with its style. Every change is a core command, so it can be undone.
 import { useState } from "react";
-import { Download, Plus, Trash, Upload, Volume2, VolumeX, WandSparkles } from "lucide-react";
+import { Download, Plus, Scissors, Trash, Upload, Volume2, VolumeX, WandSparkles } from "lucide-react";
 import { FONTS } from "./brand";
 import { ColorField, Slider } from "./panels";
 import type { AudioItem, Caption, CaptionStyle, Command, SgmDocument } from "./types";
@@ -163,6 +163,7 @@ export function CaptionsDrawer({
   onCancelAuto,
   selected,
   onSelect,
+  onCutVideo,
 }: {
   doc: SgmDocument;
   time: number;
@@ -179,6 +180,8 @@ export function CaptionsDrawer({
   onCancelAuto: () => void;
   selected: string[];
   onSelect: (ids: string[]) => void;
+  /** Cuts the video under these lines out of the timeline; missing when there is no video. */
+  onCutVideo?: (ranges: [number, number][]) => void;
 }) {
   const [model, setModel] = useState<string>(SPEECH_MODELS[1].id);
   const [language, setLanguage] = useState<SpeechLanguage>("auto");
@@ -279,10 +282,21 @@ export function CaptionsDrawer({
           }}>
             <Trash size={14} /> Xóa
           </button>
+          {onCutVideo && (
+            <button
+              title="Bỏ luôn đoạn video có những câu này"
+              onClick={() => onCutVideo(caps.filter((c) => selected.includes(c.id)).map((c) => [c.start_ms, c.end_ms]))}
+            >
+              <Scissors size={14} /> Cắt cả video
+            </button>
+          )}
           <button onClick={() => onSelect([])}>Bỏ chọn</button>
         </div>
       ) : caps.length > 0 ? (
-        <p className="hint">Kéo chuột trên dòng phụ đề (vàng) dưới dòng thời gian để chọn nhiều dòng, rồi bấm Delete để xóa.</p>
+        <p className="hint">
+          Kéo chuột trên dòng phụ đề (vàng) dưới dòng thời gian để chọn nhiều dòng, rồi bấm Delete để xóa. Nút kéo cắt cạnh mỗi dòng bỏ
+          luôn đoạn video có câu đó, như cắt một câu nói hỏng.
+        </p>
       ) : null}
       {caps.length === 0 ? (
         <p className="hint">Chưa có phụ đề. Thêm từng dòng tại vạch xem, hoặc nhập một file .srt có sẵn.</p>
@@ -308,6 +322,11 @@ export function CaptionsDrawer({
                     e.stopPropagation();
                   }}
                 />
+                {onCutVideo && (
+                  <button className="icon" title="Cắt bỏ đoạn video của câu này" onClick={() => onCutVideo([[c.start_ms, c.end_ms]])}>
+                    <Scissors size={14} />
+                  </button>
+                )}
                 <button
                   className="icon"
                   title="Xóa dòng này"

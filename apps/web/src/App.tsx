@@ -9,6 +9,7 @@ import type {
   Caption,
   Clip,
   ClipFit,
+  ClipZoom,
   Command,
   Frame,
   ImageContent,
@@ -25,7 +26,7 @@ import type {
 } from "./types";
 import { contentOf } from "./types";
 import { CaptionsDrawer, LANGUAGE_NAMES, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
-import { chunksToCaptions } from "./autoCaptions";
+import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
@@ -88,12 +89,16 @@ import { Timeline } from "./timeline";
 import {
   Player,
   clipAt,
+  clipLen,
+  clipStarts,
   drawTransitionFrame,
-  drawVideoFrame,
+  drawFrame,
   exportVideo,
   filmstrip,
   formatTime,
   loadAudio,
+  loadImage,
+  PHOTO_MS,
   loadVideo,
   speechAudio,
   timelineMs,
@@ -395,8 +400,7 @@ export default function App() {
     if (now && "tr" in now) {
       drawTransitionFrame(ctx, w, h, doc.background, now.tr.kind, now.p, now.a, now.b);
     } else {
-      const pic = now?.pic ?? null;
-      drawVideoFrame(ctx, w, h, doc.background, pic?.src ?? null, pic?.w ?? 0, pic?.h ?? 0);
+      drawFrame(ctx, w, h, doc.background, now?.pic ?? null);
     }
     const t = player.time;
     const hide = crop?.layerId ?? editing?.id ?? "";
@@ -1013,22 +1017,34 @@ export default function App() {
     run({
       op: "batch",
       label: "Thêm video",
-      commands: usable.map((m, i) => ({ op: "add_clip", clip: { id: ids[i], asset: m.id, in_ms: 0, out_ms: m.duration_ms } }) as Command),
+      commands: usable.map(
+        (m, i) =>
+          ({
+            op: "add_clip",
+            clip:
+              m.kind === "image"
+                ? // A photo shows for a few seconds with a slow zoom, so it doesn't sit still.
+                  { id: ids[i], asset: m.id, in_ms: 0, out_ms: PHOTO_MS, zoom: "in" }
+                : { id: ids[i], asset: m.id, in_ms: 0, out_ms: m.duration_ms },
+          }) as Command,
+      ),
     });
   };
 
   const addVideos = async () => {
-    const files = await pickFiles("video/*", true);
+    const files = await pickFiles("video/*,image/*", true);
     if (!files.length) return;
     setBusy("Đang đọc video…");
     try {
       const have = new Set(Object.keys(mediaRef.current));
       const added: VideoMedia[] = [];
       for (const f of files) {
+        const photo = (f.type || videoType(f.name)).startsWith("image/");
+        const base = photo ? "photo" : "video";
         let n = have.size + 1;
-        while (have.has(`video-${n}`)) n++;
-        have.add(`video-${n}`);
-        added.push(await loadVideo(f, `video-${n}`));
+        while (have.has(`${base}-${n}`)) n++;
+        have.add(`${base}-${n}`);
+        added.push(photo ? await loadImage(f, `${base}-${n}`) : await loadVideo(f, `${base}-${n}`));
       }
       const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
       mediaRef.current = next;
@@ -1046,7 +1062,7 @@ export default function App() {
     const at = clipAt(doc, t);
     if (!at) return;
     const clip = doc.clips![at.index];
-    const len = clip.out_ms - clip.in_ms;
+    const len = clipLen(clip);
     if (t - at.start < 100 || at.start + len - t < 100) {
       setNotice("Đưa vạch xem vào giữa một đoạn rồi bấm Tách");
       return;
@@ -1187,6 +1203,48 @@ export default function App() {
     } finally {
       asrCancel.current = null;
       setAutoCaptions(null);
+      setBusy(null);
+    }
+  };
+
+  /** Changes a clip's speed; subtitles over it stretch with it and later ones move along. */
+  const changeSpeed = (id: string, speed: number) => {
+    const clips = doc.clips ?? [];
+    const i = clips.findIndex((c) => c.id === id);
+    if (i < 0) return;
+    const start = clipStarts(clips)[i];
+    const before = clipLen(clips[i]);
+    const after = clipLen({ ...clips[i], speed });
+    const map = (t: number) => (t <= start ? t : t >= start + before ? t + after - before : start + ((t - start) * after) / before);
+    const captions = (doc.captions ?? []).map((c) => ({ ...c, start_ms: Math.round(map(c.start_ms)), end_ms: Math.round(map(c.end_ms)) }));
+    const commands: Command[] = [{ op: "update_clip", id, speed }];
+    if (captions.length) commands.push({ op: "set_captions", captions: captions.filter((c) => c.end_ms > c.start_ms) });
+    run({ op: "batch", label: "Đổi tốc độ", commands });
+  };
+
+  /** Cuts these stretches of the timeline out, in one undo step. */
+  const cutVideo = (ranges: [number, number][], label: string) => {
+    const commands = cutCommands(ranges, timelineMs(doc));
+    if (!commands.length) return false;
+    const before = timelineMs(doc);
+    if (!run({ op: "batch", label, commands })) return false;
+    setSelectedClip(null);
+    setSelectedCaptions([]);
+    const after = timelineMs(JSON.parse(studio.documentJson()) as SgmDocument);
+    setNotice(`Đã cắt, video ngắn đi ${((before - after) / 1000).toFixed(1).replace(".", ",")} giây. Ctrl+Z để bỏ.`);
+    return true;
+  };
+
+  const cutQuiet = async () => {
+    playerRef.current?.pause();
+    setBusy("Đang tìm những chỗ im lặng…");
+    try {
+      const audio = await speechAudio(doc, (id) => mediaRef.current[id]);
+      const quiet = audio ? quietStretches(audio, 16000) : [];
+      if (!quiet.length || !cutVideo(quiet, "Cắt khoảng lặng")) setNotice("Không thấy chỗ im lặng nào dài quá 0,6 giây");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
       setBusy(null);
     }
   };
@@ -1553,7 +1611,11 @@ export default function App() {
           if (!bytes) continue;
           const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: videoType(name) });
           const isSound = (opened.audio ?? []).some((a) => a.asset === id) && !(opened.clips ?? []).some((c) => c.asset === id);
-          loaded[id] = isSound ? await loadAudio(file, id) : await loadVideo(file, id);
+          loaded[id] = isSound
+            ? await loadAudio(file, id)
+            : videoType(name).startsWith("image/")
+              ? await loadImage(file, id)
+              : await loadVideo(file, id);
         }
         for (const old of Object.values(mediaRef.current)) URL.revokeObjectURL(old.url);
         mediaRef.current = loaded;
@@ -1698,11 +1760,11 @@ export default function App() {
               <>
                 <h3>Video</h3>
                 <button className="primary wide" onClick={addVideos} disabled={!!busy}>
-                  <Plus size={16} /> Thêm video
+                  <Plus size={16} /> Thêm video hoặc ảnh
                 </button>
                 <p className="hint">
-                  Video nằm ngay trên máy, không gửi đi đâu. Chọn nhiều tệp một lần thì chúng nối vào nhau theo thứ tự chọn. Bấm
-                  vào một video dưới đây để thêm lần nữa vào cuối.
+                  Video và ảnh nằm ngay trên máy, không gửi đi đâu. Chọn nhiều tệp một lần thì chúng nối vào nhau theo thứ tự chọn;
+                  ảnh hiện 3 giây với zoom chậm, kéo mép để dài hơn. Bấm vào một tệp dưới đây để thêm lần nữa vào cuối.
                 </p>
                 <div className="photo-grid">
                   {Object.values(media)
@@ -1710,7 +1772,7 @@ export default function App() {
                     .map((m) => (
                     <button key={m.id} className="photo video-thumb" title={m.name} onClick={() => appendClips([m])}>
                       {m.thumb && <img src={m.thumb} alt="" />}
-                      <span>{formatTime(m.duration_ms)}</span>
+                      <span>{m.kind === "image" ? "Ảnh" : formatTime(m.duration_ms)}</span>
                     </button>
                     ))}
                 </div>
@@ -1749,6 +1811,7 @@ export default function App() {
                 onCancelAuto={cancelAutoCaptions}
                 selected={selectedCaptions}
                 onSelect={setSelectedCaptions}
+                onCutVideo={(doc.clips ?? []).length ? (ranges) => cutVideo(ranges, ranges.length > 1 ? "Cắt các câu" : "Cắt câu") : undefined}
               />
             )}
             {tool === "templates" && (
@@ -2125,6 +2188,8 @@ export default function App() {
             }}
             onAddVideo={addVideos}
             onSplit={splitAtPlayhead}
+            onCutQuiet={cutQuiet}
+            busy={!!busy}
             onDelete={removeClip}
             run={run}
             runMerging={runMerging}
@@ -2231,6 +2296,8 @@ export default function App() {
                   media={media}
                   onVolume={(v) => selectedClip && runMerging({ op: "update_clip", id: selectedClip, volume: v }, `volume:${selectedClip}`)}
                   onFit={(fit) => selectedClip && run({ op: "update_clip", id: selectedClip, fit })}
+                  onSpeed={(speed) => selectedClip && changeSpeed(selectedClip, speed)}
+                  onZoom={(zoom) => selectedClip && run({ op: "update_clip", id: selectedClip, zoom })}
                   onTransition={(tr, merge) =>
                     selectedClip &&
                     (merge
@@ -2384,12 +2451,21 @@ function AnimPanel({
   );
 }
 
+const SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3, 4];
+const ZOOMS: { label: string; zoom: ClipZoom | null }[] = [
+  { label: "Không", zoom: null },
+  { label: "Tiến vào", zoom: "in" },
+  { label: "Lùi ra", zoom: "out" },
+];
+
 function VideoPanel({
   doc,
   clip,
   media,
   onVolume,
   onFit,
+  onSpeed,
+  onZoom,
   onTransition,
   onEnd,
   onRemove,
@@ -2403,19 +2479,69 @@ function VideoPanel({
   onVolume: (v: number) => void;
   onTransition: (tr: Transition | null, merge?: boolean) => void;
   onFit: (fit: ClipFit) => void;
+  onSpeed: (speed: number) => void;
+  onZoom: (zoom: ClipZoom | null) => void;
   onEnd: () => void;
   onRemove: () => void;
   onSplit: () => void;
   onBackground: (c: string) => void;
   onSize: (w: number, h: number) => void;
 }) {
+  if (clip && media[clip.asset]?.kind === "image") {
+    return (
+      <>
+        <h3>Ảnh</h3>
+        <p className="hint">
+          {media[clip.asset].name}. Hiện {formatTime(clipLen(clip))}; kéo mép đoạn trên dòng thời gian để hiện lâu hơn, tối đa 1 phút.
+        </p>
+        <label className="field-label">Cách đặt hình</label>
+        <div className="row">
+          <button className={(clip.fit ?? "contain") === "contain" ? "active" : ""} onClick={() => onFit("contain")}>
+            Vừa khung
+          </button>
+          <button className={clip.fit === "cover" ? "active" : ""} onClick={() => onFit("cover")}>
+            Kín khung
+          </button>
+        </div>
+        <label className="field-label">Zoom chậm</label>
+        <div className="row">
+          {ZOOMS.map((z) => (
+            <button key={z.label} className={(clip.zoom ?? null) === z.zoom ? "active" : ""} onClick={() => onZoom(z.zoom)}>
+              {z.label}
+            </button>
+          ))}
+        </div>
+        {(doc.clips ?? []).findIndex((c) => c.id === clip.id) > 0 && (
+          <>
+            <label className="field-label">Chuyển cảnh từ đoạn trước</label>
+            <div className="row">
+              {TRANSITIONS.map((t) => (
+                <button
+                  key={t.label}
+                  className={(clip.transition?.kind ?? null) === t.kind ? "active" : ""}
+                  onClick={() => onTransition(t.kind ? { kind: t.kind, duration_ms: clip.transition?.duration_ms ?? 600 } : null)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        <div className="row">
+          <button className="danger" onClick={onRemove}>
+            <Trash size={14} /> Xóa ảnh
+          </button>
+        </div>
+      </>
+    );
+  }
   if (clip) {
     const m = media[clip.asset];
     return (
       <>
         <h3>Đoạn video</h3>
         <p className="hint">
-          {m?.name ?? "Thiếu tệp gốc, hãy thêm lại video này"}. Dài {formatTime(clip.out_ms - clip.in_ms)}, lấy từ{" "}
+          {m?.name ?? "Thiếu tệp gốc, hãy thêm lại video này"}. Dài {formatTime(clipLen(clip))}, lấy từ{" "}
           {formatTime(clip.in_ms)} đến {formatTime(clip.out_ms)} của tệp gốc.
         </p>
         <Slider
@@ -2435,6 +2561,22 @@ function VideoPanel({
           <button className={clip.fit === "cover" ? "active" : ""} onClick={() => onFit("cover")}>
             Kín khung
           </button>
+        </div>
+        <label className="field-label">Tốc độ</label>
+        <div className="row">
+          {SPEEDS.map((v) => (
+            <button key={v} className={(clip.speed ?? 1) === v ? "active" : ""} onClick={() => onSpeed(v)}>
+              {String(v).replace(".", ",")}×
+            </button>
+          ))}
+        </div>
+        <label className="field-label">Zoom chậm</label>
+        <div className="row">
+          {ZOOMS.map((z) => (
+            <button key={z.label} className={(clip.zoom ?? null) === z.zoom ? "active" : ""} onClick={() => onZoom(z.zoom)}>
+              {z.label}
+            </button>
+          ))}
         </div>
         {(doc.clips ?? []).findIndex((c) => c.id === clip.id) > 0 ? (
           <>
