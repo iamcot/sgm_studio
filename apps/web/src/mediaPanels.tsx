@@ -1,7 +1,7 @@
 // Panels for Video mode's sound and subtitles: the music drawer, the selected music piece, and
 // the subtitle list with its style. Every change is a core command, so it can be undone.
 import { useState } from "react";
-import { Download, Plus, Trash, Upload, Volume2, VolumeX } from "lucide-react";
+import { Download, Plus, Trash, Upload, Volume2, VolumeX, WandSparkles } from "lucide-react";
 import { FONTS } from "./brand";
 import { ColorField, Slider } from "./panels";
 import type { AudioItem, Caption, CaptionStyle, Command, SgmDocument } from "./types";
@@ -122,6 +122,15 @@ export function MusicPanel({
   );
 }
 
+/** Speech models the app can use, smallest first. */
+export const SPEECH_MODELS = [
+  { id: "onnx-community/whisper-base", label: "Nhanh", note: "khoảng 80 MB, nghe kém hơn" },
+  { id: "onnx-community/whisper-small", label: "Chuẩn", note: "khoảng 250 MB, nghe tốt hơn" },
+] as const;
+
+/** Where automatic subtitles are: downloading the model, listening, or not running. */
+export type AutoState = { stage: "preparing" | "download" | "listening"; progress: number; loaded: number; total: number } | null;
+
 /** Drawer: the subtitle lines and how they look. */
 export function CaptionsDrawer({
   doc,
@@ -134,6 +143,9 @@ export function CaptionsDrawer({
   onImport,
   onExport,
   onNotice,
+  auto,
+  onAuto,
+  onCancelAuto,
 }: {
   doc: SgmDocument;
   time: number;
@@ -145,7 +157,12 @@ export function CaptionsDrawer({
   onImport: () => void;
   onExport: () => void;
   onNotice: (s: string) => void;
+  auto: AutoState;
+  onAuto: (model: string) => void;
+  onCancelAuto: () => void;
 }) {
+  const [model, setModel] = useState<string>(SPEECH_MODELS[1].id);
+  const mb = (n: number) => Math.round(n / 1e6);
   const caps = doc.captions ?? [];
   const style = doc.caption_style ?? DEFAULT_CAPTION_STYLE;
   const total = timelineMs(doc);
@@ -182,8 +199,45 @@ export function CaptionsDrawer({
   return (
     <>
       <h3>Phụ đề</h3>
+      <div className="auto-captions">
+        {auto ? (
+          <>
+            <div className="progress">
+              <div style={{ width: `${auto.stage === "download" ? Math.round(auto.progress) : 100}%` }} className={auto.stage === "download" ? "" : "busy"} />
+            </div>
+            <p className="hint">
+              {auto.stage === "preparing"
+                ? "Đang lấy tiếng từ các đoạn video…"
+                : auto.stage === "download"
+                  ? `Đang tải model nhận giọng: ${mb(auto.loaded)} / ${mb(auto.total) || "?"} MB. Chỉ tải lần đầu.`
+                  : "Đang nghe và chép lời. Video dài thì chờ lâu hơn một chút."}
+            </p>
+            <button onClick={onCancelAuto}>Hủy</button>
+          </>
+        ) : (
+          <>
+            <button className="primary wide" onClick={() => onAuto(model)} disabled={!(doc.clips ?? []).length}>
+              <WandSparkles size={16} /> Tự tạo phụ đề
+            </button>
+            <label className="field">
+              <span>Model nhận giọng</span>
+              <select value={model} onChange={(e) => setModel(e.target.value)}>
+                {SPEECH_MODELS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}: {m.note}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="hint">
+              App nghe tiếng của các đoạn video rồi chép thành phụ đề, chạy ngay trên máy, không gửi tiếng đi đâu. Lần đầu dùng
+              cần tải model nhận giọng về máy. Nghe xong thì sửa lại chữ sai ở danh sách dưới.
+            </p>
+          </>
+        )}
+      </div>
       <div className="row">
-        <button className="primary" onClick={addHere}>
+        <button onClick={addHere}>
           <Plus size={14} /> Thêm dòng ở vạch xem
         </button>
       </div>

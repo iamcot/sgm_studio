@@ -582,6 +582,20 @@ export class Player {
   }
 }
 
+/**
+ * The clips' own sound as 16 kHz mono, the input speech recognition wants. Clips that are muted
+ * in the edit still count, since their words may be the ones to subtitle. Null when no clip has sound.
+ */
+export async function speechAudio(doc: SgmDocument, media: (id: string) => VideoMedia | undefined): Promise<Float32Array | null> {
+  const total = timelineMs(doc);
+  if (!total || !(doc.clips ?? []).some((c) => media(c.asset)?.hasAudio)) return null;
+  const buf = await mixSound(doc, media, total, { rate: 16000, channels: 1, music: false, ignoreVolume: true });
+  const data = buf.getChannelData(0);
+  let loud = 0;
+  for (let i = 0; i < data.length; i += 64) loud = Math.max(loud, Math.abs(data[i]));
+  return loud < 0.01 ? null : data;
+}
+
 /** Draws one frame of the video (without layers) onto a canvas of the document's size. */
 export function drawVideoFrame(
   ctx: CanvasRenderingContext2D,
@@ -772,15 +786,22 @@ export async function exportVideo(opts: {
   };
 }
 
-/** The sound of every clip, trimmed, set to its volume and laid end to end, at 48 kHz stereo. */
-async function mixSound(doc: SgmDocument, media: (id: string) => VideoMedia | undefined, totalMs: number): Promise<AudioBuffer> {
-  const rate = 48000;
-  const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil((totalMs / 1000) * rate)), rate);
+/**
+ * The sound of every clip, trimmed, set to its volume and laid end to end, plus the music, at
+ * 48 kHz stereo. Speech recognition asks for 16 kHz mono without the music.
+ */
+async function mixSound(
+  doc: SgmDocument,
+  media: (id: string) => VideoMedia | undefined,
+  totalMs: number,
+  { rate = 48000, channels = 2, music = true, ignoreVolume = false } = {},
+): Promise<AudioBuffer> {
+  const ctx = new OfflineAudioContext(channels, Math.max(1, Math.ceil((totalMs / 1000) * rate)), rate);
   const clips = doc.clips ?? [];
   const starts = clipStarts(clips);
   for (let i = 0; i < clips.length; i++) {
     const clip = clips[i];
-    const volume = clip.volume ?? 1;
+    const volume = ignoreVolume ? 1 : (clip.volume ?? 1);
     const m = media(clip.asset);
     if (!m?.hasAudio || volume <= 0) continue;
     const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
@@ -839,7 +860,7 @@ async function mixSound(doc: SgmDocument, media: (id: string) => VideoMedia | un
     }
   }
   // The music track: each piece trimmed, placed and faded as on the timeline.
-  for (const a of doc.audio ?? []) {
+  for (const a of music ? (doc.audio ?? []) : []) {
     const sound = media(a.asset)?.sound;
     const volume = a.volume ?? 1;
     if (!sound || volume <= 0 || a.start_ms >= totalMs) continue;

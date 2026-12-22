@@ -24,7 +24,9 @@ import type {
   VectorContent,
 } from "./types";
 import { contentOf } from "./types";
-import { CaptionsDrawer, MusicDrawer, MusicPanel } from "./mediaPanels";
+import { CaptionsDrawer, MusicDrawer, MusicPanel, type AutoState } from "./mediaPanels";
+import { chunksToCaptions } from "./autoCaptions";
+import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
 import { applyRatio, dragBox, finishCrop, startCrop, RATIOS, type CropState, type Handle } from "./crop";
@@ -92,6 +94,7 @@ import {
   formatTime,
   loadAudio,
   loadVideo,
+  speechAudio,
   timelineMs,
   videoType,
   type VideoMedia,
@@ -264,6 +267,9 @@ export default function App() {
   const [playing, setPlaying] = useState(false);
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
   const [selectedAudio, setSelectedAudio] = useState<string | null>(null);
+  const [autoCaptions, setAutoCaptions] = useState<AutoState>(null);
+  const asrWorker = useRef<Worker | null>(null);
+  const asrCancel = useRef<(() => void) | null>(null);
   const exportCancel = useRef(false);
   const [videoExport, setVideoExport] = useState<number | null>(null);
 
@@ -1096,6 +1102,69 @@ export default function App() {
     if (run({ op: "set_captions", captions })) setNotice(`Đã nhập ${captions.length} dòng phụ đề từ ${file.name}`);
   };
 
+  /** Listens to the clips on this computer and fills in the subtitles. */
+  const runAutoCaptions = async (model: string) => {
+    playerRef.current?.pause();
+    setAutoCaptions({ stage: "preparing", progress: 0, loaded: 0, total: 0 });
+    const d = doc;
+    const s = studio;
+    try {
+      const audio = await speechAudio(d, (id) => mediaRef.current[id]);
+      if (!audio) {
+        setAutoCaptions(null);
+        setNotice("Các đoạn video không có tiếng nói để chép thành phụ đề");
+        return;
+      }
+      const worker = (asrWorker.current ??= new Worker(new URL("./asr.worker.ts", import.meta.url), { type: "module" }));
+      const chunks = await new Promise<{ timestamp: [number, number | null]; text: string }[]>((resolve, reject) => {
+        worker.onmessage = (e: MessageEvent<AsrMessage>) => {
+          const m = e.data;
+          if (m.type === "download") setAutoCaptions({ stage: "download", progress: m.progress, loaded: m.loaded, total: m.total });
+          else if (m.type === "listening") setAutoCaptions({ stage: "listening", progress: 0, loaded: 0, total: 0 });
+          else if (m.type === "done") resolve(m.chunks);
+          else reject(new Error(m.message));
+        };
+        worker.onerror = (e) => reject(new Error(e.message || "Bộ nhận giọng gặp lỗi"));
+        asrCancel.current = () => reject(new Error("cancelled"));
+        worker.postMessage({ audio, model }, [audio.buffer]);
+      });
+      const used = new Set([...d.layers.map((l) => l.id), ...(d.clips ?? []).map((c) => c.id), ...(d.audio ?? []).map((a) => a.id)]);
+      let n = 1;
+      const captions = chunksToCaptions(chunks, timelineMs(d), () => {
+        while (used.has(`cap-${n}`)) n++;
+        return `cap-${n++}`;
+      });
+      if (!captions.length) {
+        setNotice("Không nghe ra lời nói nào trong video");
+      } else {
+        s.apply(JSON.stringify({ op: "set_captions", captions }));
+        setVersion((v) => v + 1);
+        setNotice(`Đã tạo ${captions.length} dòng phụ đề. Xem lại và sửa chữ sai; Ctrl+Z để bỏ.`);
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === "cancelled") {
+        setNotice("Đã hủy tự tạo phụ đề");
+        return;
+      }
+      setError(
+        /fetch|network|Failed to load|404|ERR_/i.test(msg)
+          ? `Không tải được model nhận giọng. Kiểm tra mạng rồi thử lại. (${msg})`
+          : `Tự tạo phụ đề không chạy được: ${msg}`,
+      );
+    } finally {
+      asrCancel.current = null;
+      setAutoCaptions(null);
+    }
+  };
+
+  const cancelAutoCaptions = () => {
+    // Stopping the worker is the only way to stop a model mid-way; the next run starts a new one.
+    asrWorker.current?.terminate();
+    asrWorker.current = null;
+    asrCancel.current?.();
+  };
+
   const exportSrt = async () => {
     try {
       const where = await saveBytes(new TextEncoder().encode(studio.captionsSrt()), "phu-de.srt", "srt");
@@ -1642,6 +1711,9 @@ export default function App() {
                 onImport={importSrt}
                 onExport={exportSrt}
                 onNotice={setNotice}
+                auto={autoCaptions}
+                onAuto={runAutoCaptions}
+                onCancelAuto={cancelAutoCaptions}
               />
             )}
             {tool === "templates" && (

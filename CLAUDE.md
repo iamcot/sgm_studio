@@ -10,7 +10,7 @@
   compares renders pixel for pixel across Linux, Windows and macOS.
 - Checks before pushing: `cargo fmt --all`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test`, `npm run wasm`, `node scripts/smoke-wasm.mjs`, `node scripts/smoke-wasm-ai.mjs`,
-  `node scripts/test-crop.mjs`, `node scripts/test-collage.mjs`, `node scripts/test-align.mjs`, `npm run typecheck -w apps/web`.
+  `node scripts/test-crop.mjs`, `node scripts/test-collage.mjs`, `node scripts/test-align.mjs`, `node scripts/test-captions.mjs`, `npm run typecheck -w apps/web`.
 - CI runs a newer clippy than some local toolchains: iterate pixels with `as_chunks::<4>()`,
   never `chunks_exact(4)`: CI's clippy rejects `chunks_exact` with a constant chunk size.
 - AI runs on the device in `sgm-ai` (tract, pure Rust). Its WebAssembly module `sgm-ai-wasm`
@@ -39,3 +39,7 @@
   Subtitles are `Document.captions` + `caption_style`, drawn by the Rust renderer at a moment;
   `.srt` read/write is `sgm_core::srt`. Layer, clip, sound and caption ids share one namespace
   (`Document::id_in_use`).
+- Automatic subtitles: `apps/web/src/asr.worker.ts` runs Whisper through transformers.js in a
+  worker, loaded only when the button is pressed. The ONNX runtime files are bundled (wasmPaths),
+  never fetched from a CDN; the model downloads from Hugging Face, which the desktop CSP allows
+  in connect-src. `autoCaptions.ts` turns chunks into lines (tested by scripts/test-captions.mjs).

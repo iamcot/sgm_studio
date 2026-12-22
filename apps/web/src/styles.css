@@ -457,3 +457,7 @@ button.wide { width: 100%; padding: 10px; }
 .caption-row .caption-time { grid-column: 1 / 3; justify-self: start; font-size: 11px; padding: 2px 6px; color: var(--muted); }
 .caption-row textarea { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; padding: 6px; resize: vertical; }
 .subhead { margin: 14px 0 6px; font-size: 13px; }
+
+.auto-captions { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.progress > div.busy { animation: progress-pulse 1.2s ease-in-out infinite; }
+@keyframes progress-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }

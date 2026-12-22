@@ -106,6 +106,7 @@ jobs:
           node scripts/test-crop.mjs
           node scripts/test-collage.mjs
           node scripts/test-align.mjs
+          node scripts/test-captions.mjs
       - name: Size report
         run: |
           {

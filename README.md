@@ -50,7 +50,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Chế độ **Video** (bản đầu): thêm nhiều video nối nhau, khung dọc 9:16, vuông hoặc ngang; dòng thời gian có ảnh xem trước, kéo mép để cắt đầu đuôi, kéo để đổi thứ tự, tách đoạn tại đầu phát (phím S), chỉnh âm lượng từng đoạn. Chữ, ảnh, sticker, hình khối đặt lên video và chọn được giây bắt đầu, kết thúc. Xuất MP4 có tiếng, ngay trên máy. Mọi thao tác undo được. Đọc và ghi video bằng thư viện Mediabunny (giấy phép MPL-2.0).
 - [x] Video đợt 2: lưu và mở dự án video (file `.sgm` gói luôn các tệp video), 5 kiểu chuyển cảnh giữa các đoạn (Mờ dần, Qua màu nền, Đẩy sang, Quét, Phóng to) có cả chuyển tiếng, và hiệu ứng hiện, tắt cho chữ, sticker, ảnh (Hiện dần, Bay lên, Trượt vào, Nảy ra, Thu về, Gõ chữ từng chữ cái). Xem trước và file xuất ra giống nhau.
 - [x] Video đợt 3: dòng nhạc nền riêng (thêm nhiều bài, kéo dời, cắt hai đầu, âm lượng, to dần, nhỏ dần, một nút tắt tiếng gốc của mọi đoạn), từng đoạn chọn Vừa khung hay Kín khung, phụ đề (thêm từng dòng ở vạch xem, sửa chữ, kéo đổi lúc hiện, nhập và lưu file .srt, chỉnh cỡ, vị trí, phông, màu, viền, nền mờ).
-- [ ] Video tiếp theo: phụ đề tự nhận giọng tiếng Việt (cần tải model nhận giọng về máy), đổi tốc độ đoạn, chữ chạy theo nhịp nhạc.
+- [x] Nút **Tự tạo phụ đề**: nghe tiếng các đoạn video bằng Whisper chạy ngay trên máy (transformers.js, giấy phép Apache-2.0; model Whisper giấy phép MIT), rồi điền các dòng phụ đề có giờ. Lần đầu dùng tải model từ Hugging Face (Nhanh khoảng 80 MB, Chuẩn khoảng 250 MB), lần sau lấy từ bộ nhớ trình duyệt. Dùng card đồ họa nếu máy có WebGPU. *Chưa thử được với model thật trên máy chủ dựng app, xem Giới hạn.*
+- [ ] Video tiếp theo: đổi tốc độ đoạn, chữ chạy theo nhịp nhạc.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
@@ -122,6 +123,7 @@ npm run desktop          # mở app desktop ở chế độ dev, sửa code là 
 | `node scripts/test-crop.mjs` | Test phần tính toán khung cắt của giao diện |
 | `node scripts/test-collage.mjs` | Test bố cục ghép ảnh và bộ lọc |
 | `node scripts/test-align.mjs` | Test căn chỉnh, dàn đều, bắt dính |
+| `node scripts/test-captions.mjs` | Test chia lời nhận được thành dòng phụ đề |
 
 Lần build Rust đầu tiên hơi lâu, các lần sau nhanh. App tự build trên máy mình thì không bị cảnh báo
 "chưa ký" như bản tải từ CI.
@@ -203,7 +205,9 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
 31. Bấm một đoạn video quay ngang, chọn **Kín khung**: hình phóng lên kín khung dọc, không còn viền đen.
 32. Mở ngăn **Phụ đề**: bấm **Thêm dòng ở vạch xem** rồi gõ chữ, hoặc **Nhập file .srt**. Chỉnh cỡ, vị trí, tích
     **Nền mờ sau chữ**. Phụ đề nằm trên dòng vàng, kéo để đổi lúc hiện. **Lưu file .srt** để đăng kèm lên YouTube.
-33. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+33. Thêm một video có người nói tiếng Việt, mở ngăn **Phụ đề**, bấm **Tự tạo phụ đề**. Lần đầu sẽ thấy thanh tải model,
+    sau đó là "Đang nghe và chép lời". Xong thì danh sách phụ đề hiện ra, sửa chữ sai rồi xem lại trên khung.
+34. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
@@ -221,7 +225,10 @@ Giới hạn đã biết:
 - Chuyển cảnh lấy thêm hình ở sau điểm cắt của đoạn trước và trước điểm cắt của đoạn sau; nếu đoạn đã sát đầu hay
   cuối tệp gốc thì phần thiếu đứng hình ở khung đầu hoặc cuối.
 - Kín khung luôn lấy phần giữa hình, chưa kéo chọn phần nào của hình được giữ lại.
-- Nhạc dài hơn video thì phần thừa bị cắt khi xuất. Phụ đề chưa tự nhận giọng nói, phải gõ hoặc nhập file .srt.
+- Nhạc dài hơn video thì phần thừa bị cắt khi xuất.
+- Tự tạo phụ đề mới thử phần lấy tiếng, chia dòng và báo lỗi khi không tải được model; máy chủ dựng app không vào được
+  Hugging Face nên chưa chạy thử với model thật. Model Nhanh nghe tiếng Việt kém, nên dùng Chuẩn. Model có thể nghe ra
+  câu không có thật lúc video im lặng (kiểu "hãy đăng ký kênh"); app tự bỏ vài câu hay gặp, còn lại cần sửa tay.
 - Video xuất ra 30 khung một giây, H.264 nếu trình duyệt hay máy hỗ trợ. Tiếng là AAC trên Windows và macOS;
   một số bản Chromium trên Linux không có AAC nên tiếng là Opus.
 - Video chạy bằng tính năng có sẵn của trình duyệt (WebCodecs): cần Chrome, Edge hoặc Safari mới; Firefox cũ chưa chạy.
