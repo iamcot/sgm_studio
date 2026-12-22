@@ -17,13 +17,19 @@ type LayerBase = {
   group?: string;
   /** In a video, when the layer shows; missing = the whole time. */
   time?: TimeRange;
+  anim_in?: Anim;
+  anim_out?: Anim;
 };
 
 /** Milliseconds on the video timeline, from start_ms up to, not including, end_ms. */
 export type TimeRange = { start_ms: number; end_ms: number };
 
 /** A piece of a source video on the main track. */
-export type Clip = { id: string; asset: string; in_ms: number; out_ms: number; volume?: number };
+export type TransitionKind = "fade" | "dip" | "slide" | "wipe" | "zoom";
+export type Transition = { kind: TransitionKind; duration_ms: number };
+export type Clip = { id: string; asset: string; in_ms: number; out_ms: number; volume?: number; transition?: Transition };
+export type AnimKind = "fade" | "rise" | "slide" | "pop" | "zoom" | "type";
+export type Anim = { kind: AnimKind; duration_ms: number };
 
 /** A soft shadow under a layer: offset and blur in canvas pixels. */
 export type Shadow = { color: string; x: number; y: number; blur: number };
@@ -115,6 +121,8 @@ export type LayerPatch = Partial<{
   shadow: Shadow | null;
   group: string;
   time: TimeRange | null;
+  anim_in: Anim | null;
+  anim_out: Anim | null;
   content: TextContent | ShapeContent | ImageContent | VectorContent;
 }>;
 
@@ -126,7 +134,7 @@ export type Command =
   | { op: "set_canvas"; width?: number; height?: number; background?: string }
   | { op: "add_clip"; clip: Clip; index?: number }
   | { op: "remove_clip"; id: string }
-  | { op: "update_clip"; id: string; in_ms?: number; out_ms?: number; volume?: number }
+  | { op: "update_clip"; id: string; in_ms?: number; out_ms?: number; volume?: number; transition?: Transition | null }
   | { op: "move_clip"; id: string; index: number }
   | { op: "split_clip"; id: string; at_ms: number; new_id: string }
   | { op: "set_duration"; duration_ms: number }
@@ -147,6 +155,8 @@ export function contentOf(layer: Layer): TextContent | ShapeContent | ImageConte
     shadow: _s,
     group: _g,
     time: _t,
+    anim_in: _ai,
+    anim_out: _ao,
     ...content
   } = layer;
   return content as TextContent | ShapeContent | ImageContent | VectorContent;

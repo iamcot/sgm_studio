@@ -2,7 +2,7 @@
 // showing when it appears, the ruler and the playhead. Every change is a core command, so it
 // can be undone; a whole drag is one undo step.
 import { useEffect, useRef, useState } from "react";
-import { Minus, Pause, Play, Plus, Scissors, Trash, Film } from "lucide-react";
+import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend } from "lucide-react";
 import type { Command, Layer, SgmDocument } from "./types";
 import { clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
 
@@ -214,6 +214,23 @@ export function Timeline({
                 </div>
               );
             })}
+            {clips.map((c, i) =>
+              i === 0 ? null : (
+                <button
+                  key={`cut-${c.id}`}
+                  className={`tl-cut ${c.transition ? "on" : ""}`}
+                  style={{ left: px(starts[i]) }}
+                  title={c.transition ? "Chuyển cảnh: bấm để sửa" : "Thêm chuyển cảnh"}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    if (!c.transition) run({ op: "update_clip", id: c.id, transition: { kind: "fade", duration_ms: 600 } });
+                    onSelectClip(c.id);
+                  }}
+                >
+                  <Blend />
+                </button>
+              ),
+            )}
           </div>
           {layers.map((l) => {
             const s = l.time?.start_ms ?? 0;

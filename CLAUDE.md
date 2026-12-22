@@ -28,3 +28,9 @@
   for when a layer shows). Decoding, preview and MP4 export run in the browser with Mediabunny
   (`apps/web/src/video.ts`, MPL-2.0, WebCodecs); the core only renders the overlay per moment
   (`renderOverlayRgba`). Clip ids and layer ids share one namespace.
+- Transitions sit centred on a cut and keep the timeline length (the old clip runs past its out
+  point, the new one starts early). Core rule: `Document::transition_at_cut`; `video.ts` mirrors it
+  (`transitionAtCut`) for preview and export, and both draw with `drawTransitionFrame`. Layer
+  animations (`anim_in`/`anim_out`) are drawn by the Rust renderer from `Layer::motion_at`; the app
+  redraws the overlay when `overlayKey(t)` changes. Video projects keep the source files under
+  `media/` in the `.sgm` zip (`project::save_with_media`).

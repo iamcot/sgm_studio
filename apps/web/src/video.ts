@@ -20,7 +20,7 @@ import {
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
 } from "mediabunny";
-import type { Clip, SgmDocument } from "./types";
+import type { Clip, SgmDocument, TransitionKind } from "./types";
 
 export type VideoMedia = {
   id: string;
@@ -69,6 +69,17 @@ export async function loadVideo(file: File, id: string): Promise<VideoMedia> {
   }
 }
 
+/** The MIME type for a video file name, so a video taken out of a project plays again. */
+export function videoType(name: string): string {
+  const ext = name.toLowerCase().split(".").pop() ?? "";
+  return (
+    { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska" } as Record<
+      string,
+      string
+    >
+  )[ext] ?? "video/mp4";
+}
+
 /** Where the timeline is at `t`: same rule as `Document::clip_at` in sgm-core. */
 export function clipAt(doc: SgmDocument, t: number): { index: number; start: number; source: number } | null {
   const clips = doc.clips ?? [];
@@ -113,9 +124,120 @@ export function containBox(w: number, h: number, W: number, H: number) {
   return { x: (W - dw) / 2, y: (H - dh) / 2, w: dw, h: dh };
 }
 
+/** A transition as it plays: same rule as `Document::transition_at_cut` in sgm-core. */
+export type TransitionAt = { index: number; kind: TransitionKind; start: number; end: number };
+
+export function transitionAtCut(doc: SgmDocument, index: number, starts = clipStarts(doc.clips ?? [])): TransitionAt | null {
+  const clips = doc.clips ?? [];
+  if (index < 1 || index >= clips.length) return null;
+  const tr = clips[index].transition;
+  if (!tr) return null;
+  const len = Math.min(tr.duration_ms, clips[index].out_ms - clips[index].in_ms, clips[index - 1].out_ms - clips[index - 1].in_ms);
+  const start = starts[index] - Math.floor(len / 2);
+  return { index, kind: tr.kind, start, end: start + len };
+}
+
+export function transitionAt(doc: SgmDocument, t: number): TransitionAt | null {
+  const starts = clipStarts(doc.clips ?? []);
+  for (let i = 1; i < (doc.clips ?? []).length; i++) {
+    const tr = transitionAtCut(doc, i, starts);
+    if (tr && t >= tr.start && t < tr.end) return tr;
+  }
+  return null;
+}
+
+/** Where clip `index` is in its source at timeline moment `t` (may run past its ends in a transition). */
+export function sourceTime(doc: SgmDocument, index: number, t: number, starts = clipStarts(doc.clips ?? [])): number {
+  const clip = doc.clips![index];
+  return Math.max(0, clip.in_ms + t - starts[index]);
+}
+
+export type Picture = { src: CanvasImageSource; w: number; h: number } | null;
+
+/** Draws a frame fitted in the W×H box, moved by `dx` and scaled around the centre. */
+function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: string, pic: Picture, dx = 0, scale = 1) {
+  ctx.save();
+  ctx.translate(W / 2 + dx, H / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-W / 2, -H / 2);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  if (pic && pic.w && pic.h) {
+    const b = containBox(pic.w, pic.h, W, H);
+    ctx.drawImage(pic.src, b.x, b.y, b.w, b.h);
+  }
+  ctx.restore();
+}
+
+const ease = (p: number) => 1 - (1 - p) * (1 - p) * (1 - p);
+
 /**
- * Plays the timeline with one <video> element per source file. The elements sit in a hidden
- * box in the page, because some webviews only play videos that are in the document.
+ * One frame of a transition from `a` (the old clip) to `b` (the new one), `p` from 0 to 1.
+ * Used by both the preview and the export, so what you see is what you get.
+ */
+export function drawTransitionFrame(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  background: string,
+  kind: TransitionKind,
+  p: number,
+  a: Picture,
+  b: Picture,
+) {
+  const bg = cssColor(background);
+  const e = ease(p);
+  switch (kind) {
+    case "fade":
+      drawPicture(ctx, W, H, bg, a);
+      ctx.globalAlpha = p;
+      drawPicture(ctx, W, H, bg, b);
+      ctx.globalAlpha = 1;
+      break;
+    case "dip": {
+      const first = p < 0.5;
+      drawPicture(ctx, W, H, bg, first ? a : b);
+      ctx.globalAlpha = first ? p * 2 : (1 - p) * 2;
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case "slide":
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.clip();
+      drawPicture(ctx, W, H, bg, a, -e * W);
+      drawPicture(ctx, W, H, bg, b, (1 - e) * W);
+      ctx.restore();
+      break;
+    case "wipe":
+      drawPicture(ctx, W, H, bg, a);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, W * p, H);
+      ctx.clip();
+      drawPicture(ctx, W, H, bg, b);
+      ctx.restore();
+      break;
+    case "zoom":
+      drawPicture(ctx, W, H, bg, a);
+      ctx.globalAlpha = Math.min(1, p * 2);
+      drawPicture(ctx, W, H, bg, b, 0, 0.5 + 0.5 * e);
+      ctx.globalAlpha = 1;
+      break;
+  }
+}
+
+function cssColor(c: string) {
+  return c.length === 9 ? `#${c.slice(1, 7)}` : c;
+}
+
+/**
+ * Plays the timeline with one <video> element per clip, so two clips can show at once during
+ * a transition (even two pieces of the same file). The elements sit in a hidden box in the
+ * page, because some webviews only play videos that are in the document.
  */
 export class Player {
   time = 0;
@@ -140,55 +262,88 @@ export class Player {
 
   dispose() {
     this.pause();
+    for (const [, el] of this.els) el.removeAttribute("src");
     this.box.remove();
   }
 
-  private element(assetId: string): HTMLVideoElement | null {
-    const m = this.getMedia(assetId);
+  /** Forgets every element, after the media changed (a project was opened). */
+  reset() {
+    this.pause();
+    for (const [, el] of this.els) {
+      el.removeAttribute("src");
+      el.remove();
+    }
+    this.els.clear();
+    this.time = 0;
+  }
+
+  private element(clip: Clip): HTMLVideoElement | null {
+    const m = this.getMedia(clip.asset);
     if (!m) return null;
-    let el = this.els.get(assetId);
+    let el = this.els.get(clip.id);
+    if (el && el.dataset.asset !== clip.asset) {
+      el.remove();
+      el = undefined;
+    }
     if (!el) {
       el = document.createElement("video");
+      el.dataset.asset = clip.asset;
       el.src = m.url;
       el.preload = "auto";
       el.playsInline = true;
       el.addEventListener("seeked", () => this.onChange());
       el.addEventListener("loadeddata", () => this.onChange());
       this.box.appendChild(el);
-      this.els.set(assetId, el);
+      this.els.set(clip.id, el);
     }
     return el;
   }
 
-  /** The element showing the current frame, and the clip it plays. */
-  current(): { el: HTMLVideoElement; clip: Clip } | null {
+  private picture(clip: Clip | undefined): Picture {
+    const el = clip ? this.element(clip) : null;
+    return el && el.readyState >= 2 ? { src: el, w: el.videoWidth, h: el.videoHeight } : null;
+  }
+
+  /** What to draw now: one clip's frame, or two clips in a transition. */
+  frame(): { pic: Picture } | { tr: TransitionAt; p: number; a: Picture; b: Picture } | null {
     const doc = this.getDoc();
+    const clips = doc.clips ?? [];
+    const tr = transitionAt(doc, this.time);
+    if (tr) {
+      const p = Math.min(1, Math.max(0, (this.time - tr.start) / Math.max(1, tr.end - tr.start)));
+      return { tr, p, a: this.picture(clips[tr.index - 1]), b: this.picture(clips[tr.index]) };
+    }
     const at = clipAt(doc, this.time);
     if (!at) return null;
-    const clip = doc.clips![at.index];
-    const el = this.element(clip.asset);
-    return el ? { el, clip } : null;
+    return { pic: this.picture(clips[at.index]) };
+  }
+
+  /** The clips that show at `t`, with where each is in its source. */
+  private showing(t: number): { index: number; source: number }[] {
+    const doc = this.getDoc();
+    const starts = clipStarts(doc.clips ?? []);
+    const tr = transitionAt(doc, t);
+    if (tr) {
+      return [tr.index - 1, tr.index].map((index) => ({ index, source: sourceTime(doc, index, t, starts) }));
+    }
+    const at = clipAt(doc, t);
+    return at ? [{ index: at.index, source: at.source }] : [];
   }
 
   /** Jumps to `t` and shows that frame. */
   seek(t: number) {
     const doc = this.getDoc();
     this.time = Math.min(Math.max(0, t), timelineMs(doc));
-    const at = clipAt(doc, this.time);
-    if (at) {
-      const clip = doc.clips![at.index];
-      const el = this.element(clip.asset);
-      if (el) {
-        if (this.playing) {
-          this.startClip(at.index, at.source);
-        } else {
-          el.currentTime = at.source / 1000;
-        }
-      }
-    }
     if (this.playing) {
       this.wallStart = performance.now();
       this.timeStart = this.time;
+      const at = clipAt(doc, this.time);
+      if (at) this.startClip(at.index, at.source);
+    } else {
+      for (const { index, source } of this.showing(this.time)) {
+        const el = this.element(doc.clips![index]);
+        if (el) el.currentTime = source / 1000;
+      }
     }
     this.onChange();
   }
@@ -197,13 +352,18 @@ export class Player {
     const doc = this.getDoc();
     for (const [, el] of this.els) el.pause();
     const clip = doc.clips![index];
-    const el = this.element(clip.asset);
+    const el = this.element(clip);
     this.active = index;
     if (!el) return;
     el.currentTime = sourceMs / 1000;
-    el.volume = Math.min(1, clip.volume ?? 1);
-    el.muted = (clip.volume ?? 1) === 0;
+    this.setVolume(el, clip, 1);
     void el.play().catch(() => {});
+  }
+
+  private setVolume(el: HTMLVideoElement, clip: Clip, k: number) {
+    const v = Math.min(1, Math.max(0, (clip.volume ?? 1) * k));
+    el.volume = v;
+    el.muted = v === 0;
   }
 
   play() {
@@ -219,21 +379,30 @@ export class Player {
     const tick = () => {
       if (!this.playing) return;
       const d = this.getDoc();
+      const clips = d.clips ?? [];
       const end = timelineMs(d);
-      const starts = clipStarts(d.clips ?? []);
-      const clip = d.clips?.[this.active];
-      const el = clip ? this.els.get(clip.asset) : undefined;
+      const starts = clipStarts(clips);
+      const clip = clips[this.active];
+      const el = clip ? this.els.get(clip.id) : undefined;
       if (clip && el && !el.paused && !el.seeking) {
         // The video's own clock keeps picture and sound together.
         this.time = starts[this.active] + el.currentTime * 1000 - clip.in_ms;
-        if (el.currentTime * 1000 >= clip.out_ms - 15) {
-          if (this.active + 1 < (d.clips?.length ?? 0)) {
-            this.time = starts[this.active + 1];
-            this.startClip(this.active + 1, d.clips![this.active + 1].in_ms);
+        const next = clips[this.active + 1];
+        if (next && this.time >= starts[this.active + 1]) {
+          // Hand over to the next clip. In a transition it is already playing.
+          const nextEl = this.els.get(next.id);
+          const tr = transitionAtCut(d, this.active + 1, starts);
+          this.active += 1;
+          if (tr && nextEl && !nextEl.paused) {
+            this.time = starts[this.active] + nextEl.currentTime * 1000 - next.in_ms;
           } else {
-            this.time = end;
+            this.time = starts[this.active];
+            this.startClip(this.active, next.in_ms);
           }
+        } else if (!next && el.currentTime * 1000 >= clip.out_ms - 15) {
+          this.time = end;
         }
+        this.mixTransition(d, starts);
       } else if (!clip) {
         this.time = this.timeStart + performance.now() - this.wallStart;
       }
@@ -248,6 +417,37 @@ export class Player {
     };
     this.raf = requestAnimationFrame(tick);
     this.onChange();
+  }
+
+  /** During a transition, keeps both clips playing and crossfades their sound. */
+  private mixTransition(d: SgmDocument, starts: number[]) {
+    const clips = d.clips ?? [];
+    const tr = transitionAt(d, this.time);
+    for (const [id, el] of this.els) {
+      const i = clips.findIndex((c) => c.id === id);
+      const inTr = tr && (i === tr.index - 1 || i === tr.index);
+      if (i !== this.active && !inTr && !el.paused) el.pause();
+    }
+    if (!tr) {
+      const clip = clips[this.active];
+      const el = clip && this.els.get(clip.id);
+      if (clip && el) this.setVolume(el, clip, 1);
+      return;
+    }
+    const p = Math.min(1, Math.max(0, (this.time - tr.start) / Math.max(1, tr.end - tr.start)));
+    for (const [index, k] of [
+      [tr.index - 1, 1 - p],
+      [tr.index, p],
+    ] as const) {
+      const clip = clips[index];
+      const el = this.element(clip);
+      if (!el) continue;
+      this.setVolume(el, clip, k);
+      if (index !== this.active && el.paused && !el.seeking) {
+        el.currentTime = sourceTime(d, index, this.time, starts) / 1000;
+        void el.play().catch(() => {});
+      }
+    }
   }
 
   pause() {
@@ -268,12 +468,7 @@ export function drawVideoFrame(
   frameW: number,
   frameH: number,
 ) {
-  ctx.fillStyle = background.length === 9 ? `#${background.slice(1, 7)}` : background;
-  ctx.fillRect(0, 0, W, H);
-  if (frame && frameW && frameH) {
-    const b = containBox(frameW, frameH, W, H);
-    ctx.drawImage(frame, b.x, b.y, b.w, b.h);
-  }
+  drawPicture(ctx, W, H, cssColor(background), frame ? { src: frame, w: frameW, h: frameH } : null);
 }
 
 export type ExportResult = { bytes: Uint8Array; codec: string; withSound: boolean; soundSkipped: boolean };
@@ -341,11 +536,23 @@ export async function exportVideo(opts: {
   const frames = Math.max(1, Math.round((total / 1000) * fps));
   const starts = clipStarts(clips);
   const inputs: Input[] = [];
+  const timeOf = (f: number) => (f * 1000) / fps;
+  /** A reader of clip `i`'s frames, sized to fit the canvas. */
+  const openSink = async (i: number) => {
+    const m = opts.media(clips[i].asset);
+    if (!m) throw new Error("Thiếu tệp video của một đoạn, hãy thêm lại video đó");
+    const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
+    inputs.push(input);
+    const track = (await input.getPrimaryVideoTrack())!;
+    const box = containBox(track.displayWidth, track.displayHeight, W, H);
+    return new CanvasSink(track, { width: Math.round(box.w), height: Math.round(box.h), fit: "fill" });
+  };
+  const picOf = (w: { canvas: HTMLCanvasElement | OffscreenCanvas } | null): Picture =>
+    w ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height } : null;
   try {
     let frame = 0;
-    const drawAndAdd = async (picture: CanvasImageSource | null, pw: number, ph: number) => {
-      const t = (frame * 1000) / fps;
-      drawVideoFrame(ctx, W, H, doc.background, picture, pw, ph);
+    const addFrame = async () => {
+      const t = timeOf(frame);
       const o = opts.overlay(t);
       if (o && o !== lastOverlay) {
         octx.putImageData(o, 0, 0);
@@ -354,33 +561,73 @@ export async function exportVideo(opts: {
       if (o) ctx.drawImage(overlayCanvas, 0, 0);
       await videoSource.add(frame / fps, 1 / fps);
       frame++;
-      if (frame % fps === 0) await sendSoundUntil((frame * 1000) / fps);
+      if (frame % fps === 0) await sendSoundUntil(timeOf(frame));
       opts.onProgress(frame / frames);
       if (opts.cancelled()) throw new Error("Đã hủy xuất video");
     };
 
     if (!clips.length) {
-      while (frame < frames) await drawAndAdd(null, 0, 0);
+      while (frame < frames) {
+        drawVideoFrame(ctx, W, H, doc.background, null, 0, 0);
+        await addFrame();
+      }
     }
+    // Frames of the old clip that run past its end, kept for the transition into the next one.
+    let tail: Picture[] = [];
     for (let i = 0; i < clips.length; i++) {
-      const clip = clips[i];
-      const m = opts.media(clip.asset);
-      if (!m) throw new Error("Thiếu tệp video của một đoạn, hãy thêm lại video đó");
-      const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
-      inputs.push(input);
-      const track = (await input.getPrimaryVideoTrack())!;
-      const box = containBox(track.displayWidth, track.displayHeight, W, H);
-      const sink = new CanvasSink(track, { width: Math.round(box.w), height: Math.round(box.h), fit: "fill" });
+      const into = transitionAtCut(doc, i, starts);
+      const out = transitionAtCut(doc, i + 1, starts);
       const end = i + 1 < clips.length ? starts[i + 1] : total;
+      // The new clip's first frames, shown during the first half of the transition out.
+      let head: Picture[] = [];
+      if (out) {
+        const next = await openSink(i + 1);
+        const times: number[] = [];
+        for (let f = frame; timeOf(f) < end && f < frames; f++) {
+          if (timeOf(f) >= out.start) times.push(sourceTime(doc, i + 1, timeOf(f), starts) / 1000);
+        }
+        for await (const w of next.canvasesAtTimestamps(times)) head.push(picOf(w));
+      }
+      const sink = await openSink(i);
       const times: number[] = [];
-      for (let f = frame; (f * 1000) / fps < end && f < frames; f++) {
-        times.push((clip.in_ms + (f * 1000) / fps - starts[i]) / 1000);
+      const firstFrame = frame;
+      for (let f = frame; timeOf(f) < end && f < frames; f++) times.push(sourceTime(doc, i, timeOf(f), starts) / 1000);
+      const ownCount = times.length;
+      // Past the end: the old clip keeps running during the second half of the transition.
+      if (out) {
+        for (let f = firstFrame + ownCount; f < frames && timeOf(f) < out.end; f++) {
+          times.push(sourceTime(doc, i, timeOf(f), starts) / 1000);
+        }
       }
-      for await (const wrapped of sink.canvasesAtTimestamps(times)) {
-        await drawAndAdd(wrapped?.canvas ?? null, wrapped?.canvas.width ?? 0, wrapped?.canvas.height ?? 0);
+      const headStart = firstFrame + ownCount - head.length;
+      const nextTail: Picture[] = [];
+      let n = 0;
+      for await (const w of sink.canvasesAtTimestamps(times)) {
+        const pic = picOf(w);
+        if (n >= ownCount) {
+          nextTail.push(pic);
+          n++;
+          continue;
+        }
+        const f = firstFrame + n;
+        const t = timeOf(f);
+        if (into && t < into.end && tail.length) {
+          const k = Math.min(tail.length - 1, n);
+          drawTransitionFrame(ctx, W, H, doc.background, into.kind, (t - into.start) / (into.end - into.start), tail[k], pic);
+        } else if (out && f >= headStart && head.length) {
+          drawTransitionFrame(ctx, W, H, doc.background, out.kind, (t - out.start) / (out.end - out.start), pic, head[f - headStart]);
+        } else {
+          drawVideoFrame(ctx, W, H, doc.background, pic?.src ?? null, pic?.w ?? 0, pic?.h ?? 0);
+        }
+        await addFrame();
+        n++;
       }
+      tail = nextTail;
     }
-    while (frame < frames) await drawAndAdd(null, 0, 0);
+    while (frame < frames) {
+      drawVideoFrame(ctx, W, H, doc.background, null, 0, 0);
+      await addFrame();
+    }
     await sendSoundUntil(total);
     await output.finalize();
   } catch (e) {
@@ -414,8 +661,13 @@ async function mixSound(doc: SgmDocument, media: (id: string) => VideoMedia | un
       const track = await input.getPrimaryAudioTrack();
       if (!track || !(await track.canDecode())) continue;
       const sink = new AudioBufferSink(track);
-      const from = clip.in_ms / 1000;
-      const to = clip.out_ms / 1000;
+      // In a transition the old clip's sound runs on and the new one's starts early.
+      const into = transitionAtCut(doc, i, starts);
+      const out = transitionAtCut(doc, i + 1, starts);
+      const headMs = into ? starts[i] - into.start : 0;
+      const tailMs = out ? out.end - starts[i + 1] : 0;
+      const from = Math.max(0, clip.in_ms - headMs) / 1000;
+      const to = Math.min(m.duration_ms, clip.out_ms + tailMs) / 1000;
       let joined: AudioBuffer | null = null;
       for await (const { buffer, timestamp } of sink.buffers(from, to)) {
         if (!joined) {
@@ -443,9 +695,18 @@ async function mixSound(doc: SgmDocument, media: (id: string) => VideoMedia | un
       const node = ctx.createBufferSource();
       node.buffer = joined;
       const gain = ctx.createGain();
-      gain.gain.value = volume;
+      const at = (starts[i] - (clip.in_ms - from * 1000)) / 1000;
+      gain.gain.setValueAtTime(into ? 0 : volume, 0);
+      if (into) {
+        gain.gain.setValueAtTime(0, into.start / 1000);
+        gain.gain.linearRampToValueAtTime(volume, into.end / 1000);
+      }
+      if (out) {
+        gain.gain.setValueAtTime(volume, out.start / 1000);
+        gain.gain.linearRampToValueAtTime(0, out.end / 1000);
+      }
       node.connect(gain).connect(ctx.destination);
-      node.start(starts[i] / 1000);
+      node.start(Math.max(0, at), at < 0 ? -at : 0);
     } finally {
       input.dispose();
     }

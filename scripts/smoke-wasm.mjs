@@ -160,6 +160,28 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   assert.equal(hidden[3], 0); // see-through, the video shows below
   v.apply('{"op":"update_layer","id":"title","patch":{"time":null}}');
   assert.deepEqual(v.layersAt(6000), ["title"]);
+
+  // Animations change the overlay key while they play, and only then.
+  v.apply('{"op":"update_layer","id":"title","patch":{"anim_in":{"kind":"pop","duration_ms":1000}}}');
+  assert.notEqual(v.overlayKey(200), v.overlayKey(400));
+  assert.equal(v.overlayKey(2000), v.overlayKey(3000));
+  // A transition sits on the cut and keeps the length.
+  v.apply('{"op":"update_clip","id":"clip-2","transition":{"kind":"wipe","duration_ms":1000}}');
+  assert.equal(v.timelineMs(), 7000);
+  assert.deepEqual(JSON.parse(v.transitionAt(4200)), { index: 1, kind: "wipe", start_ms: 3500, end_ms: 4500 });
+  assert.equal(v.transitionAt(5000), undefined);
+
+  // A saved video project carries the video files of its clips, and nothing else.
+  v.stageMedia("still", "quay.mp4", new Uint8Array([1, 2, 3]));
+  v.stageMedia("other", "x.mp4", new Uint8Array([9]));
+  const saved = v.saveProject();
+  const back = Studio.fromProject(saved);
+  assert.equal(back.documentJson(), v.documentJson());
+  assert.deepEqual(back.openedMediaIds(), ["still"]);
+  assert.equal(back.openedMediaName("still"), "quay.mp4");
+  assert.deepEqual([...back.takeOpenedMedia("still")], [1, 2, 3]);
+  assert.equal(back.takeOpenedMedia("still"), undefined);
+  back.free();
   v.free();
   console.log("video timeline works");
 }

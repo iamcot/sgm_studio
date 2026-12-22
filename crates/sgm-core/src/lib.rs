@@ -15,7 +15,10 @@ pub use color::Color;
 pub use command::{apply, Command, LayerPatch};
 pub use editor::Editor;
 pub use model::*;
-pub use timeline::{Clip, ClipAt, TimeRange, MIN_CLIP_MS};
+pub use timeline::{
+    Anim, AnimKind, Clip, ClipAt, Motion, TimeRange, Transition, TransitionAt, TransitionKind,
+    MAX_ANIM_MS, MAX_TRANSITION_MS, MIN_CLIP_MS,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {

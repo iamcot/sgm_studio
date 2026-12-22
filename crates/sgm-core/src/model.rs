@@ -6,8 +6,8 @@ pub const FORMAT_VERSION: u32 = 1;
 
 /// One SGM Studio document.
 ///
-/// A still image is a document with `duration_ms == 0` (the Cọ mode). A video uses the same
-/// document with a duration and timed layers (the Cuộn mode, not built yet), so a banner can
+/// A still image is a document with `duration_ms == 0` (the Hình mode). A video uses the same
+/// document with clips, a duration and timed layers (the Video mode), so a banner can
 /// become a clip without converting formats.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Document {
@@ -164,6 +164,12 @@ pub struct Layer {
     /// In a video, when the layer shows. `None` shows it the whole time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<crate::TimeRange>,
+    /// In a video, how the layer comes in at the start of its time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim_in: Option<crate::Anim>,
+    /// In a video, how the layer goes out at the end of its time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim_out: Option<crate::Anim>,
     #[serde(flatten)]
     pub content: Content,
 }
@@ -214,6 +220,8 @@ impl Layer {
             shadow: None,
             group: String::new(),
             time: None,
+            anim_in: None,
+            anim_out: None,
             content,
         }
     }
@@ -236,6 +244,9 @@ impl Layer {
             if t.end_ms <= t.start_ms {
                 return bad("time end_ms must be after start_ms");
             }
+        }
+        for a in [self.anim_in, self.anim_out].into_iter().flatten() {
+            a.validate()?;
         }
         let f = self.frame;
         if ![f.x, f.y, f.w, f.h, self.rotation, self.opacity]

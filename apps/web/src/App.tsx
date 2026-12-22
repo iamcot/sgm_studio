@@ -5,6 +5,7 @@ import sampleAiEdit from "../../../examples/ai-edit.json?raw";
 import productCarUrl from "../../../examples/product-car.png?url";
 import type {
   Adjust,
+  AnimKind,
   Clip,
   Command,
   Frame,
@@ -16,6 +17,8 @@ import type {
   Shadow,
   ShapeContent,
   TextContent,
+  Transition,
+  TransitionKind,
   VectorContent,
 } from "./types";
 import { contentOf } from "./types";
@@ -75,7 +78,18 @@ import {
   Scissors,
 } from "lucide-react";
 import { Timeline } from "./timeline";
-import { Player, clipAt, exportVideo, formatTime, loadVideo, timelineMs, drawVideoFrame, type VideoMedia } from "./video";
+import {
+  Player,
+  clipAt,
+  drawTransitionFrame,
+  drawVideoFrame,
+  exportVideo,
+  formatTime,
+  loadVideo,
+  timelineMs,
+  videoType,
+  type VideoMedia,
+} from "./video";
 
 type Tool = "templates" | "media" | "text" | "photos" | "stickers" | "shapes" | "collage" | "brand" | "layers" | "ai";
 type Mode = "image" | "video";
@@ -331,13 +345,17 @@ export default function App() {
     canvas.style.width = `${doc.width * viewScale}px`;
     canvas.style.height = `${doc.height * viewScale}px`;
     const ctx = canvas.getContext("2d")!;
-    const cur = player.current();
-    const el = cur && cur.el.readyState >= 2 ? cur.el : null;
-    drawVideoFrame(ctx, w, h, doc.background, el, el?.videoWidth ?? 0, el?.videoHeight ?? 0);
+    const now = player.frame();
+    if (now && "tr" in now) {
+      drawTransitionFrame(ctx, w, h, doc.background, now.tr.kind, now.p, now.a, now.b);
+    } else {
+      const pic = now?.pic ?? null;
+      drawVideoFrame(ctx, w, h, doc.background, pic?.src ?? null, pic?.w ?? 0, pic?.h ?? 0);
+    }
     const t = player.time;
     const hide = crop?.layerId ?? editing?.id ?? "";
     try {
-      const key = `${version}|${studio.layersAt(t).join(",")}|${w}x${h}|${hide}`;
+      const key = `${version}|${studio.overlayKey(t)}|${w}x${h}|${hide}`;
       let oc = overlayCache.current;
       if (!oc || oc.key !== key) {
         const rgba = studio.renderOverlayRgba(scale, t, hide || undefined);
@@ -1002,9 +1020,8 @@ export default function App() {
         doc: d,
         media: (id) => mediaRef.current[id],
         overlay: (t) => {
-          const ids = s.layersAt(t);
-          if (!ids.length) return null;
-          const key = ids.join(",");
+          const key = s.overlayKey(t);
+          if (!key) return null;
           if (key !== lastKey) {
             last = new ImageData(new Uint8ClampedArray(s.renderOverlayRgba(1, t, undefined)), d.width, d.height);
             lastKey = key;
@@ -1268,33 +1285,85 @@ export default function App() {
 
   const saveProject = async () => {
     try {
-      const where = await saveBytes(new Uint8Array(studio.saveProject()), "thiet-ke.sgm", "sgm");
+      if (mode === "video") {
+        // The video files go inside the project, so it opens on another computer too.
+        const used = [...new Set((doc.clips ?? []).map((c) => c.asset))];
+        const missing = used.filter((id) => !mediaRef.current[id]);
+        if (missing.length) throw new Error("Thiếu tệp gốc của một đoạn video, hãy thêm lại video đó rồi lưu");
+        if (used.length) setBusy("Đang gói video vào dự án…");
+        for (const id of used) {
+          const m = mediaRef.current[id];
+          studio.stageMedia(id, m.name, new Uint8Array(await m.file.arrayBuffer()));
+        }
+      }
+      const bytes = new Uint8Array(studio.saveProject());
+      setBusy(null);
+      const where = await saveBytes(bytes, mode === "video" ? "video.sgm" : "thiet-ke.sgm", "sgm");
       if (where) setNotice(`Đã lưu dự án: ${where}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
     }
+  };
+
+  /** Puts an opened project in place, switching to Hình or Video as the project needs. */
+  const showOpened = (next: Studio, m: Mode) => {
+    playerRef.current?.pause();
+    if (m !== mode) studios.current[mode] = studio;
+    studios.current[m] = next;
+    setSelection([]);
+    setSelectedClip(null);
+    setCrop(null);
+    setBrush(null);
+    setCollage(null);
+    setEditing(null);
+    setExportOpen(false);
+    if (m !== mode) {
+      setTool(m === "video" ? "media" : "templates");
+      setZoom(1);
+    }
+    overlayCache.current = null;
+    setMode(m);
+    setStudio(next);
+    setVersion((v) => v + 1);
   };
 
   const openProject = async () => {
     const [file] = await pickFiles(".sgm,application/zip");
     if (!file) return;
     try {
+      setBusy("Đang mở dự án…");
       const next = Studio.fromProject(new Uint8Array(await file.arrayBuffer()));
+      const opened = JSON.parse(next.documentJson()) as SgmDocument;
+      const isVideo = (opened.clips?.length ?? 0) > 0 || (opened.duration_ms ?? 0) > 0;
       const infos: Record<string, AssetInfo> = {};
       for (const id of next.assetIds()) {
         const png = next.assetPng(id);
         const [width, height] = next.assetSize(id);
         if (png) infos[id] = { url: pngUrl(png), width, height };
       }
-      setCrop(null);
-      setCollage(null);
+      if (isVideo) {
+        const loaded: Record<string, VideoMedia> = {};
+        for (const id of next.openedMediaIds()) {
+          const name = next.openedMediaName(id) ?? id;
+          const bytes = next.takeOpenedMedia(id);
+          if (!bytes) continue;
+          loaded[id] = await loadVideo(new File([bytes as Uint8Array<ArrayBuffer>], name, { type: videoType(name) }), id);
+        }
+        for (const old of Object.values(mediaRef.current)) URL.revokeObjectURL(old.url);
+        mediaRef.current = loaded;
+        setMedia(loaded);
+        playerRef.current?.reset();
+      }
       setSelected(null);
-      setAssets(infos);
-      setStudio(next);
-      setVersion((v) => v + 1);
+      setAssets((a) => ({ ...a, ...infos }));
+      showOpened(next, isVideo ? "video" : "image");
       setNotice(`Đã mở ${file.name}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -1392,13 +1461,13 @@ export default function App() {
           </div>
           <button
             className="ghost"
-            onClick={mode === "video" ? () => setNotice("Lưu và mở dự án video sắp có. Bây giờ anh xuất ra MP4 được.") : openProject}
+            onClick={openProject}
           >
             <FolderOpen size={16} /> Mở
           </button>
           <button
             className="ghost"
-            onClick={mode === "video" ? () => setNotice("Lưu và mở dự án video sắp có. Bây giờ anh xuất ra MP4 được.") : saveProject}
+            onClick={saveProject}
           >
             <Save size={16} /> Lưu
           </button>
@@ -1856,6 +1925,16 @@ export default function App() {
                 onFlip={(axis) => patchAll("Lật", (l) => (axis === "x" ? { flip_x: !l.flip_x } : { flip_y: !l.flip_y }))}
               />
             ) : layer ? (
+              <>
+              {mode === "video" && (
+                <AnimPanel
+                  key={`anim-${layer.id}`}
+                  layer={layer}
+                  onChange={patch}
+                  onChangeMerging={(p, key) => runMerging({ op: "update_layer", id: layer.id, patch: p }, key)}
+                  onEnd={endMerge}
+                />
+              )}
               <Properties
                 key={layer.id}
                 layer={layer}
@@ -1873,6 +1952,7 @@ export default function App() {
                 patchMerging={(p, key) => runMerging({ op: "update_layer", id: layer.id, patch: p }, key)}
                 endMerge={endMerge}
               />
+              </>
             ) : (
               mode === "video" ? (
                 <VideoPanel
@@ -1880,6 +1960,12 @@ export default function App() {
                   clip={(doc.clips ?? []).find((c) => c.id === selectedClip) ?? null}
                   media={media}
                   onVolume={(v) => selectedClip && runMerging({ op: "update_clip", id: selectedClip, volume: v }, `volume:${selectedClip}`)}
+                  onTransition={(tr, merge) =>
+                    selectedClip &&
+                    (merge
+                      ? runMerging({ op: "update_clip", id: selectedClip, transition: tr }, `transition:${selectedClip}`)
+                      : run({ op: "update_clip", id: selectedClip, transition: tr }))
+                  }
                   onEnd={endMerge}
                   onRemove={removeClip}
                   onSplit={splitAtPlayhead}
@@ -1942,11 +2028,97 @@ function stylePreview(st: (typeof TEXT_STYLES)[number]): React.CSSProperties {
 }
 
 /** Right panel in video mode when no layer is selected: the clip, or the frame. */
+const TRANSITIONS: { kind: TransitionKind | null; label: string }[] = [
+  { kind: null, label: "Không" },
+  { kind: "fade", label: "Mờ dần" },
+  { kind: "dip", label: "Qua màu nền" },
+  { kind: "slide", label: "Đẩy sang" },
+  { kind: "wipe", label: "Quét" },
+  { kind: "zoom", label: "Phóng to" },
+];
+
+const ANIMS_IN: { kind: AnimKind | null; label: string; textOnly?: boolean }[] = [
+  { kind: null, label: "Không" },
+  { kind: "fade", label: "Hiện dần" },
+  { kind: "rise", label: "Bay lên" },
+  { kind: "slide", label: "Trượt vào" },
+  { kind: "pop", label: "Nảy ra" },
+  { kind: "zoom", label: "Thu về" },
+  { kind: "type", label: "Gõ chữ", textOnly: true },
+];
+
+const ANIMS_OUT: { kind: AnimKind | null; label: string; textOnly?: boolean }[] = [
+  { kind: null, label: "Không" },
+  { kind: "fade", label: "Mờ dần" },
+  { kind: "rise", label: "Chìm xuống" },
+  { kind: "slide", label: "Trượt ra" },
+  { kind: "pop", label: "Thu nhỏ" },
+  { kind: "zoom", label: "Phóng ra" },
+  { kind: "type", label: "Xóa chữ", textOnly: true },
+];
+
+/** In video mode, how the selected layer comes in and goes out. */
+function AnimPanel({
+  layer,
+  onChange,
+  onChangeMerging,
+  onEnd,
+}: {
+  layer: Layer;
+  onChange: (p: LayerPatch) => void;
+  onChangeMerging: (p: LayerPatch, key: string) => void;
+  onEnd: () => void;
+}) {
+  const isText = layer.type === "text";
+  const side = (which: "anim_in" | "anim_out", title: string, list: typeof ANIMS_IN, fallback: number) => {
+    const cur = layer[which];
+    return (
+      <>
+        <label className="field-label">{title}</label>
+        <div className="row">
+          {list
+            .filter((a) => isText || !a.textOnly)
+            .map((a) => (
+              <button
+                key={a.label}
+                className={(cur?.kind ?? null) === a.kind ? "active" : ""}
+                onClick={() =>
+                  onChange({ [which]: a.kind ? { kind: a.kind, duration_ms: cur?.duration_ms ?? (a.kind === "type" ? 1200 : fallback) } : null })
+                }
+              >
+                {a.label}
+              </button>
+            ))}
+        </div>
+        {cur && (
+          <Slider
+            label="Dài"
+            value={cur.duration_ms}
+            min={100}
+            max={3000}
+            unit=" ms"
+            onChange={(v) => onChangeMerging({ [which]: { ...cur, duration_ms: v } }, `${which}:${layer.id}`)}
+            onEnd={onEnd}
+          />
+        )}
+      </>
+    );
+  };
+  return (
+    <div className="anim-panel">
+      <h3>Hiện và tắt</h3>
+      {side("anim_in", "Lúc hiện", ANIMS_IN, 500)}
+      {side("anim_out", "Lúc tắt", ANIMS_OUT, 400)}
+    </div>
+  );
+}
+
 function VideoPanel({
   doc,
   clip,
   media,
   onVolume,
+  onTransition,
   onEnd,
   onRemove,
   onSplit,
@@ -1957,6 +2129,7 @@ function VideoPanel({
   clip: Clip | null;
   media: Record<string, VideoMedia>;
   onVolume: (v: number) => void;
+  onTransition: (tr: Transition | null, merge?: boolean) => void;
   onEnd: () => void;
   onRemove: () => void;
   onSplit: () => void;
@@ -1981,6 +2154,35 @@ function VideoPanel({
           onChange={(v) => onVolume(v / 100)}
           onEnd={onEnd}
         />
+        {(doc.clips ?? []).findIndex((c) => c.id === clip.id) > 0 ? (
+          <>
+            <label className="field-label">Chuyển cảnh từ đoạn trước</label>
+            <div className="row">
+              {TRANSITIONS.map((t) => (
+                <button
+                  key={t.label}
+                  className={(clip.transition?.kind ?? null) === t.kind ? "active" : ""}
+                  onClick={() => onTransition(t.kind ? { kind: t.kind, duration_ms: clip.transition?.duration_ms ?? 600 } : null)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            {clip.transition && (
+              <Slider
+                label="Dài"
+                value={clip.transition.duration_ms}
+                min={100}
+                max={2000}
+                unit=" ms"
+                onChange={(v) => onTransition({ ...clip.transition!, duration_ms: v }, true)}
+                onEnd={onEnd}
+              />
+            )}
+          </>
+        ) : (
+          <p className="hint">Đây là đoạn đầu tiên. Chuyển cảnh đặt ở các đoạn phía sau.</p>
+        )}
         <div className="row">
           <button onClick={onSplit}>
             <Scissors size={14} /> Tách tại vạch xem

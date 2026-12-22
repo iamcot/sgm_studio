@@ -3,7 +3,7 @@
 
 use crate::color::Color;
 use crate::model::{Content, Document, Frame, Layer, Shadow};
-use crate::timeline::{Clip, TimeRange, MIN_CLIP_MS};
+use crate::timeline::{Anim, Clip, TimeRange, Transition, MIN_CLIP_MS};
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,13 @@ pub enum Command {
         out_ms: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         volume: Option<f32>,
+        /// The cut into this clip; `null` makes it a plain cut.
+        #[serde(
+            default,
+            deserialize_with = "double_option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        transition: Option<Option<Transition>>,
     },
     /// Moves a clip to a new place on the main track (0 = first).
     MoveClip {
@@ -123,6 +130,20 @@ pub struct LayerPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub time: Option<Option<TimeRange>>,
+    /// How the layer comes in; `null` removes it.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub anim_in: Option<Option<Anim>>,
+    /// How the layer goes out; `null` removes it.
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub anim_out: Option<Option<Anim>>,
 }
 
 /// Tells a missing field (`None`) from an explicit `null` (`Some(None)`).
@@ -260,6 +281,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             in_ms,
             out_ms,
             volume,
+            transition,
         } => {
             let at = find_clip(doc, id)?;
             let before = doc.clips[at].clone();
@@ -273,6 +295,9 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             if let Some(v) = volume {
                 after.volume = *v;
             }
+            if let Some(v) = transition {
+                after.transition = *v;
+            }
             after.validate()?;
             doc.clips[at] = after;
             Ok(Command::UpdateClip {
@@ -280,6 +305,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 in_ms: in_ms.map(|_| before.in_ms),
                 out_ms: out_ms.map(|_| before.out_ms),
                 volume: volume.map(|_| before.volume),
+                transition: transition.map(|_| before.transition),
             })
         }
         Command::MoveClip { id, index } => {
@@ -308,9 +334,11 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 out_ms: cut,
                 ..clip.clone()
             };
+            // A cut inside one shot is a plain cut.
             let second = Clip {
                 id: new_id.clone(),
                 in_ms: cut,
+                transition: None,
                 ..clip.clone()
             };
             // Add the second half first, so a bad id fails before anything changes.
@@ -331,6 +359,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                         in_ms: None,
                         out_ms: Some(clip.out_ms),
                         volume: None,
+                        transition: None,
                     },
                 ],
             })
@@ -457,6 +486,12 @@ fn patch_layer(layer: &mut Layer, p: &LayerPatch) -> Result<LayerPatch, CoreErro
     }
     if let Some(v) = p.time {
         inv.time = Some(std::mem::replace(&mut layer.time, v));
+    }
+    if let Some(v) = p.anim_in {
+        inv.anim_in = Some(std::mem::replace(&mut layer.anim_in, v));
+    }
+    if let Some(v) = p.anim_out {
+        inv.anim_out = Some(std::mem::replace(&mut layer.anim_out, v));
     }
     Ok(inv)
 }

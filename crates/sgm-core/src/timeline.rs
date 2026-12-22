@@ -1,4 +1,4 @@
-//! The video timeline (Cuộn mode).
+//! The video timeline (Video mode).
 //!
 //! A video is the same document as a design, plus a main track of clips played one after
 //! another. Layers are drawn over the clips; a layer with a `time` range shows only during
@@ -21,6 +21,202 @@ pub struct Clip {
     /// Sound level, 0 = silent, 1 = as recorded.
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub volume: f32,
+    /// How the cut from the previous clip into this one looks. Ignored on the first clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
+}
+
+/// The look of a cut between two clips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    /// The two clips blend into each other.
+    Fade,
+    /// Out to the background colour, then in.
+    Dip,
+    /// The new clip pushes the old one out to the left.
+    Slide,
+    /// The new clip is uncovered from left to right.
+    Wipe,
+    /// The new clip grows from the centre over the old one.
+    Zoom,
+}
+
+/// A transition, centred on the cut. During it the old clip runs on past its end and the
+/// new one starts early by half the duration each, so the timeline keeps its length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transition {
+    pub kind: TransitionKind,
+    pub duration_ms: u64,
+}
+
+/// Longest transition.
+pub const MAX_TRANSITION_MS: u64 = 2000;
+
+/// A transition as it plays: from `start_ms` to `end_ms` on the timeline, into clip `index`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransitionAt {
+    pub index: usize,
+    pub kind: TransitionKind,
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+impl TransitionAt {
+    /// How far along the transition is at `t`, 0 to 1.
+    pub fn progress(&self, t: u64) -> f32 {
+        let len = self.end_ms.saturating_sub(self.start_ms).max(1);
+        (t.saturating_sub(self.start_ms).min(len) as f32) / (len as f32)
+    }
+}
+
+/// How a layer comes in or goes out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnimKind {
+    Fade,
+    /// Rises from below.
+    Rise,
+    /// Slides in from the left (out to the right).
+    Slide,
+    /// Pops out of nothing with a small bounce.
+    Pop,
+    /// Comes from larger down to its size.
+    Zoom,
+    /// Text appears letter by letter. Other layers fade.
+    Type,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Anim {
+    pub kind: AnimKind,
+    pub duration_ms: u64,
+}
+
+/// Longest in or out animation.
+pub const MAX_ANIM_MS: u64 = 5000;
+
+/// What an animation does to a layer at one moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    /// Multiplies the layer's opacity.
+    pub alpha: f32,
+    /// Moves the layer, in canvas pixels.
+    pub dx: f32,
+    pub dy: f32,
+    /// Scales the layer around its centre.
+    pub scale: f32,
+    /// Share of a text's letters shown, 0 to 1.
+    pub reveal: f32,
+}
+
+impl Motion {
+    pub const STILL: Motion = Motion {
+        alpha: 1.0,
+        dx: 0.0,
+        dy: 0.0,
+        scale: 1.0,
+        reveal: 1.0,
+    };
+
+    pub fn is_still(&self) -> bool {
+        *self == Motion::STILL
+    }
+}
+
+impl Anim {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.duration_ms == 0 || self.duration_ms > MAX_ANIM_MS {
+            return Err(CoreError::Invalid(
+                "an animation lasts between 1 ms and 5 s".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The motion at `p` (0 = start of the way in, 1 = fully in) for a layer of size `w`×`h`.
+    /// Only + - * / so every platform computes the same pixels.
+    fn motion(&self, p: f32, w: f32, h: f32, leaving: bool) -> Motion {
+        let p = p.clamp(0.0, 1.0);
+        let q = 1.0 - p;
+        // Ease out: fast, then settling.
+        let e = 1.0 - q * q * q;
+        let mut m = Motion::STILL;
+        match self.kind {
+            AnimKind::Fade => m.alpha = p,
+            AnimKind::Rise => {
+                m.alpha = p;
+                m.dy = (1.0 - e) * (h * 0.6).max(40.0);
+            }
+            AnimKind::Slide => {
+                m.alpha = p;
+                let d = (1.0 - e) * (w * 0.6).max(40.0);
+                m.dx = if leaving { d } else { -d };
+            }
+            AnimKind::Pop => {
+                // Back ease: overshoots a little past full size, then settles.
+                let s = 1.70158;
+                let b =
+                    1.0 + (s + 1.0) * (p - 1.0) * (p - 1.0) * (p - 1.0) + s * (p - 1.0) * (p - 1.0);
+                m.scale = (0.3 + 0.7 * b).max(0.01);
+                m.alpha = (p * 3.0).min(1.0);
+            }
+            AnimKind::Zoom => {
+                m.scale = 1.0 + 0.5 * (1.0 - e);
+                m.alpha = p;
+            }
+            AnimKind::Type => m.reveal = p,
+        }
+        m
+    }
+}
+
+impl crate::Layer {
+    /// The animation state at `t` for a layer that shows until `end_ms` when it has no time range.
+    pub fn motion_at(&self, t: u64, timeline_end_ms: u64) -> Motion {
+        if self.anim_in.is_none() && self.anim_out.is_none() {
+            return Motion::STILL;
+        }
+        let (start, end) = match self.time {
+            Some(r) => (r.start_ms, r.end_ms),
+            None => (0, timeline_end_ms),
+        };
+        let typing = matches!(self.content, crate::Content::Text(_));
+        let mut m = Motion::STILL;
+        let (w, h) = (self.frame.w, self.frame.h);
+        if let Some(a) = self.anim_in {
+            let len = a.duration_ms.min(end.saturating_sub(start)).max(1);
+            if t < start + len {
+                let p = t.saturating_sub(start) as f32 / len as f32;
+                m = fix_type(a, typing).motion(p, w, h, false);
+            }
+        }
+        if let Some(a) = self.anim_out {
+            let len = a.duration_ms.min(end.saturating_sub(start)).max(1);
+            if t + len > end {
+                let p = end.saturating_sub(t) as f32 / len as f32;
+                let o = fix_type(a, typing).motion(p, w, h, true);
+                m.alpha *= o.alpha;
+                m.dx += o.dx;
+                m.dy += o.dy;
+                m.scale *= o.scale;
+                m.reveal = m.reveal.min(o.reveal);
+            }
+        }
+        m
+    }
+}
+
+/// Letter by letter only works on text; anything else fades instead.
+fn fix_type(a: Anim, text: bool) -> Anim {
+    if a.kind == AnimKind::Type && !text {
+        Anim {
+            kind: AnimKind::Fade,
+            ..a
+        }
+    } else {
+        a
+    }
 }
 
 fn one() -> f32 {
@@ -52,6 +248,11 @@ impl Clip {
         }
         if !(self.volume.is_finite() && (0.0..=2.0).contains(&self.volume)) {
             return bad("volume must be between 0 and 2");
+        }
+        if let Some(t) = self.transition {
+            if t.duration_ms < MIN_CLIP_MS || t.duration_ms > MAX_TRANSITION_MS {
+                return bad("a transition lasts between 0.1 and 2 seconds");
+            }
         }
         Ok(())
     }
@@ -128,6 +329,34 @@ impl Document {
             start = end;
         }
         None
+    }
+
+    /// The transition into clip `index` as it plays. It never lasts longer than either clip.
+    pub fn transition_at_cut(&self, index: usize) -> Option<TransitionAt> {
+        if index == 0 {
+            return None;
+        }
+        let clip = self.clips.get(index)?;
+        let t = clip.transition?;
+        let before = self.clips.get(index - 1)?;
+        let len = t
+            .duration_ms
+            .min(clip.duration_ms())
+            .min(before.duration_ms());
+        let cut = self.clip_starts()[index];
+        Some(TransitionAt {
+            index,
+            kind: t.kind,
+            start_ms: cut - len / 2,
+            end_ms: cut - len / 2 + len,
+        })
+    }
+
+    /// The transition playing at `t`, if any.
+    pub fn transition_at(&self, t: u64) -> Option<TransitionAt> {
+        (1..self.clips.len())
+            .filter_map(|i| self.transition_at_cut(i))
+            .find(|tr| t >= tr.start_ms && t < tr.end_ms)
     }
 
     pub fn clip(&self, id: &str) -> Option<&Clip> {

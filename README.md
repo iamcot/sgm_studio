@@ -21,7 +21,7 @@ sửa tay và undo được.
 
 Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
 
-![Chế độ Video: dòng thời gian, đoạn đã tách, chữ hiện từ giây 2,7](docs/images/video.png)
+![Chế độ Video: chuyển cảnh Quét giữa hai đoạn, chữ có hiệu ứng Gõ chữ](docs/images/video.png)
 
 ## Trạng thái (22/12/2026)
 
@@ -48,7 +48,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Thêm 3 phông chữ có đủ dấu tiếng Việt: Nunito, Playfair Display, Dancing Script (giấy phép SIL OFL).
 - [x] Giao diện mới: dải công cụ bên trái mở từng ngăn, khung ở giữa, cột chỉnh chi tiết bên phải; kéo góc đổi cỡ, nút xoay, sửa chữ ngay trên khung, thanh nổi trên layer, bảng Layer kéo đổi thứ tự, phóng to thu nhỏ. Biểu tượng từ Lucide (giấy phép ISC).
 - [x] Chế độ **Video** (bản đầu): thêm nhiều video nối nhau, khung dọc 9:16, vuông hoặc ngang; dòng thời gian có ảnh xem trước, kéo mép để cắt đầu đuôi, kéo để đổi thứ tự, tách đoạn tại đầu phát (phím S), chỉnh âm lượng từng đoạn. Chữ, ảnh, sticker, hình khối đặt lên video và chọn được giây bắt đầu, kết thúc. Xuất MP4 có tiếng, ngay trên máy. Mọi thao tác undo được. Đọc và ghi video bằng thư viện Mediabunny (giấy phép MPL-2.0).
-- [ ] Video tiếp theo: lưu và mở dự án video, chuyển cảnh, hiệu ứng chữ chạy, nhạc nền riêng, phụ đề tự động.
+- [x] Video đợt 2: lưu và mở dự án video (file `.sgm` gói luôn các tệp video), 5 kiểu chuyển cảnh giữa các đoạn (Mờ dần, Qua màu nền, Đẩy sang, Quét, Phóng to) có cả chuyển tiếng, và hiệu ứng hiện, tắt cho chữ, sticker, ảnh (Hiện dần, Bay lên, Trượt vào, Nảy ra, Thu về, Gõ chữ từng chữ cái). Xem trước và file xuất ra giống nhau.
+- [ ] Video tiếp theo: nhạc nền riêng, phụ đề tiếng Việt tự động, video phóng cho kín khung.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
@@ -190,7 +191,13 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
     kéo hai mép để đổi lúc hiện và lúc tắt. Sticker, ảnh, hình khối cũng làm được như vậy.
 26. Bấm một đoạn: cột phải có **Âm lượng** (0 đến 200%). Bấm ra chỗ trống: chọn khung Dọc 9:16, Vuông 1:1,
     Ngang 16:9 và màu nền.
-27. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+27. Trên dòng thời gian, bấm nút tròn nhỏ ở chỗ nối hai đoạn: có ngay chuyển cảnh Mờ dần. Cột phải đổi được
+    sang Qua màu nền, Đẩy sang, Quét, Phóng to và chỉnh độ dài. Bấm **Không** để về cắt thẳng.
+28. Chọn một chữ trên khung: cột phải có **Hiện và tắt**. Chọn **Gõ chữ** ở Lúc hiện và **Mờ dần** ở Lúc tắt rồi
+    bấm phát để xem chữ hiện từng chữ cái.
+29. Bấm **Lưu**: ra file `.sgm` có cả video bên trong. Tải lại trang, bấm **Mở** chọn file đó: app tự sang chế độ
+    Video với đủ đoạn, chữ và chuyển cảnh.
+30. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
@@ -203,8 +210,10 @@ Giới hạn đã biết:
 - Kéo thanh màu trên ảnh rất lớn (trên 12 MP) có thể hơi giật.
 - Khi đang sửa mép, chưa xem được ảnh gốc mờ bên dưới để biết chỗ nào khôi phục được.
 - Mỗi nét cọ lưu một bản ảnh mới trong bộ nhớ, sửa rất nhiều nét trên ảnh lớn sẽ tốn RAM (lưu file chỉ giữ bản đang dùng).
-- Chưa lưu và mở được dự án video: nút Lưu và Mở ở chế độ Video chỉ báo "sắp có". Đổi qua lại Hình và Video thì
-  mỗi bên giữ nguyên việc đang làm.
+- Dự án video gói nguyên tệp video gốc nên file `.sgm` nặng bằng tổng các video; mỗi video tối đa khoảng 1,5 GB.
+  Đổi qua lại Hình và Video thì mỗi bên giữ nguyên việc đang làm.
+- Chuyển cảnh lấy thêm hình ở sau điểm cắt của đoạn trước và trước điểm cắt của đoạn sau; nếu đoạn đã sát đầu hay
+  cuối tệp gốc thì phần thiếu đứng hình ở khung đầu hoặc cuối.
 - Video luôn được đặt vừa trong khung (thừa thì có viền màu nền), chưa phóng to cho kín khung hay kéo vị trí.
 - Video xuất ra 30 khung một giây, H.264 nếu trình duyệt hay máy hỗ trợ. Tiếng là AAC trên Windows và macOS;
   một số bản Chromium trên Linux không có AAC nên tiếng là Opus.
@@ -230,12 +239,15 @@ Một lệnh, hoặc một mảng lệnh (áp dụng và undo như một bước
 
 Lệnh lỗi không làm thay đổi gì: cả mảng lệnh bị hủy, tài liệu giữ nguyên.
 
-Video dùng cùng hệ lệnh: `add_clip`, `remove_clip`, `update_clip` (cắt đầu đuôi, âm lượng), `move_clip`,
-`split_clip`, `set_duration`; mỗi layer có thêm `time` (`start_ms`, `end_ms`) để chọn lúc hiện.
+Video dùng cùng hệ lệnh: `add_clip`, `remove_clip`, `update_clip` (cắt đầu đuôi, âm lượng, `transition`),
+`move_clip`, `split_clip`, `set_duration`; mỗi layer có thêm `time` (`start_ms`, `end_ms`) để chọn lúc hiện, và
+`anim_in`, `anim_out` (`kind`: `fade`, `rise`, `slide`, `pop`, `zoom`, `type`) để chọn cách hiện và tắt.
 
 ```json
 [
   { "op": "split_clip", "id": "clip-1", "at_ms": 2000, "new_id": "clip-3" },
-  { "op": "update_layer", "id": "title", "patch": { "time": { "start_ms": 2000, "end_ms": 5000 } } }
+  { "op": "update_layer", "id": "title", "patch": { "time": { "start_ms": 2000, "end_ms": 5000 },
+    "anim_in": { "kind": "type", "duration_ms": 1200 } } },
+  { "op": "update_clip", "id": "clip-2", "transition": { "kind": "fade", "duration_ms": 600 } }
 ]
 ```

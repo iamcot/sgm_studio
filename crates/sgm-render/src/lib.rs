@@ -7,8 +7,8 @@
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use sgm_core::{
     path::{parse_path, Segment},
-    Adjust, Color, Content, Crop, Document, FontWeight, Image, ImageFit, ImageMask, Layer, Shape,
-    ShapeKind, Text, TextAlign, Vector,
+    Adjust, Color, Content, Crop, Document, FontWeight, Image, ImageFit, ImageMask, Layer, Motion,
+    Shape, ShapeKind, Text, TextAlign, Vector,
 };
 use std::collections::HashMap;
 use tiny_skia::{
@@ -171,12 +171,36 @@ impl Renderer {
         if !transparent {
             canvas.fill(sk_color(doc.background));
         }
+        let end = doc.timeline_ms();
         for layer in doc
             .layers
             .iter()
             .filter(|l| l.visible && l.opacity > 0.0 && l.shows_at(t))
         {
-            self.draw_layer(&mut canvas, layer, scale);
+            let motion = match t {
+                Some(t) => layer.motion_at(t, end),
+                None => Motion::STILL,
+            };
+            if motion.alpha <= 0.0 || motion.scale <= 0.0 {
+                continue;
+            }
+            if motion.reveal < 1.0 {
+                if let Content::Text(text) = &layer.content {
+                    let n = text.text.chars().count();
+                    // Whole letters only, never half of one.
+                    let shown = ((n as f32) * motion.reveal) as usize;
+                    if shown == 0 {
+                        continue;
+                    }
+                    let mut typed = layer.clone();
+                    if let Content::Text(tt) = &mut typed.content {
+                        tt.text = text.text.chars().take(shown).collect();
+                    }
+                    self.draw_layer_moving(&mut canvas, &typed, scale, motion);
+                    continue;
+                }
+            }
+            self.draw_layer_moving(&mut canvas, layer, scale, motion);
         }
         Ok(canvas)
     }
@@ -205,7 +229,14 @@ impl Renderer {
         Ok(demultiply(&pixmap))
     }
 
-    fn draw_layer(&mut self, canvas: &mut Pixmap, layer: &Layer, scale: f32) {
+    /// Draws a layer with an animation's fade, offset and scale applied on top.
+    fn draw_layer_moving(
+        &mut self,
+        canvas: &mut Pixmap,
+        layer: &Layer,
+        scale: f32,
+        motion: Motion,
+    ) {
         let f = layer.frame;
         let lw = (f.w * scale).ceil().max(1.0) as u32;
         let mut lh = (f.h * scale).ceil().max(1.0) as u32;
@@ -284,9 +315,12 @@ impl Renderer {
             .post_translate(-cx, -cy)
             .post_scale(sx, sy)
             .post_translate(cx, cy)
-            .post_concat(rotate_at(layer.rotation, cx, cy));
+            .post_concat(rotate_at(layer.rotation, cx, cy))
+            .post_translate(-cx, -cy)
+            .post_scale(motion.scale, motion.scale)
+            .post_translate(cx + motion.dx * scale, cy + motion.dy * scale);
         let paint = PixmapPaint {
-            opacity: layer.opacity,
+            opacity: (layer.opacity * motion.alpha).clamp(0.0, 1.0),
             quality: tiny_skia::FilterQuality::Bilinear,
             ..PixmapPaint::default()
         };
@@ -1017,6 +1051,42 @@ mod tests {
         let mut d = Document::new(200, 100);
         d.layers.push(layer);
         d
+    }
+
+    #[test]
+    fn animations_move_fade_and_type() {
+        let mut doc: Document = Document::from_json(
+            r##"{"width":200,"height":100,"background":"#000000","duration_ms":4000,"layers":[
+              {"id":"box","frame":{"x":0,"y":0,"w":40,"h":40},"type":"shape","shape":"rect","fill":"#FFFFFF",
+               "anim_in":{"kind":"slide","duration_ms":1000},"anim_out":{"kind":"fade","duration_ms":1000}},
+              {"id":"t","frame":{"x":60,"y":20,"w":140,"h":60},"type":"text","text":"Xin chào","font_size":30,"color":"#FFFFFF",
+               "anim_in":{"kind":"type","duration_ms":2000}}]}"##,
+        )
+        .unwrap();
+        let mut r = Renderer::new();
+        let px = |p: &Pixmap, x: u32, y: u32| p.pixel(x, y).unwrap().red();
+        // Halfway in, the box has slid left of its place; fully in, it sits at x 0..40.
+        let half = r.render_frame(&doc, 1.0, Some(500), false).unwrap();
+        let still = r.render_frame(&doc, 1.0, Some(2000), false).unwrap();
+        assert_eq!(px(&still, 30, 20), 255);
+        assert!(px(&half, 30, 20) < 255);
+        // Halfway out it is half faded.
+        let out = r.render_frame(&doc, 1.0, Some(3500), false).unwrap();
+        assert!(
+            (120..=135).contains(&px(&out, 20, 20)),
+            "{}",
+            px(&out, 20, 20)
+        );
+        // Half the letters typed: fewer lit pixels than the whole word.
+        let lit = |p: &Pixmap| p.pixels().iter().filter(|c| c.red() > 128).count();
+        let typing = r.render_frame(&doc, 1.0, Some(1000), false).unwrap();
+        doc.layers.remove(0);
+        let typing_only = r.render_frame(&doc, 1.0, Some(1000), false).unwrap();
+        let full = r.render_frame(&doc, 1.0, Some(3000), false).unwrap();
+        assert!(lit(&typing_only) > 0 && lit(&typing_only) < lit(&full));
+        assert!(lit(&typing) >= lit(&typing_only));
+        // A still design ignores animations.
+        assert_eq!(r.render(&doc, 1.0).unwrap(), full);
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! editor and renderer through this small API. Documents and commands cross the boundary as
 //! JSON, the same JSON the AI assistant writes.
 
-use sgm_core::{parse_commands, Document, Editor};
+use sgm_core::{parse_commands, Content, Document, Editor};
+use sgm_render::project::Media;
 use sgm_render::Renderer;
 use wasm_bindgen::prelude::*;
 
@@ -10,6 +11,10 @@ use wasm_bindgen::prelude::*;
 pub struct Studio {
     editor: Editor,
     renderer: Renderer,
+    /// Video files handed over for the next `saveProject`.
+    staged_media: Vec<Media>,
+    /// Video files from the project this studio was opened from, until the app takes them.
+    opened_media: Vec<Media>,
 }
 
 fn js_err(e: impl std::fmt::Display) -> JsError {
@@ -25,6 +30,8 @@ impl Studio {
         Ok(Studio {
             editor: Editor::new(doc),
             renderer: Renderer::new(),
+            staged_media: Vec::new(),
+            opened_media: Vec::new(),
         })
     }
 
@@ -37,13 +44,93 @@ impl Studio {
         Ok(Studio {
             editor: Editor::new(project.document),
             renderer,
+            staged_media: Vec::new(),
+            opened_media: project.media,
         })
     }
 
     /// The document and every image it uses, as `.sgm` bytes.
     #[wasm_bindgen(js_name = saveProject)]
-    pub fn save_project(&self) -> Result<Vec<u8>, JsError> {
-        sgm_render::project::save(self.editor.document(), &self.renderer).map_err(js_err)
+    pub fn save_project(&mut self) -> Result<Vec<u8>, JsError> {
+        let media = std::mem::take(&mut self.staged_media);
+        sgm_render::project::save_with_media(self.editor.document(), &self.renderer, &media)
+            .map_err(js_err)
+    }
+
+    /// Hands over a video file to go into the next `saveProject` (used once, then dropped).
+    #[wasm_bindgen(js_name = stageMedia)]
+    pub fn stage_media(&mut self, id: &str, name: &str, bytes: Vec<u8>) {
+        self.staged_media.push(Media {
+            id: id.into(),
+            name: name.into(),
+            bytes,
+        });
+    }
+
+    /// Ids of the videos that came with the opened project.
+    #[wasm_bindgen(js_name = openedMediaIds)]
+    pub fn opened_media_ids(&self) -> Vec<String> {
+        self.opened_media.iter().map(|m| m.id.clone()).collect()
+    }
+
+    #[wasm_bindgen(js_name = openedMediaName)]
+    pub fn opened_media_name(&self, id: &str) -> Option<String> {
+        self.opened_media
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.name.clone())
+    }
+
+    /// The bytes of an opened project's video. Each is handed out once, to free the memory.
+    #[wasm_bindgen(js_name = takeOpenedMedia)]
+    pub fn take_opened_media(&mut self, id: &str) -> Option<Vec<u8>> {
+        let at = self.opened_media.iter().position(|m| m.id == id)?;
+        Some(self.opened_media.remove(at).bytes)
+    }
+
+    /// Changes whenever the overlay at `t_ms` would look different: the layers showing and
+    /// where each animation is. The app redraws the overlay only when this changes.
+    #[wasm_bindgen(js_name = overlayKey)]
+    pub fn overlay_key(&self, t_ms: f64) -> String {
+        let t = t_ms.max(0.0) as u64;
+        let doc = self.editor.document();
+        let end = doc.timeline_ms();
+        let mut key = String::new();
+        for l in doc
+            .layers
+            .iter()
+            .filter(|l| l.visible && l.shows_at(Some(t)))
+        {
+            key.push_str(&l.id);
+            let m = l.motion_at(t, end);
+            if !m.is_still() {
+                let letters = match &l.content {
+                    Content::Text(x) => ((x.text.chars().count() as f32) * m.reveal) as usize,
+                    _ => 0,
+                };
+                key.push_str(&format!(
+                    "@{:.3},{:.1},{:.1},{:.4},{letters}",
+                    m.alpha, m.dx, m.dy, m.scale
+                ));
+            }
+            key.push('|');
+        }
+        key
+    }
+
+    /// The transition playing at `t_ms` as JSON `{index, kind, start_ms, end_ms}`, or nothing.
+    #[wasm_bindgen(js_name = transitionAt)]
+    pub fn transition_at(&self, t_ms: f64) -> Option<String> {
+        let tr = self.editor.document().transition_at(t_ms.max(0.0) as u64)?;
+        Some(
+            serde_json::json!({
+                "index": tr.index,
+                "kind": tr.kind,
+                "start_ms": tr.start_ms,
+                "end_ms": tr.end_ms,
+            })
+            .to_string(),
+        )
     }
 
     /// Ids of every stored image.
