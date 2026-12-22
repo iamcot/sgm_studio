@@ -1,7 +1,7 @@
 // The user's own AI tools, from the desktop app: Claude Code writes, ChatGPT draws.
 // See apps/desktop/src-tauri/src/helpers.rs for what each one may do.
 import { isDesktop } from "./files";
-import { parsePrice, productStyle, sayPrice, discount, type LineRole, type ProductInfo, type ScriptLine } from "./productVideo";
+import { VIDEO_KINDS, kindRoles, productStyle, videoKind, type LineRole, type ProductInfo, type ScriptLine, type VideoKind } from "./productVideo";
 
 export const helpersAvailable = () => isDesktop();
 
@@ -12,53 +12,98 @@ export async function askClaude(prompt: string, model = "sonnet"): Promise<strin
   return invoke<string>("claude_ask", { prompt, model });
 }
 
-/** The first JSON array in a reply, so a sentence around it doesn't matter. */
-function jsonArray(text: string): unknown[] {
-  const a = text.indexOf("[");
-  const b = text.lastIndexOf("]");
-  if (a < 0 || b <= a) throw new Error("Claude Code trả lời không đúng dạng");
-  const v = JSON.parse(text.slice(a, b + 1));
-  if (!Array.isArray(v)) throw new Error("Claude Code trả lời không đúng dạng");
-  return v;
+/** The rules every sales script follows, whoever asks Claude for it. */
+const SCRIPT_RULES = `Quy tắc bắt buộc:
+- Không bao giờ nói giá, số tiền, phần trăm, giảm giá, sale, freeship, voucher hay khuyến mãi, kể cả nói tránh: cùng một video đăng ở nhiều sàn vào nhiều lúc, giá mỗi nơi mỗi khác. Dịch vụ của shop (nếu người bán gõ) thì được nói.
+- Chỉ nói điều thấy được trong ảnh hoặc người bán đã gõ. Không bịa số đo, thời gian dùng, chứng nhận, thương hiệu, công dụng, số lượng đã bán hay lời khen của khách.
+- Không hối thúc giả như "sắp hết hàng", "chỉ hôm nay".
+- Tiếng Việt tự nhiên như người bán hàng nói chuyện, không emoji, không hashtag.
+- Câu mở tối đa 9 chữ, hiện to trên màn hình trong 3 giây đầu: sản phẩm là chủ đề, người xem hiểu ngay video nói về gì. Kiểu câu mở tốt: nêu một nỗi phiền quen thuộc ("Gấp xe đẩy mãi không xong?"), khoe kết quả ("Gấp gọn chỉ bằng một tay"), một câu hỏi, hoặc một khẳng định mạnh nhưng đúng với điều thấy trong ảnh.
+- Mỗi câu khác tối đa 14 chữ. Cả bài khoảng 60 đến 85 chữ để video dài 21 đến 34 giây.
+- Câu cuối mời bấm giỏ hàng bên dưới.`;
+
+/** What each line does, for Claude. */
+const ROLE_HELP: Record<LineRole, string> = {
+  hook: "câu mở",
+  name: "giới thiệu tên sản phẩm",
+  problem: "nêu một nỗi phiền quen thuộc mà sản phẩm giải quyết",
+  solution: "sản phẩm xuất hiện và xử lý đúng điều câu trước nói (ở kiểu Kết quả trước: vì sao có được kết quả ở câu mở)",
+  before: "cách cũ, khi chưa có sản phẩm, bất tiện ra sao",
+  after: "có sản phẩm rồi thì khác thế nào",
+  unbox: "mở hộp, bên trong có những gì",
+  point: "một điểm nổi bật, mỗi câu một điểm, theo đúng thứ tự",
+  service: "nói dịch vụ của shop",
+  cta: "mời bấm giỏ hàng bên dưới",
+};
+
+const rolesText = (roles: LineRole[]) =>
+  roles.map((r, i) => `${i + 1}. ${r}: ${ROLE_HELP[r]}`).join("\n");
+
+/** A script Claude wrote for one kind of video, with other opening lines to choose from. */
+export type KindScript = { kind: VideoKind; why: string; hooks: string[]; lines: ScriptLine[] };
+
+const textOf = (x: unknown) => (x && typeof x === "object" && "text" in x ? String((x as { text: unknown }).text).trim() : typeof x === "string" ? x.trim() : "");
+
+/** Turns Claude's answer for one kind into a script, or null when it is short of lines. */
+function toKindScript(kind: VideoKind, roles: LineRole[], raw: { hooks?: unknown; lines?: unknown; why?: unknown }): KindScript | null {
+  const texts = (Array.isArray(raw.lines) ? raw.lines : []).map(textOf).filter(Boolean);
+  if (texts.length < roles.length) return null;
+  const lines = roles.map((role, i) => ({ role, text: texts[i] }));
+  const hooks = [lines[0].text, ...(Array.isArray(raw.hooks) ? raw.hooks : []).map(textOf)]
+    .filter(Boolean)
+    .filter((h, i, all) => all.indexOf(h) === i)
+    .slice(0, 4);
+  return { kind, why: typeof raw.why === "string" ? raw.why.trim() : "", hooks, lines };
 }
 
-/** The prompt for a sales script: the facts as given, and the lines it must return. */
+/** The prompt for a script from what the user typed, in the kind they picked. */
 export function scriptPrompt(info: ProductInfo): { prompt: string; roles: LineRole[] } {
   const style = productStyle(info.style);
+  const kind = videoKind(info.kind);
   const points = info.points.map((p) => p.trim()).filter(Boolean).slice(0, 4);
-  const price = parsePrice(info.price);
-  const pct = discount(price, parsePrice(info.oldPrice));
-  const roles: LineRole[] = ["hook", "name", ...points.map(() => "point" as const)];
-  if (price) roles.push("price");
-  if (info.offer.trim()) roles.push("offer");
-  roles.push("cta");
+  const roles = kindRoles(info.kind, points.length, !!info.service.trim());
   const facts = [
     `Tên sản phẩm: ${info.name.trim()}`,
     ...points.map((p, i) => `Điểm nổi bật ${i + 1}: ${p}`),
-    price ? `Giá bán, đọc đúng là: "${sayPrice(price)}"${pct ? `, giảm ${pct}% so với giá gốc` : ""}` : "",
-    info.offer.trim() ? `Ưu đãi: ${info.offer.trim()}` : "",
-    info.cta.trim() ? `Câu kêu gọi gợi ý: ${info.cta.trim()}` : "",
+    info.service.trim() ? `Dịch vụ của shop: ${info.service.trim()}` : "",
+    info.cta.trim() ? `Câu mời mua gợi ý: ${info.cta.trim()}` : "",
   ].filter(Boolean);
-  const prompt = `Viết lời đọc cho một video dọc ngắn bán hàng trên Shopee, giọng ${style.name.toLowerCase()} (${style.note.toLowerCase()}).
+  const prompt = `Viết lời đọc cho một video dọc ngắn bán hàng trên Shopee Video và TikTok Shop, giọng ${style.name.toLowerCase()} (${style.note.toLowerCase()}).
 
-Thông tin sản phẩm (chỉ dùng đúng những gì có ở đây, không thêm công dụng, số liệu hay cam kết nào khác):
+Kiểu video: ${kind.name}, ${kind.note.toLowerCase()}.
+
+Thông tin sản phẩm (chỉ dùng đúng những gì có ở đây):
 ${facts.map((f) => `- ${f}`).join("\n")}
 
-Yêu cầu:
-- Trả về đúng ${roles.length} câu theo thứ tự vai trò: ${roles.join(", ")}.
-- hook: một câu mở đầu gây tò mò, không nêu giá. name: giới thiệu tên sản phẩm. point: mỗi câu nói một điểm nổi bật, theo đúng thứ tự. price: nói giá đúng cách đọc đã cho${pct ? " và phần trăm giảm" : ""}. offer: nói ưu đãi. cta: kêu gọi bấm giỏ hàng đặt ngay.
-- Tiếng Việt tự nhiên như người bán hàng nói, mỗi câu tối đa 16 chữ, không emoji, không hashtag, không viết số tiền bằng chữ số.
-- Chỉ trả về một mảng JSON, không giải thích: [{"role":"hook","text":"..."}, ...]`;
+${SCRIPT_RULES}
+
+Lời đọc gồm đúng ${roles.length} câu theo thứ tự:
+${rolesText(roles)}
+
+Viết thêm 2 câu mở khác kiểu nhau để người bán chọn.
+
+Chỉ trả về một đối tượng JSON, không giải thích:
+{"lines": [{"role": "hook", "text": "..."}, ...], "hooks": ["câu mở khác 1", "câu mở khác 2"]}`;
   return { prompt, roles };
 }
 
-/** Claude Code writes the script; the roles stay as the video needs them. */
-export async function writeScriptWithClaude(info: ProductInfo): Promise<ScriptLine[]> {
+/** Claude Code writes the script for the kind the user picked; the roles stay as the video needs them. */
+export async function writeScriptWithClaude(info: ProductInfo): Promise<KindScript> {
   const { prompt, roles } = scriptPrompt(info);
-  const items = jsonArray(await askClaude(prompt));
-  const texts = items.map((x) => (x && typeof x === "object" && "text" in x ? String((x as { text: unknown }).text).trim() : "")).filter(Boolean);
-  if (texts.length < roles.length) throw new Error("Claude Code viết thiếu câu, thử lại nhé");
-  return roles.map((role, i) => ({ role, text: texts[i] }));
+  const j = jsonObject(await askClaude(prompt));
+  const s = toKindScript(info.kind, roles, j);
+  if (!s) throw new Error("Claude Code viết thiếu câu, thử lại nhé");
+  return s;
+}
+
+/** The first JSON object in a reply. */
+function jsonObject(text: string): { [k: string]: unknown } {
+  const a = text.indexOf("{");
+  const b = text.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new Error("Claude Code trả lời không đúng dạng, thử lại nhé");
+  const v = JSON.parse(text.slice(a, b + 1));
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Claude Code trả lời không đúng dạng, thử lại nhé");
+  return v as { [k: string]: unknown };
 }
 
 /** A photo as a small JPEG in base64, for Claude Code to look at. */
@@ -78,68 +123,81 @@ async function photoForClaude(f: File): Promise<string> {
 
 /** A shot the video still needs, with a ChatGPT prompt that keeps the real product. */
 export type ShotIdea = { title: string; prompt: string; /** Which photos (0-based) to attach. */ refs: number[] };
-export type PhotoDraft = { name: string; points: string[]; lines: ScriptLine[]; shots: ShotIdea[] };
+export type PhotoDraft = { name: string; points: string[]; scripts: KindScript[]; shots: ShotIdea[] };
 
 /**
- * Claude Code looks at the product photos and fills in what the user left empty: the name, the
- * selling points it can see, and the whole script. What the user typed stays as typed. It never
- * makes up a price, a number or a claim the photos don't show.
+ * Claude Code looks at the product photos, picks the two kinds of video that suit them best and
+ * writes a script for each, with other opening lines to choose from. It fills in the name and
+ * selling points the user left empty (what the user typed stays as typed), and says which shots
+ * the first kind still needs, each with a ChatGPT prompt. Never a price.
  */
 export async function draftFromPhotos(photos: File[], info: ProductInfo): Promise<PhotoDraft> {
   if (!isDesktop()) throw new Error("AI viết từ ảnh chỉ có trong app SGM Studio trên máy tính");
   const style = productStyle(info.style);
   const typedPoints = info.points.map((p) => p.trim()).filter(Boolean);
-  const nPoints = Math.max(typedPoints.length, 3);
-  const price = parsePrice(info.price);
-  const pct = discount(price, parsePrice(info.oldPrice));
-  const roles: LineRole[] = ["hook", "name", ...Array.from({ length: nPoints }, () => "point" as const)];
-  if (price) roles.push("price");
-  if (info.offer.trim()) roles.push("offer");
-  roles.push("cta");
+  const nPoints = Math.min(4, Math.max(typedPoints.length, 3));
+  const service = !!info.service.trim();
   const files = photos.slice(0, 8).map((_, i) => `anh-${i + 1}.jpg`);
-  // A good short video wants about five different shots; with fewer photos, Claude says which
-  // shots to add and writes a ChatGPT prompt for each, based on the real product.
-  const missing = Math.max(0, 5 - files.length);
+  const kinds = VIDEO_KINDS.map(
+    (k) =>
+      `### ${k.id}: ${k.name}
+${k.note}. Hợp với: ${k.suits.toLowerCase()}.
+Cảnh cần có: ${k.shots.join("; ")}.
+Các câu theo thứ tự:
+${rolesText(kindRoles(k.id, nPoints, service))}`,
+  ).join("\n\n");
+  // A good short video wants five or six different shots; with fewer photos, Claude says which
+  // shots the story still needs and writes a ChatGPT prompt for each, based on the real product.
+  const missing = Math.min(3, Math.max(0, 6 - files.length));
   const shotsAsk = missing
     ? `
 
-Video chỉ mới có ${files.length} ảnh, hơi ít cho một video bán hàng. Hiểu ý đồ của bộ ảnh: sản phẩm gì, bán cho ai, muốn khoe điều gì. Ảnh có thể là ảnh ghép nhiều khung hoặc có chữ chú thích (ví dụ "có thể gấp gọn"): đọc kỹ, mỗi điểm hay như vậy nên thành một cảnh riêng. Rồi đề xuất thêm ${missing} cảnh nữa để video đủ ý, mỗi cảnh một ý khác nhau và khác ảnh đã có (ví dụ một tính năng đang được dùng như lúc gấp gọn, cận chi tiết, bé đang chơi, đủ bộ phụ kiện bày ra, góc khác, khung cảnh hợp sản phẩm). Với mỗi cảnh viết:
+Video mới có ${files.length} ảnh. Ảnh có thể là ảnh ghép nhiều khung hoặc có chữ chú thích (ví dụ "có thể gấp gọn"): đọc kỹ. So các ảnh đang có với danh sách "Cảnh cần có" của kiểu video thứ nhất em chọn, rồi đề xuất tối đa ${missing} cảnh còn thiếu, mỗi cảnh một ý khác nhau và khác ảnh đã có. Với mỗi cảnh viết:
 - "title": tên cảnh tiếng Việt, tối đa 6 chữ.
 - "refs": số thứ tự các ảnh nên đính kèm cho ChatGPT ở cảnh này (ví dụ [1] hoặc [1, 2]), chọn ảnh thấy sản phẩm rõ nhất cho ý đó.
-- "prompt": prompt tiếng Anh cho ChatGPT tạo ảnh. Mở đầu bằng: người dùng sẽ đính kèm ảnh sản phẩm thật; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn, phụ kiện, tỉ lệ), không vẽ lại, không đổi màu, không thêm bớt bộ phận. Tả lại sản phẩm đúng như ảnh, rồi tả cảnh, góc máy, ánh sáng. Ảnh dọc 9:16 (1080×1920), không chữ, không logo, chừa khoảng trống phía dưới cho phụ đề. Nếu có người thì không thấy rõ mặt.`
+- "prompt": prompt tiếng Anh cho ChatGPT tạo ảnh. Mở đầu bằng: người dùng sẽ đính kèm ảnh sản phẩm thật; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn, phụ kiện, tỉ lệ), không vẽ lại, không đổi màu, không thêm bớt bộ phận. Tả lại sản phẩm đúng như ảnh, rồi tả cảnh, góc máy, ánh sáng. Ảnh dọc 9:16 (1080×1920), sản phẩm nằm ở khoảng giữa khung, không chữ, không logo, không giá. Nếu có người thì không thấy rõ mặt.`
     : "";
   const prompt = `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm của một shop online: ${files.join(", ")}. Dùng công cụ Read xem từng ảnh trước.
 
-Rồi viết nội dung cho một video dọc ngắn bán sản phẩm này trên Shopee, giọng ${style.name.toLowerCase()} (${style.note.toLowerCase()}).
+Rồi viết lời đọc cho video dọc ngắn bán sản phẩm này trên Shopee Video và TikTok Shop, giọng ${style.name.toLowerCase()} (${style.note.toLowerCase()}).
 
 Người bán đã gõ (giữ nguyên, không sửa):
 ${[
   info.name.trim() ? `- Tên sản phẩm: ${info.name.trim()}` : "- Tên sản phẩm: (chưa có, hãy đặt tên ngắn, đúng với thứ thấy trong ảnh)",
   ...typedPoints.map((p, i) => `- Điểm nổi bật ${i + 1}: ${p}`),
-  typedPoints.length < nPoints ? `- Còn ${nPoints - typedPoints.length} điểm nổi bật chưa có: viết thêm từ những gì nhìn thấy trong ảnh (kiểu dáng, màu, chất liệu, chi tiết, cách dùng)` : "",
-  price ? `- Giá, đọc đúng là: "${sayPrice(price)}"${pct ? `, giảm ${pct}% so với giá gốc` : ""}` : "",
-  info.offer.trim() ? `- Ưu đãi: ${info.offer.trim()}` : "",
+  typedPoints.length < nPoints
+    ? `- Còn ${nPoints - typedPoints.length} điểm nổi bật chưa có: viết thêm từ những gì nhìn thấy trong ảnh (kiểu dáng, màu, chất liệu, chi tiết, cách dùng)`
+    : "",
+  service ? `- Dịch vụ của shop: ${info.service.trim()}` : "",
 ]
   .filter(Boolean)
   .join("\n")}
 
-Quy tắc: chỉ nói điều thấy được trong ảnh hoặc người bán đã gõ. Không bịa giá, số đo, thời gian dùng, chứng nhận, thương hiệu hay công dụng không thấy. Tiếng Việt tự nhiên như người bán hàng nói, mỗi câu tối đa 16 chữ, không emoji, không hashtag, không viết số tiền bằng chữ số.
+${SCRIPT_RULES}
 
-Lời đọc gồm đúng ${roles.length} câu theo thứ tự vai trò: ${roles.join(", ")} (hook: mở đầu gây tò mò, không nêu giá; name: giới thiệu tên; point: mỗi câu một điểm nổi bật theo thứ tự; price: nói giá; offer: nói ưu đãi; cta: kêu gọi bấm giỏ hàng đặt ngay).
+Có 5 kiểu video:
+
+${kinds}
+
+Chọn 2 kiểu hợp nhất với sản phẩm và bộ ảnh này, kiểu hợp nhất trước. Với mỗi kiểu, viết đủ các câu theo đúng thứ tự của kiểu đó, cộng thêm 2 câu mở khác kiểu nhau để người bán chọn, và một câu ngắn nói vì sao kiểu này hợp.
 
 Chỉ trả về một đối tượng JSON, không giải thích:
-{"name": "tên sản phẩm", "points": ["điểm 1", ...đủ ${nPoints} điểm theo đúng thứ tự các câu point, gồm cả các điểm người bán đã gõ, mỗi điểm tối đa 8 chữ để hiện trên video], "lines": [{"role": "hook", "text": "..."}, ...]${missing ? ', "shots": [{"title": "...", "refs": [1], "prompt": "..."}, ...]' : ""}}${shotsAsk}`;
+{"name": "tên sản phẩm", "points": ["điểm 1", ...đủ ${nPoints} điểm theo đúng thứ tự các câu point, gồm cả các điểm người bán đã gõ, mỗi điểm tối đa 8 chữ], "scripts": [{"kind": "van-de", "why": "...", "lines": [{"role": "hook", "text": "..."}, ...], "hooks": ["...", "..."]}, {...}]${missing ? ', "shots": [{"title": "...", "refs": [1], "prompt": "..."}, ...]' : ""}}${shotsAsk}`;
   const { invoke } = await import("@tauri-apps/api/core");
   const images = await Promise.all(photos.slice(0, 8).map(photoForClaude));
-  const reply = await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" });
-  const a = reply.indexOf("{");
-  const b = reply.lastIndexOf("}");
-  if (a < 0 || b <= a) throw new Error("Claude Code trả lời không đúng dạng, thử lại nhé");
-  const j = JSON.parse(reply.slice(a, b + 1)) as { name?: unknown; points?: unknown; lines?: unknown; shots?: unknown };
-  const texts = (Array.isArray(j.lines) ? j.lines : [])
-    .map((x) => (x && typeof x === "object" && "text" in x ? String((x as { text: unknown }).text).trim() : ""))
-    .filter(Boolean);
-  if (texts.length < roles.length) throw new Error("Claude Code viết thiếu câu, thử lại nhé");
+  const j = jsonObject(await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" }));
+  // One script at the top level, without "scripts", is taken as the kind already picked.
+  const raw = Array.isArray(j.scripts) ? j.scripts : Array.isArray(j.lines) ? [{ kind: info.kind, why: "", hooks: j.hooks, lines: j.lines }] : [];
+  const scripts = raw
+    .map((x) => (x && typeof x === "object" ? (x as { kind?: unknown; why?: unknown; hooks?: unknown; lines?: unknown }) : {}))
+    .map((x) => {
+      const kind = VIDEO_KINDS.find((k) => k.id === x.kind)?.id;
+      return kind ? toKindScript(kind, kindRoles(kind, nPoints, service), x) : null;
+    })
+    .filter((s): s is KindScript => !!s)
+    .filter((s, i, all) => all.findIndex((t) => t.kind === s.kind) === i)
+    .slice(0, 2);
+  if (!scripts.length) throw new Error("Claude Code viết thiếu câu, thử lại nhé");
   const points = (Array.isArray(j.points) ? j.points : []).map((p) => String(p).trim()).filter(Boolean);
   const shots = (Array.isArray(j.shots) ? j.shots : [])
     .map((x) => (x && typeof x === "object" ? (x as { title?: unknown; prompt?: unknown; refs?: unknown }) : {}))
@@ -151,12 +209,7 @@ Chỉ trả về một đối tượng JSON, không giải thích:
     })
     .filter((x) => x.title && x.prompt)
     .slice(0, missing);
-  return {
-    name: typeof j.name === "string" ? j.name.trim() : "",
-    points,
-    lines: roles.map((role, i) => ({ role, text: texts[i] })),
-    shots,
-  };
+  return { name: typeof j.name === "string" ? j.name.trim() : "", points, scripts, shots };
 }
 
 export type ImageBrief = {

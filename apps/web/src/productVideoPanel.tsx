@@ -6,8 +6,16 @@ import {
   DEFAULT_CTA,
   PRODUCT_STYLES,
   ROLE_LABEL,
+  VIDEO_KINDS,
+  checkVideo,
+  estimateMs,
+  lineTimes,
+  videoKind,
+  videoLength,
+  type LineRole,
   type ProductInfo,
   type ScriptLine,
+  type VideoKind,
   writeScript,
 } from "./productVideo";
 import {
@@ -16,6 +24,7 @@ import {
   helpersAvailable,
   openChatGPT,
   writeScriptWithClaude,
+  type KindScript,
   type ShotIdea,
 } from "./helpers";
 import {
@@ -38,13 +47,16 @@ export type ProductVideoRequest = {
 
 const EMPTY: ProductInfo = {
   name: "",
-  price: "",
-  oldPrice: "",
   points: ["", "", ""],
-  offer: "",
+  service: "",
   cta: DEFAULT_CTA,
   style: "nang-dong",
+  kind: "chi-tiet",
 };
+
+/** A line's label, in the words of the kind of video it belongs to. */
+const roleLabel = (role: LineRole, kind: VideoKind) =>
+  role === "solution" && kind === "ket-qua" ? "Vì sao được vậy" : ROLE_LABEL[role];
 
 /** What the dialog holds, kept by the app between openings so a video can be made again. */
 export type ProductDraft = {
@@ -58,6 +70,8 @@ export type ProductDraft = {
   useVoice: boolean;
   /** Shots Claude suggested adding, each with a ChatGPT prompt. */
   shots: ShotIdea[];
+  /** The scripts Claude wrote, one per kind of video, with other opening lines. */
+  scripts: KindScript[];
 };
 
 export const emptyDraft = (): ProductDraft => ({
@@ -69,6 +83,7 @@ export const emptyDraft = (): ProductDraft => ({
   scenes: [],
   useVoice: voiceReady(loadVoiceSettings()),
   shots: [],
+  scripts: [],
 });
 
 export function ProductVideoDialog(props: {
@@ -94,6 +109,9 @@ export function ProductVideoDialog(props: {
   const [voice, setVoice] = useState<VoiceSettings>(loadVoiceSettings);
   const [useVoice, setUseVoice] = useState(props.draft.useVoice);
   const [shots, setShots] = useState<ShotIdea[]>(props.draft.shots ?? []);
+  const [scripts, setScripts] = useState<KindScript[]>(props.draft.scripts ?? []);
+  const kind = videoKind(info.kind);
+  const written = scripts.find((s) => s.kind === info.kind);
   const { bindAddPhoto } = props;
   useEffect(() => {
     // Pictures from ChatGPT or pasted are whole scenes: kept as they are.
@@ -107,8 +125,8 @@ export function ProductVideoDialog(props: {
   // Everything typed stays with the app, so closing and opening again picks up where it was.
   const { onDraft } = props;
   useEffect(
-    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots }),
-    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots],
+    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts }),
+    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts],
   );
   const startOver = () => {
     const d = emptyDraft();
@@ -119,6 +137,7 @@ export function ProductVideoDialog(props: {
     setCutout(true);
     setScenes([]);
     setShots([]);
+    setScripts([]);
   };
   const [claudeBusy, setClaudeBusy] = useState(false);
   const [claudeMsg, setClaudeMsg] = useState<string | null>(null);
@@ -132,18 +151,21 @@ export function ProductVideoDialog(props: {
       // The points shown on screen follow the spoken ones; the ones the user typed stay as typed.
       const typed = info.points.map((p) => p.trim()).filter(Boolean);
       const points = Array.from({ length: Math.max(info.points.length, d.points.length) }, (_, k) => typed[k] ?? d.points[k] ?? "");
+      const best = d.scripts[0];
       setInfo((cur) => ({
         ...cur,
         name: cur.name.trim() ? cur.name : d.name,
         points,
+        kind: best.kind,
       }));
-      setLines(d.lines);
+      setScripts(d.scripts);
+      setLines(best.lines);
       setEdited(true);
       setShots(d.shots);
+      const names = d.scripts.map((s) => videoKind(s.kind).name);
       setClaudeMsg(
-        d.shots.length
-          ? `Claude đã điền phần còn trống và viết lời đọc. Video nên có thêm ${d.shots.length} cảnh nữa, prompt ở ngay dưới.`
-          : "Claude đã điền phần còn trống và viết lời đọc. Anh sửa chỗ nào chưa đúng nhé.",
+        `Claude chọn kiểu ${names.join(" và kiểu ")}${best.why ? ` (${best.why.replace(/[.]$/, "")})` : ""}, mỗi kiểu một bài, bấm Kiểu video để đổi.` +
+          (d.shots.length ? ` Video nên có thêm ${d.shots.length} cảnh nữa, prompt ở ngay dưới.` : ""),
       );
     } catch (e) {
       setClaudeMsg(e instanceof Error ? e.message : String(e));
@@ -156,7 +178,9 @@ export function ProductVideoDialog(props: {
     setClaudeBusy(true);
     setClaudeMsg(null);
     try {
-      setLines(await writeScriptWithClaude(info));
+      const s = await writeScriptWithClaude(info);
+      setScripts((all) => [...all.filter((x) => x.kind !== s.kind), s]);
+      setLines(s.lines);
       setEdited(true);
     } catch (e) {
       setClaudeMsg(e instanceof Error ? e.message : String(e));
@@ -178,7 +202,19 @@ export function ProductVideoDialog(props: {
 
   const set = (patch: Partial<ProductInfo>) =>
     setInfo((i) => ({ ...i, ...patch }));
-  const ready = photos.length > 0 && info.name.trim().length > 0;
+  /** Another kind of video: Claude's script for it if there is one, else the plain one. */
+  const pickKind = (k: VideoKind) => {
+    set({ kind: k });
+    const s = scripts.find((x) => x.kind === k);
+    if (s) {
+      setLines(s.lines);
+      setEdited(true);
+    } else setEdited(false);
+  };
+  const hookAt = lines.findIndex((l) => l.role === "hook");
+  const estimate = videoLength(lineTimes(lines.map((l) => estimateMs(l.text)), lines));
+  const check = checkVideo({ info, lines, photos: photos.length, lengthMs: estimate });
+  const ready = photos.length > 0 && info.name.trim().length > 0 && check.problems.length === 0;
   const voiceOk = voiceReady(voice);
 
   return (
@@ -337,22 +373,6 @@ export function ProductVideoDialog(props: {
                   onChange={(e) => set({ name: e.target.value })}
                 />
               </label>
-              <label>
-                Giá bán
-                <input
-                  value={info.price}
-                  placeholder="199k"
-                  onChange={(e) => set({ price: e.target.value })}
-                />
-              </label>
-              <label>
-                Giá gốc (nếu giảm)
-                <input
-                  value={info.oldPrice}
-                  placeholder="299k"
-                  onChange={(e) => set({ oldPrice: e.target.value })}
-                />
-              </label>
               {info.points.map((p, i) => (
                 <label key={i} className="wide">
                   Điểm nổi bật {i + 1}
@@ -376,13 +396,17 @@ export function ProductVideoDialog(props: {
                 </label>
               ))}
               <label className="wide">
-                Ưu đãi
+                Dịch vụ của shop
                 <input
-                  value={info.offer}
-                  placeholder="Freeship toàn quốc"
-                  onChange={(e) => set({ offer: e.target.value })}
+                  value={info.service}
+                  placeholder="Tư vấn nhiệt tình, gói quà"
+                  onChange={(e) => set({ service: e.target.value })}
                 />
               </label>
+              <p className="hint wide">
+                Không ghi giá, giảm giá hay freeship: video đăng nhiều sàn,
+                giá mỗi nơi mỗi khác. Giá để sàn hiện.
+              </p>
               <label className="wide">
                 Câu kêu gọi
                 <input
@@ -392,7 +416,28 @@ export function ProductVideoDialog(props: {
               </label>
             </div>
 
-            <h4>3. Phong cách</h4>
+            <h4>3. Kiểu video</h4>
+            <div className="pv-kinds">
+              {VIDEO_KINDS.map((k) => {
+                const byClaude = scripts.some((s) => s.kind === k.id);
+                return (
+                  <button
+                    key={k.id}
+                    className={info.kind === k.id ? "active" : ""}
+                    onClick={() => pickKind(k.id)}
+                    title={`Hợp với: ${k.suits.toLowerCase()}`}
+                  >
+                    <b>
+                      {k.name}
+                      {byClaude && <em>Claude gợi ý</em>}
+                    </b>
+                    <small>{k.note}</small>
+                  </button>
+                );
+              })}
+            </div>
+
+            <h4>4. Phong cách</h4>
             <div className="pv-styles">
               {PRODUCT_STYLES.map((s) => (
                 <button
@@ -417,7 +462,7 @@ export function ProductVideoDialog(props: {
 
           <section>
             <h4>
-              4. Lời đọc
+              5. Lời đọc
               {edited && (
                 <button
                   className="ghost small"
@@ -442,13 +487,30 @@ export function ProductVideoDialog(props: {
               {claudeBusy ? "Claude đang viết…" : "Viết lời bằng Claude"}
             </button>
             <p className="hint">
-              Mỗi dòng là một câu, hiện thành phụ đề và chữ trên video. Sửa
-              thoải mái.
+              Kiểu {kind.name}. Mỗi dòng là một câu và một cảnh; câu mở hiện to
+              trên màn hình, các câu khác thành phụ đề. Sửa thoải mái.
             </p>
+            {written && written.hooks.length > 1 && hookAt >= 0 && (
+              <div className="pv-hooks">
+                <small>Câu mở khác:</small>
+                {written.hooks.map((h) => (
+                  <button
+                    key={h}
+                    className={lines[hookAt]?.text === h ? "active" : ""}
+                    onClick={() => {
+                      setEdited(true);
+                      setLines((ls) => ls.map((x, k) => (k === hookAt ? { ...x, text: h } : x)));
+                    }}
+                  >
+                    {h}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="pv-lines">
               {lines.map((l, i) => (
                 <label key={i}>
-                  <small>{ROLE_LABEL[l.role]}</small>
+                  <small>{roleLabel(l.role, info.kind)}</small>
                   <input
                     value={l.text}
                     onChange={(e) => {
@@ -464,7 +526,24 @@ export function ProductVideoDialog(props: {
               ))}
             </div>
 
-            <h4>5. Giọng đọc</h4>
+            <div className="pv-checks">
+              <b>
+                Khoảng {Math.round(estimate / 1000)} giây
+                {check.problems.length + check.warnings.length === 0 && ", ổn để tạo"}
+              </b>
+              {check.problems.map((p) => (
+                <p key={p} className="bad">
+                  {p}
+                </p>
+              ))}
+              {check.warnings.map((p) => (
+                <p key={p} className="warn">
+                  {p}
+                </p>
+              ))}
+            </div>
+
+            <h4>6. Giọng đọc</h4>
             <label className="check">
               <input
                 type="checkbox"
@@ -505,7 +584,9 @@ export function ProductVideoDialog(props: {
             {props.busy ??
               (ready
                 ? "Video dọc 9:16, thay video đang làm (Ctrl+Z để lấy lại)."
-                : "Cần ít nhất 1 ảnh và tên sản phẩm.")}
+                : check.problems.length
+                  ? "Sửa chỗ báo đỏ ở mục Lời đọc rồi tạo video."
+                  : "Cần ít nhất 1 ảnh và tên sản phẩm.")}
           </span>
           <button
             className="primary"

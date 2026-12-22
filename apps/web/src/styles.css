@@ -677,3 +677,20 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .gpt-tab-bar button { padding: 5px 12px; font-size: 12.5px; }
 .gpt-tab-bar .gpt-got { color: var(--text-success, #15803d); font-weight: 600; }
 .gpt-tab-view { flex: 1; display: grid; place-items: center; color: var(--muted); }
+
+/* Sales video: the five kinds of story, other opening lines, and the checks before making it. */
+.pv-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 4px; }
+.pv-kinds button { display: grid; gap: 3px; text-align: left; padding: 8px 10px; border-radius: 10px; }
+.pv-kinds button b { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.pv-kinds button em { font-style: normal; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; background: var(--soft); color: var(--soft-ink); }
+.pv-kinds button small { font-size: 11px; color: var(--muted); line-height: 1.3; }
+.pv-hooks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
+.pv-hooks small { font-size: 11px; color: var(--muted); }
+.pv-hooks button { font-size: 12px; padding: 4px 10px; border-radius: 999px; }
+.pv-checks { display: grid; gap: 4px; margin: 10px 0 4px; padding: 8px 10px; border-radius: 10px; background: var(--soft); font-size: 12px; }
+.pv-checks b { font-size: 12.5px; color: var(--soft-ink); }
+.pv-checks p { margin: 0; line-height: 1.4; }
+.pv-checks .bad { color: var(--danger); font-weight: 600; }
+.pv-checks .warn { color: var(--ink); }
+.export-check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 0 0 10px; }
+.export-check input { width: auto; }

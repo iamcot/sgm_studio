@@ -31,7 +31,7 @@ import { contentOf } from "./types";
 import { CaptionsDrawer, LANGUAGE_NAMES, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
 import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
-import { estimateMs, framePhoto, frameScene, productStyle, productVideoCommands } from "./productVideo";
+import { checkVideo, estimateMs, findMoney, framePhoto, frameScene, lineTimes, productStyle, productVideoCommands, videoLength, videoWords } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
 import { speak, speakViaClaude, viaClaude } from "./voice";
 import { OPEN_CHATGPT_EVENT, helpersAvailable, onChatGPTImage, placeChatGPT } from "./helpers";
@@ -424,6 +424,8 @@ export default function App() {
   const asrCancel = useRef<(() => void) | null>(null);
   const exportCancel = useRef(false);
   const [videoExport, setVideoExport] = useState<number | null>(null);
+  /** Export with the voice only, so the music can be added from the marketplace's own library. */
+  const [noMusic, setNoMusic] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -1220,15 +1222,16 @@ export default function App() {
       for (let i = 0; i < r.photos.length; i++) {
         const f = r.photos[i];
         // A whole scene (made in ChatGPT, say) keeps its picture: no cut-out, no style background.
-        const scene = !!r.scenes?.[i];
-        const key = `${fileKey(f)}|${style.id}|${scene ? "scene" : r.cutout}`;
+        // Without the cut-out, every photo is laid in whole the same way.
+        const scene = !!r.scenes?.[i] || !r.cutout;
+        const key = `${fileKey(f)}|${style.id}|${scene ? "scene" : "cut"}`;
         const had = cache.framed.get(key);
         if (had && mediaRef.current[had.id] && (!had.float || mediaRef.current[had.float.asset])) {
           photos.push(had.id);
           floats.push(had.float);
           continue;
         }
-        setBusy(`Đang dựng ảnh ${i + 1}/${r.photos.length}${r.cutout && !scene ? " (tách nền, lần đầu tải model khoảng 5 MB)" : ""}…`);
+        setBusy(`Đang dựng ảnh ${i + 1}/${r.photos.length}${!scene ? " (tách nền, lần đầu tải model khoảng 5 MB)" : ""}…`);
         const bitmap = await createImageBitmap(f, { imageOrientation: "from-image" });
         if (scene) {
           const id = freeMedia("photo");
@@ -1238,27 +1241,24 @@ export default function App() {
           floats.push(undefined);
           continue;
         }
-        let cut: ImageBitmap | undefined;
-        if (r.cutout) {
-          cut = cache.cut.get(fileKey(f));
-          if (!cut) {
-            // The cut-out runs on a copy no bigger than 1024 px, then is trimmed to the product.
-            const k = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
-            const w = Math.max(1, Math.round(bitmap.width * k));
-            const h = Math.max(1, Math.round(bitmap.height * k));
-            const c = document.createElement("canvas");
-            c.width = w;
-            c.height = h;
-            const g = c.getContext("2d")!;
-            g.drawImage(bitmap, 0, 0, w, h);
-            const px = g.getImageData(0, 0, w, h);
-            const out = await removeBackground(w, h, new Uint8Array(px.data.buffer.slice(0)));
-            cut = await trimmedBitmap(out, w, h);
-            cache.cut.set(fileKey(f), cut);
-          }
+        let cut = cache.cut.get(fileKey(f));
+        if (!cut) {
+          // The cut-out runs on a copy no bigger than 1024 px, then is trimmed to the product.
+          const k = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+          const w = Math.max(1, Math.round(bitmap.width * k));
+          const h = Math.max(1, Math.round(bitmap.height * k));
+          const c = document.createElement("canvas");
+          c.width = w;
+          c.height = h;
+          const g = c.getContext("2d")!;
+          g.drawImage(bitmap, 0, 0, w, h);
+          const px = g.getImageData(0, 0, w, h);
+          const out = await removeBackground(w, h, new Uint8Array(px.data.buffer.slice(0)));
+          cut = await trimmedBitmap(out, w, h);
+          cache.cut.set(fileKey(f), cut);
         }
         // A cut-out product hovers over its own background, so the scene has depth.
-        const framed = await framePhoto(bitmap, style, cut, !!cut);
+        const framed = await framePhoto(bitmap, style, cut, true);
         const id = freeMedia("photo");
         added.push(await loadImage(new File([framed.frame], `san-pham-${i + 1}.png`, { type: "image/png" }), id));
         let float: ClipFloat | undefined;
@@ -1306,7 +1306,10 @@ export default function App() {
         setSelection([]);
         setSelectedCaptions([]);
         playerRef.current?.seek(0);
-        setNotice(`Đã dựng video ${r.lines.length} câu, ${photos.length} cảnh. Bấm Phát để xem; thêm nhạc ở mục Nhạc. Ctrl+Z để bỏ.`);
+        // The real length now the voice is measured: say so if it is outside what holds people.
+        const len = videoLength(lineTimes(lens, r.lines));
+        const warn = checkVideo({ info: r.info, lines: r.lines, photos: r.photos.length, lengthMs: len }).warnings.find((w) => w.startsWith("Video khoảng"));
+        setNotice(`Đã dựng video ${Math.round(len / 1000)} giây, ${r.lines.length} câu. Bấm Phát để xem. Ctrl+Z để bỏ.${warn ? ` ${warn}` : ""}`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -2002,11 +2005,22 @@ export default function App() {
       setError(`Còn ${empty} cảnh trống trong mẫu. Thêm video hoặc ảnh vào, hoặc bỏ cảnh đó, rồi xuất lại.`);
       return;
     }
+    // A sales video never shows or says a price: it goes to several marketplaces at different times.
+    if (doc && (doc.clips ?? []).some((c) => c.id.startsWith("sp-canh-"))) {
+      const money = videoWords(doc)
+        .map((w) => [w, findMoney(w)] as const)
+        .find(([, m]) => m);
+      if (money) {
+        setError(`Video bán hàng có "${money[1]}" trong chữ "${money[0]}". Bỏ giá và khuyến mãi khỏi video rồi xuất lại; giá để sàn hiện.`);
+        return;
+      }
+    }
     playerRef.current?.pause();
     exportCancel.current = false;
     setVideoExport(0);
     const s = studio;
-    const d = doc;
+    // Without the music: only the voice stays on the sound track.
+    const d = noMusic && doc ? { ...doc, audio: (doc.audio ?? []).filter((a) => a.asset.startsWith("voice-")) } : doc;
     let lastKey = "";
     let last: ImageData | null = null;
     let shown = 0;
@@ -2576,7 +2590,7 @@ export default function App() {
                   <Sparkles size={18} />
                   <span>
                     <b>Ảnh sản phẩm thành video</b>
-                    <small>Chọn vài ảnh, nhập tên và giá, có giọng đọc và phụ đề</small>
+                    <small>Chọn vài ảnh, AI viết kịch bản, có giọng đọc và phụ đề</small>
                   </span>
                 </button>
                 <button className="primary wide" onClick={addVideos} disabled={!!busy}>
@@ -3125,6 +3139,9 @@ export default function App() {
                 height={doc.height}
                 durationMs={timelineMs(doc)}
                 progress={videoExport}
+                hasMusic={(doc.audio ?? []).some((a) => !a.asset.startsWith("voice-"))}
+                noMusic={noMusic}
+                onNoMusic={setNoMusic}
                 onExport={exportVideoFile}
                 onCancel={() => (exportCancel.current = true)}
                 onClose={() => setExportOpen(false)}
@@ -3799,6 +3816,9 @@ function VideoExportPanel({
   height,
   durationMs,
   progress,
+  hasMusic,
+  noMusic,
+  onNoMusic,
   onExport,
   onCancel,
   onClose,
@@ -3807,6 +3827,9 @@ function VideoExportPanel({
   height: number;
   durationMs: number;
   progress: number | null;
+  hasMusic: boolean;
+  noMusic: boolean;
+  onNoMusic: (v: boolean) => void;
   onExport: () => void;
   onCancel: () => void;
   onClose: () => void;
@@ -3822,6 +3845,12 @@ function VideoExportPanel({
       <p className="hint">
         MP4, {width}×{height}, 30 hình mỗi giây, dài {formatTime(durationMs)}. Máy tự xử lý, không gửi video đi đâu.
       </p>
+      {hasMusic && progress === null && (
+        <label className="export-check" title="Shopee ưu tiên nhạc trong kho của sàn: xuất không nhạc rồi gắn nhạc khi đăng">
+          <input type="checkbox" checked={noMusic} onChange={(e) => onNoMusic(e.target.checked)} />
+          Bỏ nhạc nền, giữ giọng đọc (gắn nhạc của sàn khi đăng)
+        </label>
+      )}
       {progress === null ? (
         <button className="primary wide" onClick={onExport} disabled={!durationMs}>
           <Download size={16} /> Xuất video MP4

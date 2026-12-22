@@ -83,7 +83,7 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
   {
     id: "ra-mat",
     name: "Ra mắt sản phẩm",
-    note: "15 giây, 4 cảnh: món mới, điểm hay, giá, lời mời mua",
+    note: "15 giây, 4 cảnh: món mới, điểm hay, dịch vụ shop, lời mời mua",
     card: ["#0f172a", "#f43f5e"],
     background: "#0B0B0F",
     scenes: [
@@ -97,16 +97,16 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
       text("mau-tag", 225, 80, "MỚI VỀ", 48, "#FFFFFF", 0, 3500, "pop", { letter_spacing: 0.12, shadow: false }, 390, 300),
       text("mau-ten", 1320, 300, "Tên sản phẩm của shop", 104, "#FFFFFF", 300, 3500, "rise"),
       text("mau-diem", 1380, 200, "Gỗ tự nhiên, an toàn cho bé", 68, "#FFFFFF", 3600, 7000, "rise", { weight: "bold" }),
-      pill("mau-gia-nen", 170, 1320, 740, 170, "#FACC15", 7100, 11000, "pop"),
-      text("mau-gia", 1345, 130, "Chỉ 199.000đ", 96, "#111111", 7200, 11000, "pop", { shadow: false }, 170, 740),
+      pill("mau-dichvu-nen", 170, 1320, 740, 170, "#FACC15", 7100, 11000, "pop"),
+      text("mau-dichvu", 1345, 130, "Gói quà tận tay", 88, "#111111", 7200, 11000, "pop", { shadow: false }, 170, 740),
       text("mau-moi", 1240, 160, "Đặt ngay hôm nay", 104, "#FFFFFF", 11100, 15000, "zoom"),
       text("mau-link", 1420, 80, "Bấm vào giỏ hàng bên dưới", 44, "#E5E7EB", 11500, 15000, "fade", { weight: "regular" }),
     ],
   },
   {
     id: "sale",
-    name: "Sale chớp nhoáng",
-    note: "10 giây, 5 cảnh lướt nhanh, chữ to, hợp ngày sale",
+    name: "Lướt nhanh",
+    note: "10 giây, 5 cảnh lướt nhanh, chữ to, hợp hàng mới về",
     card: ["#b91c1c", "#facc15"],
     background: "#B91C1C",
     scenes: [
@@ -117,12 +117,12 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
       { ms: 2000, transition: "wipe" },
     ],
     layers: [
-      text("mau-sale", 760, 320, "SALE", 260, "#FACC15", 0, 2000, "type", { stroke: { color: "#111111", width: 10 } }),
+      text("mau-sale", 760, 320, "MỚI VỀ", 200, "#FACC15", 0, 2000, "type", { stroke: { color: "#111111", width: 10 } }),
       pill("mau-giam-nen", 110, 1300, 860, 190, "#DC2626", 2000, 6000, "pop"),
-      text("mau-giam", 1330, 140, "GIẢM ĐẾN 50%", 110, "#FFFFFF", 2100, 6000, "pop", { shadow: false }, 110, 860),
-      text("mau-han", 1340, 140, "Chỉ 3 ngày thôi", 88, "#FFFFFF", 6000, 8000, "rise"),
+      text("mau-giam", 1330, 140, "MẪU MỚI NHẤT", 104, "#FFFFFF", 2100, 6000, "pop", { shadow: false }, 110, 860),
+      text("mau-han", 1340, 140, "Tư vấn tận tình", 88, "#FFFFFF", 6000, 8000, "rise"),
       pill("mau-mua-nen", 240, 1320, 600, 160, "#FACC15", 8000, 10000, "pop"),
-      text("mau-mua", 1340, 120, "Mua ngay", 92, "#111111", 8100, 10000, "pop", { shadow: false }, 240, 600),
+      text("mau-mua", 1340, 120, "Xem ngay", 92, "#111111", 8100, 10000, "pop", { shadow: false }, 240, 600),
     ],
   },
   {

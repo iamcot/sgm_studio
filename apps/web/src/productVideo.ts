@@ -1,12 +1,26 @@
 // A short vertical sales video from a few product photos: the spoken script, the scenes, the
 // on-screen text and the subtitles. Everything comes out as ordinary commands, one undo step,
 // so the result is a normal video project the user can keep editing by hand.
-// No model writes the script yet: it is built from what the user typed, in a few set shapes.
+//
+// How it is built follows what sells on Shopee Video and TikTok Shop (see README, "Video bán
+// hàng"): a story in one of five shapes, the product big in the first frame, a short opening line
+// on screen in the first three seconds, one scene per spoken line (2 to 4 seconds each), outlined
+// subtitles inside the safe area, and a closing call to the cart.
+//
+// Never a price. The same video is posted on several marketplaces at different times and prices
+// differ between them, so neither the screen nor the voice ever says a price, a discount or a
+// shipping deal. `findMoney` catches them; the dialog and the export refuse a video that has one.
 import type { AnimKind, Caption, CaptionStyle, ClipFloat, ClipZoom, Command, Layer, TransitionKind } from "./types";
 import { pill, text } from "./videoTemplates.ts";
 
 export const PV_WIDTH = 1080;
 export const PV_HEIGHT = 1920;
+
+/**
+ * The parts of a vertical frame the apps cover with their own buttons and text: about 288 px at
+ * the top, up to 672 px at the bottom and about 140 px on the right. Text stays between these.
+ */
+export const SAFE = { top: 300, bottom: 1248, left: 90, right: 940 };
 
 export type ProductStyleId = "nang-dong" | "sang-trong" | "de-thuong";
 
@@ -14,43 +28,34 @@ export type ProductStyle = {
   id: ProductStyleId;
   name: string;
   note: string;
-  /** Top and bottom of the background gradient behind the product. */
+  /** Tint laid over the blurred photo behind a cut-out product, top and bottom. */
   bg: [string, string];
-  /** The price badge and call to action. */
+  /** The call-to-action panel. */
   accent: string;
   accentInk: string;
-  /** Text over the background. */
-  ink: string;
-  /** The small tag at the top. */
-  tag: string;
-  tagFill: string;
-  tagInk: string;
+  /** The shop-service panel. */
+  panel: string;
+  panelInk: string;
+  /** An opening line when no one wrote one. */
   hook: string;
   font?: string;
   transitions: TransitionKind[];
   anim: AnimKind;
-  /** Dark text on a light background reads better without a shadow. */
-  shadow: boolean;
-  caption: CaptionStyle;
 };
 
 export const PRODUCT_STYLES: ProductStyle[] = [
   {
     id: "nang-dong",
     name: "Năng động",
-    note: "Đỏ cam, chữ to, lướt nhanh",
+    note: "Đỏ cam, chữ to, cắt nhanh",
     bg: ["#FF4D6D", "#FF9F1C"],
     accent: "#FFE14D",
     accentInk: "#1A1A1A",
-    ink: "#FFFFFF",
-    tag: "HÀNG HOT",
-    tagFill: "#1A1A1A",
-    tagInk: "#FFE14D",
-    hook: "Hàng hot về rồi nè cả nhà ơi!",
+    panel: "#1A1A1A",
+    panelInk: "#FFFFFF",
+    hook: "Món này về là cháy hàng!",
     transitions: ["slide", "zoom", "slide", "wipe"],
     anim: "pop",
-    shadow: true,
-    caption: { size: 0.042, position: 0.88, color: "#FFFFFF", background: "#00000099", bold: true },
   },
   {
     id: "sang-trong",
@@ -59,16 +64,12 @@ export const PRODUCT_STYLES: ProductStyle[] = [
     bg: ["#16130E", "#3A2F1E"],
     accent: "#E8C77A",
     accentInk: "#16130E",
-    ink: "#F8F1E3",
-    tag: "CAO CẤP",
-    tagFill: "#E8C77A",
-    tagInk: "#16130E",
+    panel: "#16130E",
+    panelInk: "#F8F1E3",
     hook: "Một món đáng để sở hữu.",
     font: "Playfair Display",
     transitions: ["fade", "dip", "fade", "dip"],
     anim: "fade",
-    shadow: true,
-    caption: { size: 0.04, position: 0.88, color: "#F8F1E3", background: "#00000080", font: "Playfair Display" },
   },
   {
     id: "de-thuong",
@@ -77,85 +78,138 @@ export const PRODUCT_STYLES: ProductStyle[] = [
     bg: ["#FFD1E3", "#BDEFE0"],
     accent: "#FF5C9A",
     accentInk: "#FFFFFF",
-    ink: "#3B2547",
-    tag: "SIÊU XINH",
-    tagFill: "#FFFFFF",
-    tagInk: "#FF5C9A",
+    panel: "#FFFFFF",
+    panelInk: "#3B2547",
     hook: "Xinh xỉu luôn cả nhà ơi!",
     font: "Nunito",
     transitions: ["fade", "slide", "fade", "zoom"],
     anim: "rise",
-    shadow: false,
-    caption: { size: 0.042, position: 0.88, color: "#3B2547", background: "#FFFFFFCC", bold: true, font: "Nunito" },
   },
 ];
 
 export const productStyle = (id: ProductStyleId) => PRODUCT_STYLES.find((s) => s.id === id) ?? PRODUCT_STYLES[0];
 
-export type ProductInfo = {
-  name: string;
-  /** As typed: "199000", "199k", "199.000đ". */
-  price: string;
-  oldPrice: string;
-  points: string[];
-  offer: string;
-  cta: string;
-  style: ProductStyleId;
-};
+/** The five shapes of story a sales video can take. */
+export type VideoKind = "van-de" | "ket-qua" | "chi-tiet" | "mo-hop" | "truoc-sau";
 
-export const DEFAULT_CTA = "Bấm vào giỏ hàng để đặt ngay nhé!";
-
-export type LineRole = "hook" | "name" | "point" | "price" | "offer" | "cta";
+export type LineRole = "hook" | "name" | "problem" | "solution" | "before" | "after" | "unbox" | "point" | "service" | "cta";
 export type ScriptLine = { role: LineRole; text: string };
 
-export const ROLE_LABEL: Record<LineRole, string> = {
-  hook: "Mở đầu",
-  name: "Tên sản phẩm",
-  point: "Điểm nổi bật",
-  price: "Giá",
-  offer: "Ưu đãi",
-  cta: "Kêu gọi đặt hàng",
+export type KindInfo = {
+  id: VideoKind;
+  name: string;
+  /** The story in a few words. */
+  note: string;
+  /** What it suits. */
+  suits: string;
+  /** The lines in order; "point" stands for all the selling points, "service" only shows when filled. */
+  flow: LineRole[];
+  /** The shots the story needs, to tell which photos are missing. */
+  shots: string[];
 };
 
-/** A price as typed, in đồng, or null. "199k" is 199000, "1,2tr" is 1200000. */
-export function parsePrice(s: string): number | null {
-  const t = s.trim().toLowerCase().replace(/\s+/g, "");
-  if (!t) return null;
-  const m = t.match(/^(\d+(?:[.,]\d+)*)(k|nghìn|ngàn|tr|triệu|m)?(đ|d|vnd|vnđ)?$/);
-  if (!m) return null;
-  const unit = m[2];
-  let num: number;
-  if (unit) {
-    // With a unit, a comma or dot is a decimal mark: "1,2tr".
-    num = parseFloat(m[1].replace(",", "."));
-    num *= unit === "k" || unit === "nghìn" || unit === "ngàn" ? 1000 : 1_000_000;
-  } else {
-    // Without one, dots and commas group thousands: "199.000".
-    num = parseInt(m[1].replace(/[.,]/g, ""), 10);
+export const VIDEO_KINDS: KindInfo[] = [
+  {
+    id: "van-de",
+    name: "Vấn đề → Giải pháp",
+    note: "Nỗi phiền quen thuộc, sản phẩm xử lý, rồi điểm nổi bật",
+    suits: "Đồ gia dụng, đồ cho bé, thứ giải quyết một bất tiện",
+    flow: ["hook", "problem", "solution", "point", "service", "cta"],
+    shots: ["Cảnh đang gặp bất tiện", "Sản phẩm toàn cảnh", "Đang dùng sản phẩm", "Cận chi tiết", "Cầm trên tay thấy kích thước"],
+  },
+  {
+    id: "ket-qua",
+    name: "Kết quả trước",
+    note: "Khoe kết quả ngay giây đầu, rồi nói vì sao được vậy",
+    suits: "Sản phẩm có khoảnh khắc nhìn là hiểu",
+    flow: ["hook", "solution", "point", "service", "cta"],
+    shots: ["Kết quả đẹp nhất", "Đang dùng sản phẩm", "Cận chi tiết", "Sản phẩm toàn cảnh", "Góc chụp khác"],
+  },
+  {
+    id: "chi-tiet",
+    name: "Khoe chi tiết",
+    note: "Toàn cảnh, rồi từng chi tiết cận, mỗi cảnh một điểm",
+    suits: "Hàng đẹp, nhiều chi tiết",
+    flow: ["hook", "name", "point", "service", "cta"],
+    shots: ["Sản phẩm toàn cảnh", "Cận chi tiết thứ nhất", "Cận chi tiết thứ hai", "Cận chi tiết thứ ba", "Góc chụp khác"],
+  },
+  {
+    id: "mo-hop",
+    name: "Mở hộp",
+    note: "Hộp, lấy ra, bên trong có gì, cảm nhận đầu tiên",
+    suits: "Quà tặng, đồ chơi có phụ kiện",
+    flow: ["hook", "unbox", "point", "service", "cta"],
+    shots: ["Hộp còn nguyên", "Đang mở hộp", "Đủ bộ bày ra", "Cận chi tiết", "Đang dùng sản phẩm"],
+  },
+  {
+    id: "truoc-sau",
+    name: "Trước – Sau",
+    note: "Cách cũ bất tiện, rồi cách mới với sản phẩm",
+    suits: "Thứ thay một thói quen cũ",
+    flow: ["hook", "before", "after", "point", "service", "cta"],
+    shots: ["Cảnh trước khi có sản phẩm", "Cảnh sau khi có sản phẩm", "Đang dùng sản phẩm", "Cận chi tiết", "Sản phẩm toàn cảnh"],
+  },
+];
+
+export const videoKind = (id: VideoKind) => VIDEO_KINDS.find((k) => k.id === id) ?? VIDEO_KINDS[2];
+
+export const ROLE_LABEL: Record<LineRole, string> = {
+  hook: "Câu mở, hiện to trên màn hình",
+  name: "Tên sản phẩm",
+  problem: "Nỗi phiền",
+  solution: "Giải pháp",
+  before: "Trước khi có",
+  after: "Sau khi có",
+  unbox: "Bên trong hộp",
+  point: "Điểm nổi bật",
+  service: "Dịch vụ của shop",
+  cta: "Lời mời mua",
+};
+
+export type ProductInfo = {
+  name: string;
+  points: string[];
+  /** What the shop always gives, the same on every marketplace: "Tư vấn nhiệt tình, gói quà". */
+  service: string;
+  cta: string;
+  style: ProductStyleId;
+  kind: VideoKind;
+};
+
+export const DEFAULT_CTA = "Bấm giỏ hàng bên dưới để xem nhé!";
+/** What the call-to-action panel says on screen. */
+export const CTA_SCREEN = "Bấm giỏ hàng bên dưới";
+
+/** The longest opening line that still reads in a glance. */
+export const HOOK_WORDS = 9;
+/** The length that sells best, in ms. */
+export const GOOD_LENGTH = { min: 21000, max: 34000 };
+
+const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
+
+const MONEY: RegExp[] = [
+  // An amount: "199k", "199.000đ", "99 nghìn", "1,2tr", "2 triệu".
+  /\d[\d.,]*\s*(k|đ|₫|vnđ|vnd|đồng|nghìn|ngàn|tr|triệu)(?![\p{L}\d])/iu,
+  // An amount in words.
+  /(?<![\p{L}\d])(nghìn đồng|ngàn đồng|triệu đồng|trăm nghìn|chục nghìn)(?![\p{L}\d])/iu,
+  // Percent off: "-30%", "30% off".
+  /-\s*\d+\s*%|\d+\s*%\s*off/iu,
+  // Price and deal words. "Giá trị" and "đáng giá" are taken out first: they name no price.
+  /(?<![\p{L}\d])giảm (giá|ngay|sốc|còn|đến|tới|\d)/iu,
+  /(?<![\p{L}\d])(giá|sale|freeship|free ship|miễn phí vận chuyển|miễn phí giao hàng|miễn phí ship|voucher|mã giảm|khuyến mãi|khuyến mại|xả kho|rẻ nhất|siêu rẻ|đồng giá|hoàn tiền|trả góp)(?![\p{L}\d])/iu,
+];
+
+/**
+ * A price, discount or shipping deal in a text, or null: amounts ("199k", "199.000đ", "99
+ * nghìn"), percent off, and the words shops use for prices and deals.
+ */
+export function findMoney(s: string): string | null {
+  const t = s.normalize("NFC").replace(/giá trị|đáng giá/giu, " ");
+  for (const p of MONEY) {
+    const m = t.match(p);
+    if (m) return m[0].trim();
   }
-  return Number.isFinite(num) && num > 0 ? Math.round(num) : null;
-}
-
-/** 199000 → "199.000đ". */
-export const showPrice = (n: number) => `${n.toLocaleString("vi-VN").replace(/,/g, ".")}đ`;
-
-/** A price the way a person says it, so every voice reads it right: 199000 → "199 nghìn đồng". */
-export function sayPrice(n: number): string {
-  const tr = Math.floor(n / 1_000_000);
-  const ng = Math.floor((n % 1_000_000) / 1000);
-  const rest = n % 1000;
-  const parts: string[] = [];
-  if (tr) parts.push(`${tr} triệu`);
-  if (ng) parts.push(`${ng} nghìn`);
-  if (rest) parts.push(`${rest}`);
-  return `${parts.join(" ") || "0"} đồng`;
-}
-
-/** Percent off, or null when there is no real discount. */
-export function discount(price: number | null, old: number | null): number | null {
-  if (!price || !old || old <= price) return null;
-  const pct = Math.round((1 - price / old) * 100);
-  return pct >= 1 ? pct : null;
+  return null;
 }
 
 const sentence = (s: string) => {
@@ -164,59 +218,196 @@ const sentence = (s: string) => {
   const first = t[0].toLocaleUpperCase("vi-VN") + t.slice(1);
   return /[.!?…]$/.test(first) ? first : `${first}.`;
 };
+const lowerFirst = (s: string) => (s ? s[0].toLocaleLowerCase("vi-VN") + s.slice(1) : s);
 
-/** The spoken script, one sentence a line, from what the user typed. */
-export function writeScript(p: ProductInfo): ScriptLine[] {
+/** The roles of a kind's lines, with one "point" per selling point. */
+export function kindRoles(kind: VideoKind, points: number, service: boolean): LineRole[] {
+  return videoKind(kind).flow.flatMap((r) =>
+    r === "point" ? Array.from({ length: points }, () => "point" as const) : r === "service" && !service ? [] : [r],
+  );
+}
+
+/**
+ * The spoken script without any AI, from what the user typed, in the kind's order. Plain on
+ * purpose: Claude writes a better one from the photos.
+ */
+export function writeScript(p: ProductInfo, hook?: string): ScriptLine[] {
   const style = productStyle(p.style);
-  const lines: ScriptLine[] = [{ role: "hook", text: style.hook }];
-  if (p.name.trim()) lines.push({ role: "name", text: sentence(`Đây là ${p.name.trim()}`) });
-  for (const pt of p.points.map((x) => x.trim()).filter(Boolean).slice(0, 4)) lines.push({ role: "point", text: sentence(pt) });
-  const price = parsePrice(p.price);
-  const pct = discount(price, parsePrice(p.oldPrice));
-  if (price) {
-    lines.push({
-      role: "price",
-      text: pct ? `Giá chỉ ${sayPrice(price)}, giảm ${pct}% so với giá gốc.` : `Giá chỉ ${sayPrice(price)} thôi.`,
-    });
-  }
-  if (p.offer.trim()) lines.push({ role: "offer", text: sentence(p.offer) });
-  lines.push({ role: "cta", text: sentence(p.cta.trim() || DEFAULT_CTA) });
-  return lines.filter((l) => l.text.length > 0);
+  const name = p.name.trim() || "món này";
+  const points = p.points.map((x) => x.trim()).filter(Boolean).slice(0, 4);
+  const say: Record<Exclude<LineRole, "point">, string> = {
+    hook: hook?.trim() || style.hook,
+    name: `Đây là ${name}`,
+    problem: "Tìm mãi chưa được món vừa ý?",
+    solution: `Có ${name} là xong`,
+    before: "Trước đây khá bất tiện",
+    after: `Giờ đã có ${name}`,
+    unbox: `Mở hộp ${name} cùng mình nhé`,
+    service: p.service.trim() ? `Shop ${lowerFirst(p.service.trim())}` : "",
+    cta: p.cta.trim() || DEFAULT_CTA,
+  };
+  let k = 0;
+  return kindRoles(p.kind, points.length, !!p.service.trim())
+    .map((role) => ({ role, text: sentence(role === "point" ? points[k++] : say[role]) }))
+    .filter((l) => l.text.length > 0);
 }
 
 /** How long a line takes to say without a voice to measure: about three syllables a second. */
 export function estimateMs(line: string): number {
-  const words = line.trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(1500, Math.round(words * 330 + 500));
+  return Math.max(1500, Math.round(words(line).length * 330 + 500));
 }
 
-/** Where each line starts and ends, from how long each one takes to say, with a short breath between. */
-export function lineTimes(lens: number[], gap = 250): { start: number; end: number }[] {
+/** The pause after each line: a short breath, and a longer one before the call to buy. */
+const gapAfter = (lines: { role: LineRole }[], i: number) => (lines[i + 1]?.role === "cta" ? 600 : 250);
+
+/** Where each line starts and ends, from how long each one takes to say. */
+export function lineTimes(lens: number[], lines?: { role: LineRole }[]): { start: number; end: number }[] {
   const out: { start: number; end: number }[] = [];
-  let at = 300;
-  for (const len of lens) {
+  let at = 150;
+  lens.forEach((len, i) => {
     out.push({ start: at, end: at + len });
-    at += len + gap;
+    at += len + (lines ? gapAfter(lines, i) : 250);
+  });
+  return out;
+}
+
+/** The whole video's length: the voice, then a second of the last scene. */
+export const videoLength = (times: { end: number }[]) => (times.length ? times[times.length - 1].end + 1000 : 3000);
+
+export type VideoCheck = {
+  /** What stops the video from being made. */
+  problems: string[];
+  /** What it would be better to fix. */
+  warnings: string[];
+};
+
+/**
+ * Checks a script before it is made: no price anywhere, an opening line short enough to read,
+ * a length that holds people, enough different photos.
+ */
+export function checkVideo(opts: { info: ProductInfo; lines: ScriptLine[]; photos: number; lengthMs: number }): VideoCheck {
+  const { info, lines, photos, lengthMs } = opts;
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  const texts: [string, string][] = [
+    ["Tên sản phẩm", info.name],
+    ["Dịch vụ của shop", info.service],
+    ["Câu kêu gọi", info.cta],
+    ...info.points.map((p, i) => [`Điểm nổi bật ${i + 1}`, p] as [string, string]),
+    ...lines.map((l, i) => [`Câu ${i + 1}`, l.text] as [string, string]),
+  ];
+  for (const [where, s] of texts) {
+    const m = findMoney(s);
+    if (m) problems.push(`${where} có "${m}". Video đăng nhiều sàn nên không nói giá hay khuyến mãi.`);
+  }
+  if (!photos) problems.push("Chưa có ảnh nào.");
+  const hook = lines.find((l) => l.role === "hook");
+  if (!hook?.text.trim()) problems.push("Chưa có câu mở.");
+  else if (words(hook.text).length > HOOK_WORDS)
+    warnings.push(`Câu mở dài ${words(hook.text).length} chữ; tối đa ${HOOK_WORDS} chữ thì người xem mới đọc kịp.`);
+  const long = lines.filter((l) => words(l.text).length > 16).length;
+  if (long) warnings.push(`${long} câu dài quá 16 chữ, phụ đề sẽ chạy nhanh.`);
+  const secs = Math.round(lengthMs / 1000);
+  if (lengthMs < GOOD_LENGTH.min) warnings.push(`Video khoảng ${secs} giây, hơi ngắn; 21 đến 34 giây giữ người xem tốt nhất.`);
+  if (lengthMs > GOOD_LENGTH.max) warnings.push(`Video khoảng ${secs} giây, hơi dài; bớt một hai câu cho dưới 34 giây.`);
+  if (photos > 0 && photos < 3) warnings.push(`Mới có ${photos} ảnh nên cảnh lặp lại nhiều; 4 đến 6 ảnh khác nhau thì video đỡ đơn điệu.`);
+  return { problems, warnings };
+}
+
+/** The camera moves the scenes take in turn. */
+const MOTIONS: ClipZoom[] = ["in", "pan_left", "out", "pan_up", "pan_right", "pan_down"];
+/** No scene stays on screen longer than this. */
+const SCENE_MAX = 4000;
+
+/**
+ * The scenes: one for every spoken line, split when a line runs long, each with its photo. The
+ * opening and the call to buy show the first photo (the product whole); the lines between go
+ * through the other photos in turn, never the same photo twice in a row.
+ */
+export function planScenes(
+  lines: { role: LineRole }[],
+  times: { start: number; end: number }[],
+  photos: number,
+  total: number,
+): { from: number; to: number; photo: number }[] {
+  if (!photos) return [];
+  const bounds = times.length
+    ? times.map((t, i) => ({ from: i === 0 ? 0 : t.start - 120, to: i + 1 < times.length ? times[i + 1].start - 120 : total, role: lines[i]?.role }))
+    : [{ from: 0, to: total, role: "hook" as LineRole }];
+  const out: { from: number; to: number; photo: number }[] = [];
+  // The lines between go round all the photos, the first one last.
+  const order = Array.from({ length: photos }, (_, k) => (k + 1) % photos);
+  let turn = 0;
+  for (const b of bounds) {
+    // The closing call to buy stays on the product whole, however long it is.
+    const parts = b.role === "cta" ? 1 : Math.max(1, Math.ceil((b.to - b.from) / SCENE_MAX));
+    const each = (b.to - b.from) / parts;
+    for (let p = 0; p < parts; p++) {
+      const prev = out[out.length - 1];
+      let photo: number;
+      if (b.role === "hook" && p === 0) photo = 0;
+      else if (b.role === "cta") {
+        photo = 0;
+        if (prev && prev.photo === 0 && photos > 1) {
+          // Give the scene before another photo, one that differs from the one before it too.
+          const before = out[out.length - 2]?.photo;
+          const other = order.find((k) => k !== 0 && k !== before);
+          if (other !== undefined && out.length > 1) prev.photo = other;
+          else photo = 1;
+        }
+      } else {
+        photo = order[turn++ % photos];
+        if (prev && prev.photo === photo && photos > 1) photo = order[turn++ % photos];
+      }
+      out.push({ from: Math.round(b.from + each * p), to: Math.round(p === parts - 1 ? b.to : b.from + each * (p + 1)), photo });
+    }
   }
   return out;
 }
 
+/** Splits a line into subtitle pieces of at most `max` words, each timed by its share of words. */
+export function subtitlePieces(line: string, start: number, end: number, max = 6): { text: string; start: number; end: number }[] {
+  const w = words(line);
+  if (!w.length) return [];
+  const n = Math.ceil(w.length / max);
+  const size = Math.ceil(w.length / n);
+  const pieces: string[] = [];
+  for (let i = 0; i < w.length; i += size) pieces.push(w.slice(i, i + size).join(" "));
+  const per = (end - start) / w.length;
+  let at = start;
+  return pieces.map((p) => {
+    const len = words(p).length * per;
+    const piece = { text: p, start: Math.round(at), end: Math.round(at + len) };
+    at += len;
+    return piece;
+  });
+}
+
 /** Long text lines get a smaller font so they stay in the frame. */
-const fit = (s: string, big: number, perLine: number) => (s.length <= perLine ? big : Math.max(Math.round(big * 0.62), Math.round((big * perLine) / s.length)));
+const fit = (s: string, big: number, perLine: number) =>
+  s.length <= perLine ? big : Math.max(Math.round(big * 0.62), Math.round((big * perLine) / s.length));
+
+/** Outlined subtitles, big, in the lower middle, above what the app covers at the bottom. */
+export const subtitleStyle = (style: ProductStyle): CaptionStyle => ({
+  size: 0.056,
+  position: 0.6,
+  color: "#FFFFFF",
+  stroke: { color: "#000000", width: 9 },
+  bold: true,
+  ...(style.font ? { font: style.font } : {}),
+});
 
 /**
- * The commands for the whole video, as one undo step: the old timeline goes, then one scene
- * per photo, the text for each line, the voice (if any) and a subtitle for each line.
+ * The commands for the whole video, as one undo step: the old timeline goes, then one scene per
+ * line, the opening line big at the top, the product's name once, the shop's service and the call
+ * to the cart at the end, the voice (if any) and short outlined subtitles.
  */
-/** The camera moves the scenes take in turn. */
-const MOTIONS: ClipZoom[] = ["in", "pan_left", "out", "pan_up", "pan_right", "pan_down"];
-
 export function productVideoCommands(opts: {
   info: ProductInfo;
   lines: ScriptLine[];
   /** How long each line takes, in ms (measured voice, or an estimate). */
   lens: number[];
-  /** Photo asset ids, already framed for 9:16. */
+  /** Photo asset ids, already framed for 9:16; the first one shows the product whole. */
   photos: string[];
   /** For each photo, its cut-out product to hover over it, if any. */
   floats?: (ClipFloat | null | undefined)[];
@@ -226,111 +417,79 @@ export function productVideoCommands(opts: {
 }): Command[] {
   const { info, lines, lens, photos, voices, current, floats = [] } = opts;
   const style = productStyle(info.style);
-  const times = lineTimes(lens);
-  const spoken = times.length ? times[times.length - 1].end + 600 : 3000;
-  const sceneMs = Math.max(1200, Math.round(spoken / Math.max(1, photos.length)));
-  const total = Math.max(spoken, sceneMs * photos.length);
-  const font = { ...(style.font ? { font: style.font } : {}), ...(style.shadow ? {} : { shadow: false }) };
+  const times = lineTimes(lens, lines);
+  const total = videoLength(times);
+  const font = style.font ? { font: style.font } : {};
+  const outline = { stroke: { color: "#000000", width: 8 }, shadow: false };
 
   const commands: Command[] = [
     ...current.clips.map((id) => ({ op: "remove_clip", id }) as Command),
     ...current.audio.map((id) => ({ op: "remove_audio", id }) as Command),
     ...current.layers.map((id) => ({ op: "remove_layer", id }) as Command),
-    { op: "set_canvas", width: PV_WIDTH, height: PV_HEIGHT, background: style.bg[1] },
-    { op: "set_caption_style", style: style.caption },
+    { op: "set_canvas", width: PV_WIDTH, height: PV_HEIGHT, background: "#000000" },
+    { op: "set_caption_style", style: subtitleStyle(style) },
   ];
 
-  // Scenes: each photo gets an even share of the time, the camera moving a different way in each.
-  photos.forEach((asset, i) => {
-    const len = i === photos.length - 1 ? total - sceneMs * (photos.length - 1) : sceneMs;
+  // Scenes: one per line, the camera moving a different way each time, mostly hard cuts.
+  planScenes(lines, times, photos.length, total).forEach((s, i) => {
     commands.push({
       op: "add_clip",
       clip: {
         id: `sp-canh-${i + 1}`,
-        asset,
+        asset: photos[s.photo],
         in_ms: 0,
-        out_ms: len,
+        out_ms: s.to - s.from,
         fit: "cover",
         zoom: MOTIONS[i % MOTIONS.length],
-        ...(floats[i] ? { float: floats[i]! } : {}),
-        ...(i > 0 ? { transition: { kind: style.transitions[(i - 1) % style.transitions.length], duration_ms: 450 } } : {}),
+        ...(floats[s.photo] ? { float: floats[s.photo]! } : {}),
+        ...(i > 0 && i % 2 === 0 ? { transition: { kind: style.transitions[(i / 2 - 1) % style.transitions.length], duration_ms: 300 } } : {}),
       },
     });
   });
 
-  // On-screen text: short versions of what is said, in the band under the product.
   const layers: Layer[] = [];
   const at = (role: LineRole) => lines.findIndex((l) => l.role === role);
   const span = (i: number) => times[i] ?? { start: 0, end: total };
-  const priceAt = at("price");
+  const textW = SAFE.right - SAFE.left;
+
+  // The opening line, big, under the top bar, from the first frame until it has been said.
+  const hookAt = at("hook");
+  const hookEnd = hookAt >= 0 ? span(hookAt).end + 250 : 0;
+  if (hookAt >= 0) {
+    const hook = lines[hookAt].text.trim().replace(/[.…]+$/, "");
+    const size = hook.length <= 18 ? 100 : hook.length <= 36 ? 88 : 74;
+    // Already there in the first frame: people decide to stay in the first second.
+    const { anim_in: _, ...shown } = text("sp-cau-mo", SAFE.top + 10, 330, hook, size, "#FFFFFF", 0, hookEnd, style.anim, { ...outline, ...font }, SAFE.left, textW);
+    layers.push(shown as Layer);
+  }
+
+  // The name, once, smaller, right after the opening line.
+  const name = info.name.trim();
+  const after = hookAt >= 0 && lines[hookAt + 1] ? span(hookAt + 1) : null;
+  if (name && after) {
+    layers.push(
+      text("sp-ten", SAFE.top + 20, 150, name, fit(name, 64, 22), "#FFFFFF", hookEnd, Math.max(hookEnd + 1500, after.end), "fade", { weight: "bold", ...outline, ...font }, SAFE.left, textW),
+    );
+  }
+
+  // The shop's service, under the call to buy, to the end. While it is said, the subtitles carry it.
+  const service = info.service.trim();
   const ctaAt = at("cta");
-  const nameEnd = priceAt >= 0 ? span(priceAt).start : ctaAt >= 0 ? span(ctaAt).start : total;
-
-  // The tag at the top, until the price comes in.
-  const tagW = Math.max(300, style.tag.length * 34 + 90);
-  const tagX = Math.round((PV_WIDTH - tagW) / 2);
-  layers.push(pill("sp-tag-nen", tagX, 150, tagW, 96, style.tagFill, 0, nameEnd, "pop"));
-  layers.push(text("sp-tag", 158, 80, style.tag, 50, style.tagInk, 0, nameEnd, "pop", { letter_spacing: 0.1, shadow: false, ...font }, tagX, tagW));
-
-  const nameIdx = at("name");
-  if (nameIdx >= 0) {
-    const name = info.name.trim();
-    layers.push(
-      text("sp-ten", 1270, 170, name, fit(name, 96, 18), style.ink, span(nameIdx).start, nameEnd, style.anim, { ...font }),
-    );
+  const serviceFrom = ctaAt >= 0 ? span(ctaAt).start + 300 : -1;
+  if (service && serviceFrom >= 0) {
+    const w = Math.min(textW, Math.max(420, service.length * 24 + 110));
+    const x = Math.round(SAFE.left + (textW - w) / 2);
+    layers.push(pill("sp-dichvu-nen", x, 960, w, 96, `${style.panel}E6`, serviceFrom, total, "pop"));
+    layers.push(text("sp-dichvu", 976, 64, service, fit(service, 44, 28), style.panelInk, serviceFrom, total, "pop", { weight: "bold", shadow: false, ...font }, x, w));
   }
 
-  // Selling points, one at a time under the name, each on a soft panel.
-  const points = info.points
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .slice(0, 4)
-    .map((x) => x[0].toLocaleUpperCase("vi-VN") + x.slice(1));
-  lines.forEach((l, i) => {
-    if (l.role !== "point") return;
-    const k = lines.slice(0, i).filter((x) => x.role === "point").length;
-    const pt = points[k] ?? l.text;
-    const end = i + 1 < times.length ? times[i + 1].start : nameEnd;
-    layers.push(pill(`sp-diem-${k + 1}-nen`, 90, 1450, PV_WIDTH - 180, 120, `${style.accent}E6`, span(i).start, Math.min(end, nameEnd), "slide"));
-    layers.push(
-      text(`sp-diem-${k + 1}`, 1468, 84, pt, fit(pt, 54, 26), style.accentInk, span(i).start, Math.min(end, nameEnd), "slide", { weight: "bold", shadow: false, ...font }, 110, PV_WIDTH - 220),
-    );
-  });
-
-  // The price: a big badge, with the old price and percent off when there is one.
-  const price = parsePrice(info.price);
-  const old = parsePrice(info.oldPrice);
-  const pct = discount(price, old);
-  const offerAt = at("offer");
-  if (priceAt >= 0 && price) {
-    const from = span(priceAt).start;
-    const to = ctaAt >= 0 ? span(ctaAt).start : total;
-    layers.push(pill("sp-gia-nen", 150, 1290, 780, 190, style.accent, from, to, "pop"));
-    layers.push(text("sp-gia", 1318, 134, showPrice(price), 104, style.accentInk, from + 80, to, "pop", { shadow: false, ...font }, 150, 780));
-    if (pct && old) {
-      layers.push(pill("sp-giam-nen", 800, 1200, 200, 120, "#E11D48", from + 250, to, "pop"));
-      layers.push(text("sp-giam", 1222, 76, `-${pct}%`, 56, "#FFFFFF", from + 250, to, "pop", { shadow: false }, 800, 200));
-      layers.push(
-        text("sp-gia-goc", 1500, 70, `Giá gốc ${showPrice(old)}`, 44, style.ink, from + 400, to, "fade", { weight: "regular", ...font }),
-      );
-    }
-  }
-
-  // The offer sits at the top from when it is said to the end.
-  if (offerAt >= 0) {
-    const offer = info.offer.trim();
-    const w = Math.min(PV_WIDTH - 120, Math.max(420, offer.length * 30 + 120));
-    const x = Math.round((PV_WIDTH - w) / 2);
-    layers.push(pill("sp-uudai-nen", x, 150, w, 110, style.tagFill, span(offerAt).start, total, "pop"));
-    layers.push(text("sp-uudai", 162, 86, offer, fit(offer, 54, 22), style.tagInk, span(offerAt).start, total, "pop", { shadow: false, ...font }, x, w));
-  }
-
-  // The call to action to the end.
+  // The call to the cart, in the middle of the frame, to the end. No price, no deal.
   if (ctaAt >= 0) {
     const from = span(ctaAt).start;
-    layers.push(pill("sp-dat-nen", 190, 1300, 700, 170, style.accent, from, total, "zoom"));
-    layers.push(text("sp-dat", 1322, 126, "Đặt ngay", 96, style.accentInk, from + 80, total, "zoom", { shadow: false, ...font }, 190, 700));
-    layers.push(text("sp-dat-phu", 1495, 70, "Bấm giỏ hàng bên dưới", 44, style.ink, from + 300, total, "fade", { weight: "regular", ...font }));
+    const x = SAFE.left + 20;
+    const w = textW - 40;
+    layers.push(pill("sp-moi-nen", x, 800, w, 140, style.accent, from, total, "zoom"));
+    layers.push(text("sp-moi", 822, 96, CTA_SCREEN, 62, style.accentInk, from + 80, total, "zoom", { shadow: false, ...font }, x, w));
   }
   for (const l of layers) commands.push({ op: "add_layer", layer: l });
 
@@ -340,80 +499,94 @@ export function productVideoCommands(opts: {
     commands.push({ op: "add_audio", item: { id: `sp-giong-${i + 1}`, asset, start_ms: times[i].start, in_ms: 0, out_ms: lens[i] } });
   });
 
-  // A subtitle for every line, so the video reads with the sound off.
-  const captions: Caption[] = lines.map((l, i) => ({ id: `sp-pd-${i + 1}`, start_ms: span(i).start, end_ms: span(i).end, text: l.text }));
+  // Subtitles in short pieces, so the video reads with the sound off. The opening line is
+  // already big on screen, so it has none.
+  const captions: Caption[] = [];
+  lines.forEach((l, i) => {
+    if (l.role === "hook") return;
+    for (const p of subtitlePieces(l.text, span(i).start, span(i).end))
+      captions.push({ id: `sp-pd-${captions.length + 1}`, start_ms: p.start, end_ms: p.end, text: p.text });
+  });
   commands.push({ op: "set_captions", captions });
   return commands;
 }
 
+/** Every word a sales video shows or says, for the last check before export. */
+export function videoWords(doc: { layers: Layer[]; captions?: Caption[] }): string[] {
+  return [
+    ...doc.layers.flatMap((l) => ("text" in l && typeof l.text === "string" ? [l.text] : [])),
+    ...(doc.captions ?? []).map((c) => c.text),
+  ];
+}
+
+const png = (cv: HTMLCanvasElement) =>
+  new Promise<Blob>((ok, fail) => cv.toBlob((b) => (b ? ok(b) : fail(new Error("Không tạo được ảnh khung"))), "image/png"));
+
+/** The photo blurred and darkened over the whole frame. */
+function blurredBack(g: CanvasRenderingContext2D, photo: ImageBitmap, dim = 0.7) {
+  const cover = Math.max(PV_WIDTH / photo.width, PV_HEIGHT / photo.height) * 1.1;
+  g.filter = `blur(48px) brightness(${dim})`;
+  g.drawImage(photo, (PV_WIDTH - photo.width * cover) / 2, (PV_HEIGHT - photo.height * cover) / 2, photo.width * cover, photo.height * cover);
+  g.filter = "none";
+}
+
+/** Darker at the top and bottom, so white outlined text reads over any picture. */
+function shade(g: CanvasRenderingContext2D) {
+  const top = g.createLinearGradient(0, 0, 0, 640);
+  top.addColorStop(0, "rgba(0,0,0,0.45)");
+  top.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = top;
+  g.fillRect(0, 0, PV_WIDTH, 640);
+  const bottom = g.createLinearGradient(0, 1000, 0, PV_HEIGHT);
+  bottom.addColorStop(0, "rgba(0,0,0,0)");
+  bottom.addColorStop(1, "rgba(0,0,0,0.5)");
+  g.fillStyle = bottom;
+  g.fillRect(0, 1000, PV_WIDTH, PV_HEIGHT - 1000);
+}
+
 /**
- * Frames one photo for 9:16: the style's gradient, a soft shadow, and the product in the middle
- * band, leaving room for the text above and below. With `cutout` (the photo with its background
- * taken away) the product floats on the gradient; without it the photo sits on a rounded card.
- * With `separate`, the cut-out product is left off the frame and returned on its own with its
- * place, so the video can draw it hovering over the background.
+ * Frames a cut-out product for 9:16: its own photo, blurred and tinted with the style's colours,
+ * fills the frame, and the product stands large in the middle with a soft shadow under it. With
+ * `separate`, the product is left off the frame and returned on its own with its place, so the
+ * video can draw it hovering over the background.
  */
 export async function framePhoto(
   photo: ImageBitmap,
   style: ProductStyle,
-  cutout?: ImageBitmap,
+  cutout: ImageBitmap,
   separate = false,
 ): Promise<{ frame: Blob; product?: { blob: Blob; x: number; y: number; w: number; h: number } }> {
   const c = document.createElement("canvas");
   c.width = PV_WIDTH;
   c.height = PV_HEIGHT;
   const g = c.getContext("2d")!;
-  const grad = g.createLinearGradient(0, 0, PV_WIDTH * 0.3, PV_HEIGHT);
-  grad.addColorStop(0, style.bg[0]);
-  grad.addColorStop(1, style.bg[1]);
-  g.fillStyle = grad;
+  blurredBack(g, photo, 0.85);
+  const tint = g.createLinearGradient(0, 0, PV_WIDTH * 0.3, PV_HEIGHT);
+  tint.addColorStop(0, style.bg[0]);
+  tint.addColorStop(1, style.bg[1]);
+  g.globalAlpha = 0.55;
+  g.fillStyle = tint;
   g.fillRect(0, 0, PV_WIDTH, PV_HEIGHT);
-  // A soft glow behind the product.
-  const glow = g.createRadialGradient(PV_WIDTH / 2, 800, 40, PV_WIDTH / 2, 800, 620);
-  glow.addColorStop(0, "rgba(255,255,255,0.35)");
-  glow.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = glow;
-  g.fillRect(0, 0, PV_WIDTH, PV_HEIGHT);
+  g.globalAlpha = 1;
+  shade(g);
 
-  const box = { x: 90, y: 330, w: PV_WIDTH - 180, h: 900 };
-  const src = cutout ?? photo;
-  const k = Math.min(box.w / src.width, box.h / src.height);
-  const w = src.width * k;
-  const h = src.height * k;
+  // The product fills the band between the opening line and the subtitles.
+  const box = { x: 50, y: 470, w: PV_WIDTH - 100, h: 680 };
+  const k = Math.min(box.w / cutout.width, box.h / cutout.height);
+  const w = cutout.width * k;
+  const h = cutout.height * k;
   const x = box.x + (box.w - w) / 2;
   const y = box.y + (box.h - h) / 2;
-  if (cutout) {
-    // A shadow on the "floor" under the product.
-    g.save();
-    g.fillStyle = "rgba(0,0,0,0.28)";
-    g.filter = "blur(24px)";
-    g.beginPath();
-    g.ellipse(PV_WIDTH / 2, y + h - 10, w * 0.42, 34, 0, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-    if (!separate) g.drawImage(cutout, x, y, w, h);
-  } else {
-    const r = 48;
-    g.save();
-    g.shadowColor = "rgba(0,0,0,0.35)";
-    g.shadowBlur = 50;
-    g.shadowOffsetY = 24;
-    g.beginPath();
-    g.roundRect(x, y, w, h, r);
-    g.fillStyle = "#FFFFFF";
-    g.fill();
-    g.restore();
-    g.save();
-    g.beginPath();
-    g.roundRect(x, y, w, h, r);
-    g.clip();
-    g.drawImage(photo, x, y, w, h);
-    g.restore();
-  }
-  const png = (cv: HTMLCanvasElement) =>
-    new Promise<Blob>((ok, fail) => cv.toBlob((b) => (b ? ok(b) : fail(new Error("Không tạo được ảnh khung"))), "image/png"));
+  g.save();
+  g.fillStyle = "rgba(0,0,0,0.32)";
+  g.filter = "blur(24px)";
+  g.beginPath();
+  g.ellipse(PV_WIDTH / 2, y + h - 10, w * 0.42, 34, 0, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  if (!separate) g.drawImage(cutout, x, y, w, h);
   const frame = await png(c);
-  if (!cutout || !separate) return { frame };
+  if (!separate) return { frame };
   const p = document.createElement("canvas");
   p.width = Math.max(1, Math.round(w));
   p.height = Math.max(1, Math.round(h));
@@ -421,25 +594,35 @@ export async function framePhoto(
   return { frame, product: { blob: await png(p), x: x / PV_WIDTH, y: y / PV_HEIGHT, w: w / PV_WIDTH, h: h / PV_HEIGHT } };
 }
 
+/** How a whole photo is laid in the frame: tall ones fill it, wider ones sit on a blurred copy. */
+export function sceneBox(width: number, height: number): { x: number; y: number; w: number; h: number; cover: boolean } {
+  if (width / height <= 0.8) {
+    // Tall enough: fill the frame, cutting a little off the sides or the top and bottom.
+    const k = Math.max(PV_WIDTH / width, PV_HEIGHT / height);
+    const w = width * k;
+    const h = height * k;
+    return { x: (PV_WIDTH - w) / 2, y: (PV_HEIGHT - h) * 0.45, w, h, cover: true };
+  }
+  // Square or wide: the full width, a little above the middle, clear of the subtitles.
+  const k = Math.min(PV_WIDTH / width, 1180 / height);
+  const w = width * k;
+  const h = height * k;
+  return { x: (PV_WIDTH - w) / 2, y: 740 - h / 2, w, h, cover: false };
+}
+
 /**
- * Frames a scene photo (a whole picture, such as one made in ChatGPT) for 9:16 without cutting
- * anything out: the photo, blurred and dimmed, fills the frame, and the photo itself sits on it
- * as large as it fits in the middle, so a square or tall picture loses nothing.
+ * Frames a whole photo for 9:16 without cutting anything out. A tall photo fills the frame; a
+ * square or wide one goes across the full width over a blurred copy of itself. Either way the
+ * top and bottom are shaded so the text reads.
  */
 export async function frameScene(photo: ImageBitmap): Promise<Blob> {
   const c = document.createElement("canvas");
   c.width = PV_WIDTH;
   c.height = PV_HEIGHT;
   const g = c.getContext("2d")!;
-  const cover = Math.max(PV_WIDTH / photo.width, PV_HEIGHT / photo.height) * 1.1;
-  g.filter = "blur(48px) brightness(0.7)";
-  g.drawImage(photo, (PV_WIDTH - photo.width * cover) / 2, (PV_HEIGHT - photo.height * cover) / 2, photo.width * cover, photo.height * cover);
-  g.filter = "none";
-  const box = { x: 0, y: 260, w: PV_WIDTH, h: 1180 };
-  const k = Math.min(box.w / photo.width, box.h / photo.height);
-  const w = photo.width * k;
-  const h = photo.height * k;
-  g.drawImage(photo, box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h);
-  return await new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("Không tạo được ảnh khung"))), "image/png"));
+  const b = sceneBox(photo.width, photo.height);
+  if (!b.cover) blurredBack(g, photo);
+  g.drawImage(photo, b.x, b.y, b.w, b.h);
+  shade(g);
+  return await png(c);
 }
-

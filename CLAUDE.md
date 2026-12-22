@@ -67,10 +67,18 @@
   as variables, never hard-coded, so every theme picks them up.
 - The renderer refuses a scale that is not a number above 0 (`RenderError::BadScale`): a squeezed
   window used to ask for scale 0, which panicked in wasm and left the `Studio` object unusable.
-- Sales video from product photos: `apps/web/src/productVideo.ts` (script from the facts, price
-  parsing and spoken form, `productVideoCommands` as one batch, `framePhoto` frames each photo
-  for 9:16 with an optional cut-out), dialog in `productVideoPanel.tsx`, built in App
-  `makeProductVideo`. Tested in scripts/smoke-wasm.mjs.
+- Sales video from product photos: `apps/web/src/productVideo.ts` (five kinds of story in
+  `VIDEO_KINDS`, `writeScript` without AI, `planScenes` one scene per line, `productVideoCommands`
+  as one batch, `framePhoto` for cut-outs, `frameScene` for whole photos, `checkVideo` and
+  `findMoney`), Claude prompts in `helpers.ts` (`draftFromPhotos` picks two kinds),
+  dialog in `productVideoPanel.tsx`, built in App `makeProductVideo`. Tested in
+  scripts/smoke-wasm.mjs.
+- Sales videos NEVER show or say a price, a discount or a shipping deal: the owner posts one video
+  on several marketplaces at different times, and prices differ. `findMoney` blocks the dialog and
+  the export; Claude's prompts forbid them. The shop's lasting service ("tư vấn nhiệt tình, gói
+  quà") is fine. Text stays inside `SAFE` (top 300, bottom 1248, right 940 on 1080×1920).
+- Content work needs analysis first: the owner wants current state and market comparison written
+  up and approved before building content features (see the plan doc's sales-video analysis).
 - Voices: `apps/web/src/voice.ts` (ElevenLabs first, FPT.AI, Google). Keys live only in
   localStorage `sgm-voice`; never log or send them anywhere else. The desktop app sends voice
   requests from Rust (`voice_request` in apps/desktop, hosts allow-listed) because webviews hit

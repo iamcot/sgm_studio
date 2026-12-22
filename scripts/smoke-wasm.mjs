@@ -241,26 +241,48 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
 
   console.log("video timeline works");
 
-  // A sales video from product photos: a valid edit with scenes, text, voice and subtitles.
+  // A sales video from product photos: a valid edit with scenes, text, voice and subtitles,
+  // in each of the five kinds of story, and never a price.
   const pv = await import("../apps/web/src/productVideo.ts");
-  assert.equal(pv.parsePrice("199k"), 199000);
-  assert.equal(pv.parsePrice("199.000đ"), 199000);
-  assert.equal(pv.parsePrice("1,2tr"), 1200000);
-  assert.equal(pv.parsePrice("abc"), null);
-  assert.equal(pv.showPrice(199000), "199.000đ");
-  assert.equal(pv.sayPrice(199000), "199 nghìn đồng");
-  assert.equal(pv.sayPrice(1250000), "1 triệu 250 nghìn đồng");
-  assert.equal(pv.discount(199000, 299000), 33);
-  assert.equal(pv.discount(199000, 199000), null);
-  for (const style of pv.PRODUCT_STYLES) {
-    const info = { name: "xe điều khiển địa hình", price: "199k", oldPrice: "299k", points: ["chạy pin sạc", "Chống va đập", ""], offer: "Freeship toàn quốc", cta: "", style: style.id };
+  for (const s of ["Giá chỉ 199k", "Chỉ 199.000đ thôi", "Chín chín nghìn đồng", "Freeship toàn quốc", "Giảm 30% hôm nay", "Sale cuối tuần", "Mã giảm 20k", "Giảm giá sốc", "-40% hôm nay"]) {
+    assert.ok(pv.findMoney(s), s);
+  }
+  for (const s of ["Đáng giá từng đồng xu nhé", "Gỗ tự nhiên 100% an toàn", "Giảm mỏi tay khi bế bé", "Giá trị dùng lâu dài", "Tư vấn nhiệt tình, gói quà", "Gấp gọn bằng một tay", "Quay video 4 giờ liền"]) {
+    assert.equal(pv.findMoney(s), null, s);
+  }
+  assert.deepEqual(pv.kindRoles("van-de", 2, true), ["hook", "problem", "solution", "point", "point", "service", "cta"]);
+  assert.deepEqual(pv.kindRoles("chi-tiet", 3, false), ["hook", "name", "point", "point", "point", "cta"]);
+  assert.deepEqual(pv.subtitlePieces("một hai ba bốn năm sáu bảy tám chín mười", 0, 1000).map((p) => p.text), ["một hai ba bốn năm", "sáu bảy tám chín mười"]);
+  // Scenes: never longer than 4 s, the opening and the call to buy on the first photo, no photo twice in a row.
+  {
+    const ls = [{ role: "hook" }, { role: "point" }, { role: "point" }, { role: "point" }, { role: "cta" }];
+    const ts = pv.lineTimes([2000, 6000, 2500, 2500, 2500], ls);
+    const total = pv.videoLength(ts);
+    for (const n of [1, 2, 3, 5]) {
+      const sc = pv.planScenes(ls, ts, n, total);
+      assert.equal(sc[0].from, 0);
+      assert.equal(sc[sc.length - 1].to, total);
+      assert.equal(sc[0].photo, 0);
+      if (n !== 2) assert.equal(sc[sc.length - 1].photo, 0);
+      for (let i = 0; i < sc.length; i++) {
+        if (i < sc.length - 1) assert.ok(sc[i].to - sc[i].from <= 4000, `scene ${i} too long`);
+        if (i) assert.equal(sc[i].from, sc[i - 1].to);
+        if (i && n > 1) assert.notEqual(sc[i].photo, sc[i - 1].photo, `photo twice in a row with ${n} photos`);
+        assert.ok(sc[i].photo < n);
+      }
+    }
+  }
+  for (const kind of pv.VIDEO_KINDS) {
+    const style = pv.PRODUCT_STYLES[pv.VIDEO_KINDS.indexOf(kind) % pv.PRODUCT_STYLES.length];
+    const info = { name: "xe đẩy gấp gọn", points: ["gấp bằng một tay", "Bánh xe êm", ""], service: "Tư vấn nhiệt tình, gói quà", cta: "", style: style.id, kind: kind.id };
     const lines = pv.writeScript(info);
-    assert.deepEqual(lines.map((l) => l.role), ["hook", "name", "point", "point", "price", "offer", "cta"]);
-    assert.equal(lines[1].text, "Đây là xe điều khiển địa hình.");
-    assert.equal(lines[2].text, "Chạy pin sạc.");
-    assert.equal(lines[4].text, "Giá chỉ 199 nghìn đồng, giảm 33% so với giá gốc.");
-    assert.equal(lines[6].text, pv.DEFAULT_CTA);
+    assert.deepEqual(lines.map((l) => l.role), pv.kindRoles(kind.id, 2, true));
+    assert.equal(lines[lines.length - 1].text, pv.DEFAULT_CTA);
+    assert.ok(lines.some((l) => l.text === "Gấp bằng một tay."));
+    assert.ok(lines.some((l) => l.text === "Shop tư vấn nhiệt tình, gói quà."));
     const lens = lines.map((l) => pv.estimateMs(l.text));
+    const check = pv.checkVideo({ info, lines, photos: 3, lengthMs: pv.videoLength(pv.lineTimes(lens, lines)) });
+    assert.deepEqual(check.problems, [], kind.id);
     const sv = new Studio(JSON.stringify({ width: 1080, height: 1080, background: "#000000", layers: [] }));
     sv.apply(JSON.stringify({ op: "add_clip", clip: { id: "old", asset: "x", in_ms: 0, out_ms: 3000 } }));
     const before = sv.documentJson();
@@ -268,18 +290,33 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
     sv.apply(JSON.stringify({ op: "batch", commands }));
     const d = JSON.parse(sv.documentJson());
     assert.equal([d.width, d.height].join("x"), "1080x1920");
-    assert.equal(d.clips.length, 3);
+    assert.ok(d.clips.length >= lines.length, `${d.clips.length} scenes for ${lines.length} lines`);
     assert.equal(d.audio.length, lines.length);
-    assert.equal(d.captions.length, lines.length);
+    // The opening line is on screen from the first frame; every other line has subtitles.
+    const hook = d.layers.find((l) => l.id === "sp-cau-mo");
+    assert.ok(hook && hook.time.start_ms === 0 && hook.text === lines[0].text.replace(/[.…]+$/, ""));
+    assert.ok(d.captions.length >= lines.length - 1);
+    assert.ok(d.captions.every((c) => c.text.split(" ").length <= 6));
+    // Nothing on screen or in the subtitles names a price.
+    for (const w of pv.videoWords(d)) assert.equal(pv.findMoney(w), null, w);
+    // Text stays inside the safe area: under the top bar, above what the app covers at the bottom.
+    for (const l of d.layers) assert.ok(l.frame.y >= 290 && l.frame.y + l.frame.h <= 1248, `${l.id} outside the safe area`);
+    assert.ok(d.caption_style.position * 1920 < 1248);
     // The voice lines don't overlap, and the video lasts until the last line is said.
     for (let i = 1; i < d.audio.length; i++) assert.ok(d.audio[i].start_ms >= d.audio[i - 1].start_ms + lens[i - 1]);
     const last = d.captions[d.captions.length - 1];
     assert.ok(sv.timelineMs() >= last.end_ms, `${sv.timelineMs()} < ${last.end_ms}`);
-    assert.ok(d.layers.some((l) => l.text === "199.000đ") && d.layers.some((l) => l.text === "-33%"));
-    sv.renderOverlayRgba(0.1, d.captions[4].start_ms + 500);
+    sv.renderOverlayRgba(0.1, 500);
+    sv.renderOverlayRgba(0.1, last.start_ms + 100);
     sv.undo();
     assert.equal(sv.documentJson(), before);
     sv.free();
+  }
+  // A price typed anywhere stops the video.
+  {
+    const info = { name: "xe đẩy", points: ["Chỉ 199k"], service: "", cta: "", style: "nang-dong", kind: "chi-tiet" };
+    const lines = pv.writeScript(info);
+    assert.ok(pv.checkVideo({ info, lines, photos: 2, lengthMs: 25000 }).problems.length >= 2);
   }
   console.log("sales video from photos works");
 }
