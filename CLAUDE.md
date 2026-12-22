@@ -100,6 +100,10 @@
   downloads and pasted pictures to the dialog's photos while it is open (`bindAddPhoto`).
 - The ChatGPT window handles `on_new_window` by opening another window from `chatgpt_window`
   (same download catching); never script those pages either.
+- Clip camera moves: `ClipZoom` (in, out, pan_left/right/up/down; `scale_at`, `offset_at`) and
+  `Clip.float` (`ClipFloat::box_at`: a cut-out over the picture that bobs and moves 1.5x the
+  camera). The web player and export mirror these in video.ts `motionAt`; keep them in step.
+  Saving keeps float assets (project.rs and App `saveProject`).
 - Brand colours from a logo: `apps/web/src/logoColors.ts` (`colorsFromPixels` is pure, tested by
   scripts/test-logo-colors.mjs); picking a logo fills the 4 colours, the user can still edit them.
 - Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's

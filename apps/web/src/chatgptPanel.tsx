@@ -11,6 +11,7 @@ import { pickFiles } from "./files";
 import { libraryState, listLibrary, readLibrary, type LibEntry } from "./library";
 
 const PRODUCT_KEY = "sgm-gpt-product";
+const AUTO_KEY = "sgm-gpt-auto";
 
 export function ChatGPTImagePanel(props: {
   width: number;
@@ -27,16 +28,18 @@ export function ChatGPTImagePanel(props: {
   const [room, setRoom] = useState("ở phần trên");
   const [refs, setRefs] = useState<File[]>([]);
   const [product, setProduct] = useState(() => localStorage.getItem(PRODUCT_KEY) !== "0");
+  const [auto, setAuto] = useState(() => localStorage.getItem(AUTO_KEY) === "1");
   const [lib, setLib] = useState<{ entry: LibEntry; url: string }[] | null>(null);
   useEffect(() => () => lib?.forEach((l) => URL.revokeObjectURL(l.url)), [lib]);
   const desktop = helpersAvailable();
   const urls = useMemo(() => refs.map((f) => URL.createObjectURL(f)), [refs]);
   useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
 
-  const brief = (): ImageBrief => ({ request, width: props.width, height: props.height, colors: props.colors, textArea: room, refs, product });
+  const brief = (): ImageBrief => ({ request, width: props.width, height: props.height, colors: props.colors, textArea: room, refs, product, auto });
 
+  const canWrite = !!request.trim() || (auto && refs.length > 0);
   const write = async () => {
-    if (!request.trim()) return;
+    if (!canWrite) return;
     if (!desktop) {
       setPrompt(basicImagePrompt(brief()));
       return;
@@ -103,10 +106,26 @@ export function ChatGPTImagePanel(props: {
       <h4 className="subhead">
         <Sparkles size={14} /> Tạo ảnh bằng ChatGPT
       </h4>
+      <label className="gpt-switch">
+        <input
+          type="checkbox"
+          checked={auto}
+          onChange={(e) => {
+            setAuto(e.target.checked);
+            localStorage.setItem(AUTO_KEY, e.target.checked ? "1" : "0");
+          }}
+        />
+        <span>
+          <b>Claude tự nghĩ ý tưởng</b>
+          {auto ? "Chỉ cần thêm ảnh, Claude tự nghĩ cảnh và viết prompt đầy đủ" : "Anh gõ ý muốn, Claude viết thành prompt chi tiết"}
+        </span>
+      </label>
       <textarea
         rows={2}
         value={request}
-        placeholder="Ví dụ: xe đẩy búp bê đặt trên thảm cỏ, nắng sớm, nhiều góc chụp"
+        placeholder={
+          auto ? "Gợi ý thêm nếu muốn, không bắt buộc (ví dụ: không khí Tết)" : "Ví dụ: xe đẩy búp bê đặt trên thảm cỏ, nắng sớm, nhiều góc chụp"
+        }
         onChange={(e) => setRequest(e.target.value)}
       />
       <label className="gpt-switch">
@@ -177,7 +196,7 @@ export function ChatGPTImagePanel(props: {
           <option value="không cần chừa">Không cần</option>
         </select>
       </label>
-      <button className="wide" onClick={write} disabled={!request.trim() || writing}>
+      <button className="wide" onClick={write} disabled={!canWrite || writing} title={canWrite ? undefined : auto ? "Thêm ít nhất một ảnh trước" : "Gõ ý muốn trước"}>
         <Sparkles size={14} />{" "}
         {writing ? (refs.length ? "Claude đang xem ảnh và viết…" : "Claude đang viết prompt…") : desktop ? "Viết prompt bằng Claude" : "Viết prompt"}
       </button>

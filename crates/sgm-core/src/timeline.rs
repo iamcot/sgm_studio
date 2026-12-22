@@ -36,6 +36,36 @@ pub struct Clip {
     /// Colour, crop, rotation and mirroring of the picture.
     #[serde(default, skip_serializing_if = "ClipLook::is_plain")]
     pub look: ClipLook,
+    /// A cut-out (a product without its background) drawn over the picture that hovers gently
+    /// and moves more than the picture behind it, so a still shot gets some depth.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub float: Option<ClipFloat>,
+}
+
+/// A cut-out drawn over a clip, where it sits in fractions of the frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClipFloat {
+    /// Key of the picture in the app's media store.
+    pub asset: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl ClipFloat {
+    /// Where the cut-out is drawn at `p` (0 = clip start, 1 = end) of a clip moving by `zoom`:
+    /// it follows the camera half again as much as the picture behind it and bobs up and down
+    /// once every 2.4 seconds. `t_ms` is the time since the clip started.
+    pub fn box_at(&self, zoom: Option<ClipZoom>, p: f32, t_ms: f32) -> (f32, f32, f32, f32) {
+        let (s, (dx, dy)) = zoom.map_or((1.0, (0.0, 0.0)), |z| (z.scale_at(p), z.offset_at(p)));
+        let k = 1.0 + (s - 1.0) * 1.5;
+        let bob = (t_ms / 2400.0 * std::f32::consts::TAU).sin() * 0.012;
+        let cx = 0.5 + (self.x + self.w / 2.0 - 0.5) * k + dx * 1.5;
+        let cy = 0.5 + (self.y + self.h / 2.0 - 0.5) * k + dy * 1.5 + bob;
+        let (w, h) = (self.w * k, self.h * k);
+        (cx - w / 2.0, cy - h / 2.0, w, h)
+    }
 }
 
 /// How a clip's picture is changed before it is placed in the frame: cut to `crop` (fractions of
@@ -125,7 +155,7 @@ impl ClipLook {
     }
 }
 
-/// A slow zoom over a whole clip.
+/// A slow camera move over a whole clip, the usual way to bring a still photo to life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipZoom {
@@ -133,7 +163,19 @@ pub enum ClipZoom {
     In,
     /// From 20 % closer back to the full picture.
     Out,
+    /// 15 % closer, the picture gliding to the left (the camera moves right).
+    PanLeft,
+    /// 15 % closer, gliding to the right.
+    PanRight,
+    /// 15 % closer, gliding up.
+    PanUp,
+    /// 15 % closer, gliding down.
+    PanDown,
 }
+
+/// How far a pan moves the picture each way, in fractions of the frame; the 15 % zoom leaves
+/// 7.5 % spare on each side, so the frame never shows an edge.
+const PAN: f32 = 0.065;
 
 impl ClipZoom {
     /// How much larger than normal the picture is drawn at `p` (0 = clip start, 1 = end).
@@ -142,6 +184,22 @@ impl ClipZoom {
         match self {
             ClipZoom::In => 1.0 + 0.2 * p,
             ClipZoom::Out => 1.2 - 0.2 * p,
+            _ => 1.15,
+        }
+    }
+
+    /// How far the picture's centre is moved at `p`, in fractions of the frame (x, y).
+    pub fn offset_at(self, p: f32) -> (f32, f32) {
+        // Eased, so the move starts and ends softly.
+        let p = p.clamp(0.0, 1.0);
+        let e = p * p * (3.0 - 2.0 * p);
+        let d = PAN - 2.0 * PAN * e;
+        match self {
+            ClipZoom::In | ClipZoom::Out => (0.0, 0.0),
+            ClipZoom::PanLeft => (d, 0.0),
+            ClipZoom::PanRight => (-d, 0.0),
+            ClipZoom::PanUp => (0.0, d),
+            ClipZoom::PanDown => (0.0, -d),
         }
     }
 }

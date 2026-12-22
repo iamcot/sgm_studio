@@ -173,6 +173,8 @@ export type ImageBrief = {
   /** True: the refs show the real product, which must stay exactly as it is. False: they are
    * examples of the look (style, framing, light, colours) and the request says what to show. */
   product?: boolean;
+  /** Claude thinks up the picture itself; `request` is then only an optional hint. */
+  auto?: boolean;
 };
 
 const ratio = (w: number, h: number) => {
@@ -189,7 +191,7 @@ export function basicImagePrompt(b: ImageBrief): string {
       : b.product
         ? "Dùng ảnh sản phẩm đính kèm làm mẫu chính xác: giữ nguyên sản phẩm (hình dáng, màu sắc, chất liệu, chi tiết, phụ kiện, tỉ lệ), không vẽ lại hay đổi màu sản phẩm; chỉ thay nền, ánh sáng, góc chụp và bố cục."
         : "Lấy ảnh mẫu đính kèm làm tham khảo phong cách: bố cục, góc chụp, ánh sáng, tông màu và không khí; nội dung ảnh theo yêu cầu dưới đây, không cần chép y chủ thể trong ảnh mẫu.",
-    b.request.trim(),
+    b.request.trim() || (b.auto ? "Ảnh quảng cáo bán hàng đẹp, bối cảnh đời thường hợp với sản phẩm, đạo cụ nhẹ nhàng, cảm giác muốn mua ngay." : ""),
     `Ảnh khung ${ratio(b.width, b.height)} (${b.width}×${b.height} px), chất lượng cao, ánh sáng studio mềm, phong cách ảnh quảng cáo thương mại điện tử.`,
     b.colors.length
       ? b.refs?.length && b.product
@@ -231,7 +233,11 @@ export async function imagePromptWithClaude(b: ImageBrief): Promise<string> {
       : "- Tả chủ thể, bố cục, góc máy, ánh sáng, chất liệu, nền, màu.";
   const prompt = `${look}Bạn viết prompt tạo ảnh cho ChatGPT (công cụ tạo ảnh). Người dùng làm ảnh bán hàng cho shop online.
 
-Yêu cầu của người dùng: "${b.request.trim()}"
+${
+  b.auto
+    ? `Người dùng nhờ bạn tự nghĩ ý tưởng${b.request.trim() ? ` (gợi ý thêm của họ: "${b.request.trim()}")` : ""}: ${refs.length ? "xem ảnh, đoán sản phẩm là gì, bán cho ai, điểm hay nhất là gì" : "dựa vào gợi ý và màu thương hiệu"}, rồi chọn một cảnh chụp quảng cáo hấp dẫn nhất cho ảnh bán hàng trên sàn thương mại điện tử (bối cảnh, đạo cụ, góc máy, ánh sáng, cảm xúc). Nói ngắn ý tưởng đó bằng tiếng Anh ngay trong prompt.`
+    : `Yêu cầu của người dùng: "${b.request.trim()}"`
+}
 Khung ảnh: ${b.width}×${b.height} px, tỉ lệ ${ratio(b.width, b.height)}.
 ${colours}
 Chữ của thiết kế sẽ được đặt sau trong app, ${b.textArea ?? "ở phần trên"}.

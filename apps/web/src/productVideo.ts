@@ -2,7 +2,7 @@
 // on-screen text and the subtitles. Everything comes out as ordinary commands, one undo step,
 // so the result is a normal video project the user can keep editing by hand.
 // No model writes the script yet: it is built from what the user typed, in a few set shapes.
-import type { AnimKind, Caption, CaptionStyle, Command, Layer, TransitionKind } from "./types";
+import type { AnimKind, Caption, CaptionStyle, ClipFloat, ClipZoom, Command, Layer, TransitionKind } from "./types";
 import { pill, text } from "./videoTemplates.ts";
 
 export const PV_WIDTH = 1080;
@@ -208,6 +208,9 @@ const fit = (s: string, big: number, perLine: number) => (s.length <= perLine ? 
  * The commands for the whole video, as one undo step: the old timeline goes, then one scene
  * per photo, the text for each line, the voice (if any) and a subtitle for each line.
  */
+/** The camera moves the scenes take in turn. */
+const MOTIONS: ClipZoom[] = ["in", "pan_left", "out", "pan_up", "pan_right", "pan_down"];
+
 export function productVideoCommands(opts: {
   info: ProductInfo;
   lines: ScriptLine[];
@@ -215,11 +218,13 @@ export function productVideoCommands(opts: {
   lens: number[];
   /** Photo asset ids, already framed for 9:16. */
   photos: string[];
+  /** For each photo, its cut-out product to hover over it, if any. */
+  floats?: (ClipFloat | null | undefined)[];
   /** Voice asset ids, one per line, or empty for no voice. */
   voices: string[];
   current: { clips: string[]; audio: string[]; layers: string[] };
 }): Command[] {
-  const { info, lines, lens, photos, voices, current } = opts;
+  const { info, lines, lens, photos, voices, current, floats = [] } = opts;
   const style = productStyle(info.style);
   const times = lineTimes(lens);
   const spoken = times.length ? times[times.length - 1].end + 600 : 3000;
@@ -235,7 +240,7 @@ export function productVideoCommands(opts: {
     { op: "set_caption_style", style: style.caption },
   ];
 
-  // Scenes: each photo gets an even share of the time, zooming in and out in turn.
+  // Scenes: each photo gets an even share of the time, the camera moving a different way in each.
   photos.forEach((asset, i) => {
     const len = i === photos.length - 1 ? total - sceneMs * (photos.length - 1) : sceneMs;
     commands.push({
@@ -246,7 +251,8 @@ export function productVideoCommands(opts: {
         in_ms: 0,
         out_ms: len,
         fit: "cover",
-        zoom: i % 2 === 0 ? "in" : "out",
+        zoom: MOTIONS[i % MOTIONS.length],
+        ...(floats[i] ? { float: floats[i]! } : {}),
         ...(i > 0 ? { transition: { kind: style.transitions[(i - 1) % style.transitions.length], duration_ms: 450 } } : {}),
       },
     });
@@ -344,8 +350,15 @@ export function productVideoCommands(opts: {
  * Frames one photo for 9:16: the style's gradient, a soft shadow, and the product in the middle
  * band, leaving room for the text above and below. With `cutout` (the photo with its background
  * taken away) the product floats on the gradient; without it the photo sits on a rounded card.
+ * With `separate`, the cut-out product is left off the frame and returned on its own with its
+ * place, so the video can draw it hovering over the background.
  */
-export async function framePhoto(photo: ImageBitmap, style: ProductStyle, cutout?: ImageBitmap): Promise<Blob> {
+export async function framePhoto(
+  photo: ImageBitmap,
+  style: ProductStyle,
+  cutout?: ImageBitmap,
+  separate = false,
+): Promise<{ frame: Blob; product?: { blob: Blob; x: number; y: number; w: number; h: number } }> {
   const c = document.createElement("canvas");
   c.width = PV_WIDTH;
   c.height = PV_HEIGHT;
@@ -378,7 +391,7 @@ export async function framePhoto(photo: ImageBitmap, style: ProductStyle, cutout
     g.ellipse(PV_WIDTH / 2, y + h - 10, w * 0.42, 34, 0, 0, Math.PI * 2);
     g.fill();
     g.restore();
-    g.drawImage(cutout, x, y, w, h);
+    if (!separate) g.drawImage(cutout, x, y, w, h);
   } else {
     const r = 48;
     g.save();
@@ -397,5 +410,13 @@ export async function framePhoto(photo: ImageBitmap, style: ProductStyle, cutout
     g.drawImage(photo, x, y, w, h);
     g.restore();
   }
-  return await new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("Không tạo được ảnh khung"))), "image/png"));
+  const png = (cv: HTMLCanvasElement) =>
+    new Promise<Blob>((ok, fail) => cv.toBlob((b) => (b ? ok(b) : fail(new Error("Không tạo được ảnh khung"))), "image/png"));
+  const frame = await png(c);
+  if (!cutout || !separate) return { frame };
+  const p = document.createElement("canvas");
+  p.width = Math.max(1, Math.round(w));
+  p.height = Math.max(1, Math.round(h));
+  p.getContext("2d")!.drawImage(cutout, 0, 0, p.width, p.height);
+  return { frame, product: { blob: await png(p), x: x / PV_WIDTH, y: y / PV_HEIGHT, w: w / PV_WIDTH, h: h / PV_HEIGHT } };
 }

@@ -42,7 +42,11 @@ export type Clip = {
   zoom?: ClipZoom;
   /** Colour, crop, rotation and mirroring of the picture. */
   look?: ClipLook;
+  /** A cut-out over the picture that hovers and moves more than it, for depth. */
+  float?: ClipFloat;
 };
+/** A cut-out drawn over a clip; where it sits, in fractions of the frame. */
+export type ClipFloat = { asset: string; x: number; y: number; w: number; h: number };
 /** Crop (fractions of the source picture), then turn clockwise, then mirror, then colour. */
 export type ClipLook = {
   adjust?: Adjust;
@@ -53,7 +57,7 @@ export type ClipLook = {
   follow?: FollowPoint[];
 };
 export type FollowPoint = { t: number; x: number; y: number };
-export type ClipZoom = "in" | "out";
+export type ClipZoom = "in" | "out" | "pan_left" | "pan_right" | "pan_up" | "pan_down";
 export type AudioItem = {
   id: string;
   asset: string;

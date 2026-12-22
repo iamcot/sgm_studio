@@ -10,6 +10,7 @@ import type {
   Clip,
   ClipFit,
   ClipLook,
+  ClipFloat,
   ClipZoom,
   Crop as CropRect,
   Command,
@@ -352,7 +353,7 @@ export default function App() {
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, []);
-  const productCache = useRef({ framed: new Map<string, string>(), cut: new Map<string, ImageBitmap>(), voice: new Map<string, string>() });
+  const productCache = useRef({ framed: new Map<string, { id: string; float?: ClipFloat }>(), cut: new Map<string, ImageBitmap>(), voice: new Map<string, string>() });
   useEffect(() => {
     if (theme === "co-ban") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
@@ -1162,12 +1163,14 @@ export default function App() {
       const cache = productCache.current;
       const fileKey = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
       const photos: string[] = [];
+      const floats: (ClipFloat | undefined)[] = [];
       for (let i = 0; i < r.photos.length; i++) {
         const f = r.photos[i];
         const key = `${fileKey(f)}|${style.id}|${r.cutout}`;
         const had = cache.framed.get(key);
-        if (had && mediaRef.current[had]) {
-          photos.push(had);
+        if (had && mediaRef.current[had.id] && (!had.float || mediaRef.current[had.float.asset])) {
+          photos.push(had.id);
+          floats.push(had.float);
           continue;
         }
         setBusy(`Đang dựng ảnh ${i + 1}/${r.photos.length}${r.cutout ? " (tách nền, lần đầu tải model khoảng 5 MB)" : ""}…`);
@@ -1191,11 +1194,19 @@ export default function App() {
             cache.cut.set(fileKey(f), cut);
           }
         }
-        const blob = await framePhoto(bitmap, style, cut);
+        // A cut-out product hovers over its own background, so the scene has depth.
+        const framed = await framePhoto(bitmap, style, cut, !!cut);
         const id = freeMedia("photo");
-        added.push(await loadImage(new File([blob], `san-pham-${i + 1}.png`, { type: "image/png" }), id));
-        cache.framed.set(key, id);
+        added.push(await loadImage(new File([framed.frame], `san-pham-${i + 1}.png`, { type: "image/png" }), id));
+        let float: ClipFloat | undefined;
+        if (framed.product) {
+          const pid = freeMedia("photo");
+          added.push(await loadImage(new File([framed.product.blob], `san-pham-${i + 1}-noi.png`, { type: "image/png" }), pid));
+          float = { asset: pid, x: framed.product.x, y: framed.product.y, w: framed.product.w, h: framed.product.h };
+        }
+        cache.framed.set(key, { id, float });
         photos.push(id);
+        floats.push(float);
       }
       // 2. The voice, one line at a time, so each line's length is known.
       const voices: string[] = [];
@@ -1220,6 +1231,7 @@ export default function App() {
         lines: r.lines,
         lens,
         photos,
+        floats,
         voices,
         current: { clips: (doc.clips ?? []).map((c) => c.id), audio: (doc.audio ?? []).map((a) => a.id), layers: doc.layers.map((l) => l.id) },
       });
@@ -2200,7 +2212,12 @@ export default function App() {
     try {
       if (mode === "video") {
         // The video files go inside the project, so it opens on another computer too.
-        const used = [...new Set([...(doc.clips ?? []).map((c) => c.asset), ...(doc.audio ?? []).map((a) => a.asset)])];
+        const used = [
+          ...new Set([
+            ...(doc.clips ?? []).flatMap((c) => (c.float ? [c.asset, c.float.asset] : [c.asset])),
+            ...(doc.audio ?? []).map((a) => a.asset),
+          ]),
+        ];
         const missing = used.filter((id) => !mediaRef.current[id]);
         if (missing.length) throw new Error("Thiếu tệp gốc của một đoạn video, hãy thêm lại video đó rồi lưu");
         if (used.length) setBusy("Đang gói video vào dự án…");
@@ -2454,7 +2471,8 @@ export default function App() {
                 </p>
                 <div className="photo-grid">
                   {Object.values(media)
-                    .filter((m) => m.kind !== "audio")
+                    // A product's cut-out that hovers over a scene is part of that scene, not a file to add.
+                    .filter((m) => m.kind !== "audio" && !(doc.clips ?? []).some((c) => c.float?.asset === m.id))
                     .map((m) => (
                     <button
                       key={m.id}
@@ -3424,6 +3442,10 @@ const ZOOMS: { label: string; zoom: ClipZoom | null }[] = [
   { label: "Không", zoom: null },
   { label: "Tiến vào", zoom: "in" },
   { label: "Lùi ra", zoom: "out" },
+  { label: "Lia trái", zoom: "pan_left" },
+  { label: "Lia phải", zoom: "pan_right" },
+  { label: "Lia lên", zoom: "pan_up" },
+  { label: "Lia xuống", zoom: "pan_down" },
 ];
 
 function VideoPanel({

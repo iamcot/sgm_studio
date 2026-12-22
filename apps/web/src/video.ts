@@ -21,7 +21,7 @@ import {
   getFirstEncodableVideoCodec,
 } from "mediabunny";
 import { findBeats } from "./beats";
-import type { Adjust, AudioItem, Clip, ClipFit, ClipLook, FollowPoint, SgmDocument, Track, TransitionKind } from "./types";
+import type { Adjust, AudioItem, Clip, ClipFit, ClipLook, ClipZoom, FollowPoint, SgmDocument, Track, TransitionKind } from "./types";
 
 export type VideoMedia = {
   id: string;
@@ -407,7 +407,18 @@ export function sourceTime(doc: SgmDocument, index: number, t: number, starts = 
 }
 
 /** `zoom` above 1 draws the picture larger, about its centre (a clip's slow zoom). */
-export type Picture = { src: CanvasImageSource; w: number; h: number; fit?: ClipFit; zoom?: number; look?: ClipLook } | null;
+export type Picture = {
+  src: CanvasImageSource;
+  w: number;
+  h: number;
+  fit?: ClipFit;
+  zoom?: number;
+  /** How far the picture is moved, in fractions of the frame (a pan). */
+  pan?: [number, number];
+  look?: ClipLook;
+  /** A cut-out drawn over it, its box in fractions of the frame. */
+  over?: { src: CanvasImageSource; x: number; y: number; w: number; h: number };
+} | null;
 
 /** The part of a w×h picture a look keeps, and its size once turned. */
 export function lookGeometry(w: number, h: number, look?: ClipLook) {
@@ -501,7 +512,51 @@ function lookCanvas(pic: NonNullable<Picture>, bw: number, bh: number): HTMLCanv
 export function zoomAt(c: Clip, t: number, start: number): number {
   if (!c.zoom) return 1;
   const p = Math.min(1, Math.max(0, (t - start) / Math.max(1, clipLen(c))));
-  return c.zoom === "in" ? 1 + 0.2 * p : 1.2 - 0.2 * p;
+  return zoomScale(c.zoom, p);
+}
+
+const zoomScale = (z: ClipZoom, p: number) => (z === "in" ? 1 + 0.2 * p : z === "out" ? 1.2 - 0.2 * p : 1.15);
+
+/** Where a pan has moved the picture at `p`: same rule as `ClipZoom::offset_at`. */
+function zoomOffset(z: ClipZoom | undefined, p: number): [number, number] {
+  const e = p * p * (3 - 2 * p);
+  const d = 0.065 - 0.13 * e;
+  switch (z) {
+    case "pan_left":
+      return [d, 0];
+    case "pan_right":
+      return [-d, 0];
+    case "pan_up":
+      return [0, d];
+    case "pan_down":
+      return [0, -d];
+    default:
+      return [0, 0];
+  }
+}
+
+/**
+ * The camera move of clip `c` (starting at `start`) at timeline moment `t`: its zoom, its pan
+ * and, with a floating cut-out, where that is drawn (same rule as `ClipFloat::box_at`).
+ */
+export function motionAt(
+  c: Clip,
+  t: number,
+  start: number,
+  cutout?: CanvasImageSource | null,
+): { zoom: number; pan: [number, number]; over?: NonNullable<Picture>["over"] } {
+  const p = Math.min(1, Math.max(0, (t - start) / Math.max(1, clipLen(c))));
+  const zoom = c.zoom ? zoomScale(c.zoom, p) : 1;
+  const pan = zoomOffset(c.zoom, p);
+  if (!c.float || !cutout) return { zoom, pan };
+  const f = c.float;
+  const k = 1 + (zoom - 1) * 1.5;
+  const bob = Math.sin(((t - start) / 2400) * Math.PI * 2) * 0.012;
+  const cx = 0.5 + (f.x + f.w / 2 - 0.5) * k + pan[0] * 1.5;
+  const cy = 0.5 + (f.y + f.h / 2 - 0.5) * k + pan[1] * 1.5 + bob;
+  const w = f.w * k;
+  const h = f.h * k;
+  return { zoom, pan, over: { src: cutout, x: cx - w / 2, y: cy - h / 2, w, h } };
 }
 
 /** Draws a frame fitted in the W×H box, moved by `dx` and scaled around the centre. */
@@ -522,6 +577,10 @@ function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: st
       b.w *= z;
       b.h *= z;
     }
+    if (pic.pan) {
+      b.x += pic.pan[0] * W;
+      b.y += pic.pan[1] * H;
+    }
     if (pic.fit === "cover" || z > 1) {
       ctx.beginPath();
       ctx.rect(0, 0, W, H);
@@ -533,6 +592,8 @@ function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: st
       const k = Math.min(1, (Math.max(W, H) * 1.5) / Math.max(b.w, b.h));
       ctx.drawImage(lookCanvas(pic, b.w * k, b.h * k), b.x, b.y, b.w, b.h);
     }
+    const o = pic.over;
+    if (o) ctx.drawImage(o.src, o.x * W, o.y * H, o.w * W, o.h * H);
   }
   ctx.restore();
 }
@@ -780,18 +841,23 @@ export class Player {
     return el;
   }
 
+  private motion(clip: Clip, start: number) {
+    const cut = clip.float ? this.getMedia(clip.float.asset)?.bitmap : null;
+    return motionAt(clip, this.time, start, cut);
+  }
+
   private picture(clips: Clip[], index: number): Picture {
     const clip = clips[index];
     if (!clip) return null;
     const start = clipStarts(clips)[index];
     const m = this.getMedia(clip.asset);
     if (m?.kind === "image") {
-      return m.bitmap ? { src: m.bitmap, w: m.width, h: m.height, fit: clip.fit, zoom: zoomAt(clip, this.time, start), look: clip.look } : null;
+      return m.bitmap ? { src: m.bitmap, w: m.width, h: m.height, fit: clip.fit, look: clip.look, ...this.motion(clip, start) } : null;
     }
     const el = this.element(clip);
     if (!el || el.readyState < 2) return null;
     const look = lookAt(clip.look, el.currentTime * 1000);
-    return { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip.fit, zoom: zoomAt(clip, this.time, start), look };
+    return { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip.fit, look, ...this.motion(clip, start) };
   }
 
   /** What to draw now: one clip's frame, or two clips in a transition. */
@@ -1114,7 +1180,7 @@ export async function exportVideo(opts: {
           w: w.canvas.width,
           h: w.canvas.height,
           fit: clips[i].fit,
-          zoom: zoomAt(clips[i], t, starts[i]),
+          ...motionAt(clips[i], t, starts[i], clips[i].float ? opts.media(clips[i].float!.asset)?.bitmap : null),
           look: lookAt(clips[i].look, sourceTime(doc, i, t, starts)),
         }
       : null;

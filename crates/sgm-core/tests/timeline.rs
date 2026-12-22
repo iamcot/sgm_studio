@@ -12,6 +12,7 @@ fn clip(id: &str, in_ms: u64, out_ms: u64) -> Clip {
         speed: 1.0,
         zoom: None,
         look: ClipLook::default(),
+        float: None,
     }
 }
 
@@ -643,4 +644,52 @@ fn a_clip_can_take_another_file() {
     ed.undo();
     assert_eq!(ed.document().clips[1].asset, "video-1");
     assert_eq!(ed.document().timeline_ms(), 5000);
+}
+
+#[test]
+fn pans_stay_inside_the_frame_and_cut_outs_float() {
+    for z in [
+        ClipZoom::PanLeft,
+        ClipZoom::PanRight,
+        ClipZoom::PanUp,
+        ClipZoom::PanDown,
+    ] {
+        let spare = (z.scale_at(0.5) - 1.0) / 2.0;
+        for p in [0.0, 0.3, 1.0] {
+            let (dx, dy) = z.offset_at(p);
+            assert!(
+                dx.abs() <= spare && dy.abs() <= spare,
+                "{z:?} shows an edge at {p}"
+            );
+        }
+        // It really moves.
+        assert_ne!(z.offset_at(0.0), z.offset_at(1.0));
+    }
+    assert_eq!(ClipZoom::PanLeft.offset_at(0.0).0, 0.065);
+    assert_eq!(ClipZoom::In.offset_at(0.7), (0.0, 0.0));
+
+    let f = ClipFloat {
+        asset: "sp".into(),
+        x: 0.25,
+        y: 0.25,
+        w: 0.5,
+        h: 0.4,
+    };
+    // Still camera: it only bobs, by at most 1.2 % of the frame.
+    let (x0, y0, w0, _) = f.box_at(None, 0.0, 0.0);
+    assert!((x0 - 0.25).abs() < 1e-5 && (y0 - 0.25).abs() < 1e-5 && (w0 - 0.5).abs() < 1e-5);
+    let (_, y1, _, _) = f.box_at(None, 0.0, 600.0);
+    assert!((y1 - 0.25 - 0.012).abs() < 1e-4);
+    // With the camera moving in, it grows faster than the picture behind it (20 % → 30 %).
+    let (_, _, w, _) = f.box_at(Some(ClipZoom::In), 1.0, 0.0);
+    assert!((w - 0.65).abs() < 1e-4);
+
+    let mut doc = Document::new(1080, 1920);
+    let mut c = clip("a", 0, 2000);
+    c.zoom = Some(ClipZoom::PanUp);
+    c.float = Some(f);
+    doc.clips.push(c);
+    let json = doc.to_json_pretty();
+    assert!(json.contains("\"pan_up\"") && json.contains("\"float\""));
+    assert_eq!(Document::from_json(&json).unwrap(), doc);
 }

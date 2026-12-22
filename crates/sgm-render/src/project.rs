@@ -129,8 +129,11 @@ pub fn save_with_media(
     }
     let mut n = 0;
     for m in media {
-        let used =
-            doc.clips.iter().any(|c| c.asset == m.id) || doc.audio.iter().any(|a| a.asset == m.id);
+        let used = doc
+            .clips
+            .iter()
+            .any(|c| c.asset == m.id || c.float.as_ref().is_some_and(|f| f.asset == m.id))
+            || doc.audio.iter().any(|a| a.asset == m.id);
         if !used || meta.media.contains_key(&m.id) {
             continue;
         }
@@ -280,6 +283,7 @@ mod tests {
             fit: Default::default(),
             speed: 1.0,
             zoom: None,
+            float: None,
             look: Default::default(),
         });
         let media = [
