@@ -67,3 +67,14 @@
   as variables, never hard-coded, so every theme picks them up.
 - The renderer refuses a scale that is not a number above 0 (`RenderError::BadScale`): a squeezed
   window used to ask for scale 0, which panicked in wasm and left the `Studio` object unusable.
+- Sales video from product photos: `apps/web/src/productVideo.ts` (script from the facts, price
+  parsing and spoken form, `productVideoCommands` as one batch, `framePhoto` frames each photo
+  for 9:16 with an optional cut-out), dialog in `productVideoPanel.tsx`, built in App
+  `makeProductVideo`. Tested in scripts/smoke-wasm.mjs.
+- Voices: `apps/web/src/voice.ts` (ElevenLabs first, FPT.AI, Google). Keys live only in
+  localStorage `sgm-voice`; never log or send them anywhere else. The desktop app sends voice
+  requests from Rust (`voice_request` in apps/desktop, hosts allow-listed) because webviews hit
+  CORS. Free on-device Vietnamese voices (MMS, Valtec) are non-commercial, so don't add them for
+  sales videos.
+- Don't automate the ChatGPT website (OpenAI terms forbid extracting output programmatically);
+  image generation goes through a copied prompt the user pastes, or the OpenAI image API.

@@ -30,6 +30,9 @@ import { contentOf } from "./types";
 import { CaptionsDrawer, LANGUAGE_NAMES, MusicDrawer, MusicPanel, type AutoState, type SpeechLanguage } from "./mediaPanels";
 import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
+import { estimateMs, framePhoto, productStyle, productVideoCommands } from "./productVideo";
+import { ProductVideoDialog, type ProductVideoRequest } from "./productVideoPanel";
+import { speak } from "./voice";
 import type { AsrMessage } from "./asr.worker";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
@@ -81,6 +84,7 @@ import {
   Trash,
   Type,
   Undo2,
+  Sparkles,
   WandSparkles,
   X,
   Film,
@@ -300,6 +304,7 @@ export default function App() {
   // The app's look, kept between visits.
   const [theme, setTheme] = useState<ThemeId>(() => (localStorage.getItem("sgm-theme") as ThemeId) || "co-ban");
   const [themeOpen, setThemeOpen] = useState(false);
+  const [productOpen, setProductOpen] = useState(false);
   useEffect(() => {
     if (theme === "co-ban") delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
@@ -1084,6 +1089,93 @@ export default function App() {
     setEditing(null);
     if (p.playing) p.pause();
     else p.play();
+  };
+
+  /**
+   * Builds a short vertical sales video from product photos: frames each photo for 9:16
+   * (optionally cut out onto the style's colours), reads the script aloud with the chosen voice,
+   * and lays out scenes, text, voice and subtitles as one undo step.
+   */
+  const makeProductVideo = async (r: ProductVideoRequest) => {
+    if (!doc || busy) return;
+    playerRef.current?.pause();
+    const style = productStyle(r.info.style);
+    const have = new Set(Object.keys(mediaRef.current));
+    const freeMedia = (base: string) => {
+      let n = 1;
+      while (have.has(`${base}-${n}`)) n++;
+      have.add(`${base}-${n}`);
+      return `${base}-${n}`;
+    };
+    const added: VideoMedia[] = [];
+    try {
+      // 1. Photos, framed for the vertical video.
+      const photos: string[] = [];
+      for (let i = 0; i < r.photos.length; i++) {
+        setBusy(`Đang dựng ảnh ${i + 1}/${r.photos.length}${r.cutout ? " (tách nền, lần đầu tải model khoảng 5 MB)" : ""}…`);
+        const bitmap = await createImageBitmap(r.photos[i], { imageOrientation: "from-image" });
+        let cut: ImageBitmap | undefined;
+        if (r.cutout) {
+          // The cut-out runs on a copy no bigger than 1024 px, then is trimmed to the product.
+          const k = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
+          const w = Math.max(1, Math.round(bitmap.width * k));
+          const h = Math.max(1, Math.round(bitmap.height * k));
+          const c = document.createElement("canvas");
+          c.width = w;
+          c.height = h;
+          const g = c.getContext("2d")!;
+          g.drawImage(bitmap, 0, 0, w, h);
+          const px = g.getImageData(0, 0, w, h);
+          const out = await removeBackground(w, h, new Uint8Array(px.data.buffer.slice(0)));
+          cut = await trimmedBitmap(out, w, h);
+        }
+        const blob = await framePhoto(bitmap, style, cut);
+        const id = freeMedia("photo");
+        added.push(await loadImage(new File([blob], `san-pham-${i + 1}.png`, { type: "image/png" }), id));
+        photos.push(id);
+      }
+      // 2. The voice, one line at a time, so each line's length is known.
+      const voices: string[] = [];
+      const lens: number[] = [];
+      for (let i = 0; i < r.lines.length; i++) {
+        if (!r.voice) {
+          lens.push(estimateMs(r.lines[i].text));
+          continue;
+        }
+        setBusy(`Đang tạo giọng đọc câu ${i + 1}/${r.lines.length}…`);
+        const blob = await speak(r.lines[i].text, r.voice);
+        const id = freeMedia("voice");
+        const m = await loadAudio(new File([blob], `loi-doc-${i + 1}.mp3`, { type: "audio/mpeg" }), id);
+        added.push(m);
+        voices.push(id);
+        lens.push(Math.max(400, m.duration_ms));
+      }
+      const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
+      mediaRef.current = next;
+      setMedia(next);
+      // 3. Everything into the project, one undo step.
+      const commands = productVideoCommands({
+        info: r.info,
+        lines: r.lines,
+        lens,
+        photos,
+        voices,
+        current: { clips: (doc.clips ?? []).map((c) => c.id), audio: (doc.audio ?? []).map((a) => a.id), layers: doc.layers.map((l) => l.id) },
+      });
+      if (run({ op: "batch", label: "Video từ ảnh sản phẩm", commands })) {
+        setProductOpen(false);
+        setSelectedClip(null);
+        setSelectedAudio(null);
+        setSelection([]);
+        setSelectedCaptions([]);
+        playerRef.current?.seek(0);
+        setNotice(`Đã dựng video ${r.lines.length} câu, ${photos.length} cảnh. Bấm Phát để xem; thêm nhạc ở mục Nhạc. Ctrl+Z để bỏ.`);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
   };
 
   /** Starts the video over from a template: its empty scenes, text and timing (one undo step). */
@@ -2139,6 +2231,13 @@ export default function App() {
             {tool === "media" && (
               <>
                 <h3>Video</h3>
+                <button className="pv-open wide" onClick={() => setProductOpen(true)} disabled={!!busy}>
+                  <Sparkles size={18} />
+                  <span>
+                    <b>Ảnh sản phẩm thành video</b>
+                    <small>Chọn vài ảnh, nhập tên và giá, có giọng đọc và phụ đề</small>
+                  </span>
+                </button>
                 <button className="primary wide" onClick={addVideos} disabled={!!busy}>
                   <Plus size={16} /> Thêm video hoặc ảnh
                 </button>
@@ -2758,6 +2857,14 @@ export default function App() {
             </button>
           </div>
         )}
+        {productOpen && (
+          <ProductVideoDialog
+            busy={busy}
+            onClose={() => setProductOpen(false)}
+            onMake={makeProductVideo}
+            pickFiles={() => pickFiles("image/*", true)}
+          />
+        )}
         {notice && (
           <div className="notice" onClick={() => setNotice(null)}>
             {notice}
@@ -2884,6 +2991,25 @@ function AnimPanel({
 
 type ThemeId = "co-ban" | "dem" | "kem" | "pop";
 /** The app's looks, shown in the Giao diện menu. */
+/** A cut-out (straight RGBA) as a bitmap trimmed to its visible pixels. */
+async function trimmedBitmap(rgba: Uint8Array, w: number, h: number): Promise<ImageBitmap> {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (rgba[(y * w + x) * 4 + 3] > 24) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  const data = new ImageData(new Uint8ClampedArray(rgba), w, h);
+  // Nothing left after the cut: keep the whole picture rather than an empty one.
+  if (x1 < 0) return createImageBitmap(data);
+  return createImageBitmap(data, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+}
+
 const THEMES: { id: ThemeId; name: string; note: string; swatch: string }[] = [
   { id: "dem", name: "Đêm", note: "Tối như phòng dựng phim, thiết kế nổi bật ở giữa", swatch: "linear-gradient(135deg, #0b0c10 45%, #7c3aed 70%, #f97316)" },
   { id: "kem", name: "Kem", note: "Sáng ấm như giấy, chữ kiểu tạp chí, nhẹ mắt", swatch: "linear-gradient(135deg, #f4eee5 55%, #d9482b)" },

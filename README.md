@@ -57,7 +57,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Video đợt 6: nút **Theo người trong hình** cắt đoạn theo khung của video và cho khung trượt theo người (hay vật chính) suốt đoạn, dùng luôn model tách nền chạy trên máy; tìm nhịp nhạc của bài (hiện chấm xanh trên dòng nhạc), kéo chữ và phụ đề tự bám vào nhịp, nút **Chữ mỗi 1, 2, 4 nhịp** cho các chữ hiện lần lượt theo nhịp, nút **Khớp chỗ nối video với nhịp**.
 - [x] 4 mẫu video dựng sẵn cho shop (Ra mắt sản phẩm 15 giây, Sale chớp nhoáng 10 giây, Đập hộp 20 giây, Kể chuyện 3 cảnh 12 giây): chọn mẫu, thêm video hay ảnh là chúng lần lượt vào các cảnh trống, chữ, chuyển cảnh, nhịp đã sẵn; bấm cảnh trống để chọn tệp riêng cho cảnh đó.
 - [x] 3 giao diện để chọn ở nút **Giao diện** trên thanh trên cùng: **Đêm** (tối, thiết kế phát sáng ở giữa), **Kem** (sáng ấm, chữ kiểu tạp chí, bảng nổi), **Pop** (màu rực, viền đậm, bóng cứng), hoặc **Như cũ**. App nhớ lựa chọn cho lần mở sau.
-- [ ] Tiếp theo: phần AI, bắt đầu bằng ảnh sản phẩm thành video bán hàng dọc có lồng tiếng để đăng lên sàn; xem lộ trình trong tài liệu plan.
+- [x] **Ảnh sản phẩm thành video** (ngăn Video): chọn 1 đến 8 ảnh, nhập tên, giá, giá gốc, điểm nổi bật, ưu đãi, chọn phong cách Năng động, Sang trọng hoặc Dễ thương. App tách nền cho sản phẩm nổi trên nền màu, viết lời đọc (sửa được từng câu), đọc bằng giọng ElevenLabs (hoặc FPT.AI, Google) và dựng video dọc 9:16 có chữ giá, phần trăm giảm, ưu đãi, lời kêu gọi và phụ đề. Khóa API dán trong bảng đó, chỉ lưu trên máy.
+- [ ] Tiếp theo: AI dựng bố cục ảnh theo yêu cầu (ô ảnh trống để kéo ảnh vào, kèm prompt cho ChatGPT), MCP; xem lộ trình trong tài liệu plan.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
@@ -228,8 +229,15 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
     Bấm vào chữ trên khung để sửa tên và giá.
 42. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
+43. Trong ngăn **Video**, bấm **Ảnh sản phẩm thành video**. Chọn vài ảnh sản phẩm, gõ tên và giá (199k, 199.000đ
+    đều được) và vài điểm nổi bật. Ở **Giọng đọc** chọn ElevenLabs, dán khóa API, bấm **Lấy danh sách giọng**, chọn
+    giọng, **Nghe thử**, rồi **Tạo video**. Không có khóa thì bỏ tích **Có giọng đọc**: video vẫn có chữ và phụ đề.
 
 Giới hạn đã biết:
+
+- Giọng đọc gọi dịch vụ ngoài bằng khóa của anh. Trong app máy tính, lời gọi đi từ phần Rust nên không vướng
+  chặn của trình duyệt; bản web gọi thẳng, Google và ElevenLabs cho phép, FPT.AI có thể bị trình duyệt chặn.
+  Dùng giọng cho video bán hàng cần gói trả phí của dịch vụ đó.
 
 - Tách nền dùng model nhỏ u2netp: hợp ảnh sản phẩm một vật rõ ràng, mép tóc hay vật mảnh chưa đẹp;
   sửa bằng cọ Sửa mép. Model lớn hơn để sau.

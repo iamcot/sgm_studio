@@ -53,6 +53,65 @@ async fn save_file(app: tauri::AppHandle, request: Request<'_>) -> Result<Option
     Ok(Some(path.display().to_string()))
 }
 
+/// Hosts a voice request may go to: the voice services, and (read only) the storage where
+/// FPT.AI leaves the finished sound.
+fn voice_host_allowed(url: &reqwest::Url, method: &str) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    matches!(
+        host,
+        "api.elevenlabs.io" | "api.fpt.ai" | "texttospeech.googleapis.com"
+    ) || (method == "GET" && host.ends_with(".amazonaws.com"))
+}
+
+/// Sends one request to a voice service for the web UI, which a webview may not do itself
+/// (the services don't all allow it). Returns the status as two bytes, then the body.
+#[tauri::command]
+async fn voice_request(
+    url: String,
+    method: String,
+    headers: std::collections::HashMap<String, String>,
+    body: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let url = reqwest::Url::parse(&url).map_err(|e| e.to_string())?;
+    if !voice_host_allowed(&url, &method) {
+        return Err(format!(
+            "{} is not a voice service",
+            url.host_str().unwrap_or("?")
+        ));
+    }
+    let method = match method.as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        m => return Err(format!("method {m} not allowed")),
+    };
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.request(method, url);
+    for (k, v) in &headers {
+        req = req.header(k, v);
+    }
+    if let Some(b) = body {
+        req = req.body(b);
+    }
+    let res = req
+        .send()
+        .await
+        .map_err(|e| format!("Không gọi được dịch vụ giọng đọc: {e}"))?;
+    let status = res.status().as_u16();
+    let bytes = res.bytes().await.map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(bytes.len() + 2);
+    out.extend_from_slice(&status.to_be_bytes());
+    out.extend_from_slice(&bytes);
+    Ok(tauri::ipc::Response::new(out))
+}
+
 /// Header values must be ASCII, so the UI percent-encodes the file name.
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -77,7 +136,7 @@ fn percent_decode(s: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![save_file])
+        .invoke_handler(tauri::generate_handler![save_file, voice_request])
         .run(tauri::generate_context!())
         .expect("error while running SGM Studio");
 }

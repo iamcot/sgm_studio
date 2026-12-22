@@ -240,4 +240,46 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   }
 
   console.log("video timeline works");
+
+  // A sales video from product photos: a valid edit with scenes, text, voice and subtitles.
+  const pv = await import("../apps/web/src/productVideo.ts");
+  assert.equal(pv.parsePrice("199k"), 199000);
+  assert.equal(pv.parsePrice("199.000đ"), 199000);
+  assert.equal(pv.parsePrice("1,2tr"), 1200000);
+  assert.equal(pv.parsePrice("abc"), null);
+  assert.equal(pv.showPrice(199000), "199.000đ");
+  assert.equal(pv.sayPrice(199000), "199 nghìn đồng");
+  assert.equal(pv.sayPrice(1250000), "1 triệu 250 nghìn đồng");
+  assert.equal(pv.discount(199000, 299000), 33);
+  assert.equal(pv.discount(199000, 199000), null);
+  for (const style of pv.PRODUCT_STYLES) {
+    const info = { name: "xe điều khiển địa hình", price: "199k", oldPrice: "299k", points: ["chạy pin sạc", "Chống va đập", ""], offer: "Freeship toàn quốc", cta: "", style: style.id };
+    const lines = pv.writeScript(info);
+    assert.deepEqual(lines.map((l) => l.role), ["hook", "name", "point", "point", "price", "offer", "cta"]);
+    assert.equal(lines[1].text, "Đây là xe điều khiển địa hình.");
+    assert.equal(lines[2].text, "Chạy pin sạc.");
+    assert.equal(lines[4].text, "Giá chỉ 199 nghìn đồng, giảm 33% so với giá gốc.");
+    assert.equal(lines[6].text, pv.DEFAULT_CTA);
+    const lens = lines.map((l) => pv.estimateMs(l.text));
+    const sv = new Studio(JSON.stringify({ width: 1080, height: 1080, background: "#000000", layers: [] }));
+    sv.apply(JSON.stringify({ op: "add_clip", clip: { id: "old", asset: "x", in_ms: 0, out_ms: 3000 } }));
+    const before = sv.documentJson();
+    const commands = pv.productVideoCommands({ info, lines, lens, photos: ["p1", "p2", "p3"], voices: lines.map((_, i) => `v${i}`), current: { clips: ["old"], audio: [], layers: [] } });
+    sv.apply(JSON.stringify({ op: "batch", commands }));
+    const d = JSON.parse(sv.documentJson());
+    assert.equal([d.width, d.height].join("x"), "1080x1920");
+    assert.equal(d.clips.length, 3);
+    assert.equal(d.audio.length, lines.length);
+    assert.equal(d.captions.length, lines.length);
+    // The voice lines don't overlap, and the video lasts until the last line is said.
+    for (let i = 1; i < d.audio.length; i++) assert.ok(d.audio[i].start_ms >= d.audio[i - 1].start_ms + lens[i - 1]);
+    const last = d.captions[d.captions.length - 1];
+    assert.ok(sv.timelineMs() >= last.end_ms, `${sv.timelineMs()} < ${last.end_ms}`);
+    assert.ok(d.layers.some((l) => l.text === "199.000đ") && d.layers.some((l) => l.text === "-33%"));
+    sv.renderOverlayRgba(0.1, d.captions[4].start_ms + 500);
+    sv.undo();
+    assert.equal(sv.documentJson(), before);
+    sv.free();
+  }
+  console.log("sales video from photos works");
 }

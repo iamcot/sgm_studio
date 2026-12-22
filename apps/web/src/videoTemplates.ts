@@ -28,7 +28,7 @@ type TextOpts = {
 };
 
 /** A text layer across the frame's width, showing from `from` to `to` ms. */
-function text(
+export function text(
   id: string,
   y: number,
   h: number,
@@ -64,7 +64,7 @@ function text(
 }
 
 /** A rounded panel behind a text, same timing. */
-function pill(id: string, x: number, y: number, w: number, h: number, fill: string, from: number, to: number, anim: AnimKind): Layer {
+export function pill(id: string, x: number, y: number, w: number, h: number, fill: string, from: number, to: number, anim: AnimKind): Layer {
   return {
     id,
     name: "Nền chữ",
