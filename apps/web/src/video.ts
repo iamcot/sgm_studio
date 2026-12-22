@@ -20,10 +20,16 @@ import {
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
 } from "mediabunny";
-import type { Clip, SgmDocument, TransitionKind } from "./types";
+import type { AudioItem, Clip, ClipFit, SgmDocument, TransitionKind } from "./types";
 
 export type VideoMedia = {
   id: string;
+  /** A video for the main track, or a sound for the music track. */
+  kind?: "video" | "audio";
+  /** Loudness outline of a sound, 0 to 1, for the timeline. */
+  peaks?: number[];
+  /** A sound, decoded once, for the export. */
+  sound?: AudioBuffer;
   name: string;
   url: string;
   file: Blob;
@@ -69,11 +75,69 @@ export async function loadVideo(file: File, id: string): Promise<VideoMedia> {
   }
 }
 
+/** Reads a sound file (mp3, m4a, wav, ogg…) for the music track. */
+export async function loadAudio(file: File, id: string): Promise<VideoMedia> {
+  let sound: AudioBuffer;
+  try {
+    const ctx = new OfflineAudioContext(2, 1, 48000);
+    sound = await ctx.decodeAudioData(await file.arrayBuffer());
+  } catch {
+    throw new Error(`Máy này chưa đọc được tệp nhạc ${file.name}`);
+  }
+  const data = sound.getChannelData(0);
+  const n = 400;
+  const step = Math.max(1, Math.floor(data.length / n));
+  const peaks: number[] = [];
+  for (let i = 0; i < n && i * step < data.length; i++) {
+    let m = 0;
+    for (let j = i * step; j < Math.min(data.length, (i + 1) * step); j += 16) m = Math.max(m, Math.abs(data[j]));
+    peaks.push(m);
+  }
+  const top = Math.max(0.01, ...peaks);
+  return {
+    id,
+    kind: "audio",
+    name: file.name,
+    url: URL.createObjectURL(file),
+    file,
+    duration_ms: Math.floor(sound.duration * 1000),
+    width: 0,
+    height: 0,
+    thumb: "",
+    hasAudio: true,
+    peaks: peaks.map((p) => p / top),
+    sound,
+  };
+}
+
+/** Same rule as `AudioItem::level_at` in sgm-core. */
+export function audioLevel(a: AudioItem, t: number): number {
+  const end = a.start_ms + a.out_ms - a.in_ms;
+  if (t < a.start_ms || t >= end) return 0;
+  let k = 1;
+  if (a.fade_in_ms && t - a.start_ms < a.fade_in_ms) k = Math.min(k, (t - a.start_ms) / a.fade_in_ms);
+  if (a.fade_out_ms && end - t < a.fade_out_ms) k = Math.min(k, (end - t) / a.fade_out_ms);
+  return k * (a.volume ?? 1);
+}
+
 /** The MIME type for a video file name, so a video taken out of a project plays again. */
 export function videoType(name: string): string {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   return (
-    { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", mkv: "video/x-matroska" } as Record<
+    {
+      mp4: "video/mp4",
+      m4v: "video/mp4",
+      mov: "video/quicktime",
+      webm: "video/webm",
+      mkv: "video/x-matroska",
+      mp3: "audio/mpeg",
+      m4a: "audio/mp4",
+      aac: "audio/aac",
+      wav: "audio/wav",
+      ogg: "audio/ogg",
+      opus: "audio/ogg",
+      flac: "audio/flac",
+    } as Record<
       string,
       string
     >
@@ -116,9 +180,9 @@ export function formatTime(ms: number): string {
   return `${String(m).padStart(2, "0")}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
 }
 
-/** Box of a `w`×`h` picture fitted inside `W`×`H` without cropping, centred. */
-export function containBox(w: number, h: number, W: number, H: number) {
-  const k = Math.min(W / w, H / h);
+/** Box of a `w`×`h` picture fitted inside `W`×`H` without cropping (or filling it, cut off), centred. */
+export function containBox(w: number, h: number, W: number, H: number, fit: ClipFit = "contain") {
+  const k = fit === "cover" ? Math.max(W / w, H / h) : Math.min(W / w, H / h);
   const dw = w * k;
   const dh = h * k;
   return { x: (W - dw) / 2, y: (H - dh) / 2, w: dw, h: dh };
@@ -152,7 +216,7 @@ export function sourceTime(doc: SgmDocument, index: number, t: number, starts = 
   return Math.max(0, clip.in_ms + t - starts[index]);
 }
 
-export type Picture = { src: CanvasImageSource; w: number; h: number } | null;
+export type Picture = { src: CanvasImageSource; w: number; h: number; fit?: ClipFit } | null;
 
 /** Draws a frame fitted in the W×H box, moved by `dx` and scaled around the centre. */
 function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: string, pic: Picture, dx = 0, scale = 1) {
@@ -163,7 +227,12 @@ function drawPicture(ctx: CanvasRenderingContext2D, W: number, H: number, bg: st
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   if (pic && pic.w && pic.h) {
-    const b = containBox(pic.w, pic.h, W, H);
+    const b = containBox(pic.w, pic.h, W, H, pic.fit);
+    if (pic.fit === "cover") {
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      ctx.clip();
+    }
     ctx.drawImage(pic.src, b.x, b.y, b.w, b.h);
   }
   ctx.restore();
@@ -243,6 +312,7 @@ export class Player {
   time = 0;
   playing = false;
   private els = new Map<string, HTMLVideoElement>();
+  private sounds = new Map<string, HTMLAudioElement>();
   private box: HTMLDivElement;
   private raf = 0;
   private active = -1;
@@ -263,17 +333,67 @@ export class Player {
   dispose() {
     this.pause();
     for (const [, el] of this.els) el.removeAttribute("src");
+    for (const [, el] of this.sounds) el.removeAttribute("src");
     this.box.remove();
+  }
+
+  private soundElement(item: AudioItem): HTMLAudioElement | null {
+    const m = this.getMedia(item.asset);
+    if (!m) return null;
+    let el = this.sounds.get(item.id);
+    if (el && el.dataset.asset !== item.asset) {
+      el.remove();
+      el = undefined;
+    }
+    if (!el) {
+      el = document.createElement("audio");
+      el.dataset.asset = item.asset;
+      el.src = m.url;
+      el.preload = "auto";
+      this.box.appendChild(el);
+      this.sounds.set(item.id, el);
+    }
+    return el;
+  }
+
+  /** Starts, stops and sets the level of the music to match the timeline at `this.time`. */
+  private syncSounds(seeked: boolean) {
+    const d = this.getDoc();
+    const items = d.audio ?? [];
+    for (const [id, el] of this.sounds) {
+      if (!items.some((a) => a.id === id)) {
+        el.pause();
+        el.remove();
+        this.sounds.delete(id);
+      }
+    }
+    for (const a of items) {
+      const el = this.soundElement(a);
+      if (!el) continue;
+      const level = audioLevel(a, this.time);
+      const inside = this.time >= a.start_ms && this.time < a.start_ms + a.out_ms - a.in_ms;
+      if (!this.playing || !inside) {
+        if (!el.paused) el.pause();
+        continue;
+      }
+      el.volume = Math.min(1, Math.max(0, level));
+      const want = (a.in_ms + this.time - a.start_ms) / 1000;
+      if (el.paused || seeked || Math.abs(el.currentTime - want) > 0.3) {
+        el.currentTime = want;
+        if (el.paused) void el.play().catch(() => {});
+      }
+    }
   }
 
   /** Forgets every element, after the media changed (a project was opened). */
   reset() {
     this.pause();
-    for (const [, el] of this.els) {
+    for (const [, el] of [...this.els, ...this.sounds]) {
       el.removeAttribute("src");
       el.remove();
     }
     this.els.clear();
+    this.sounds.clear();
     this.time = 0;
   }
 
@@ -301,7 +421,7 @@ export class Player {
 
   private picture(clip: Clip | undefined): Picture {
     const el = clip ? this.element(clip) : null;
-    return el && el.readyState >= 2 ? { src: el, w: el.videoWidth, h: el.videoHeight } : null;
+    return el && el.readyState >= 2 ? { src: el, w: el.videoWidth, h: el.videoHeight, fit: clip?.fit } : null;
   }
 
   /** What to draw now: one clip's frame, or two clips in a transition. */
@@ -339,6 +459,7 @@ export class Player {
       this.timeStart = this.time;
       const at = clipAt(doc, this.time);
       if (at) this.startClip(at.index, at.source);
+      this.syncSounds(true);
     } else {
       for (const { index, source } of this.showing(this.time)) {
         const el = this.element(doc.clips![index]);
@@ -376,6 +497,7 @@ export class Player {
     this.timeStart = this.time;
     const at = clipAt(doc, this.time);
     if (at) this.startClip(at.index, at.source);
+    this.syncSounds(true);
     const tick = () => {
       if (!this.playing) return;
       const d = this.getDoc();
@@ -412,6 +534,7 @@ export class Player {
         this.onChange();
         return;
       }
+      this.syncSounds(false);
       this.onChange();
       this.raf = requestAnimationFrame(tick);
     };
@@ -454,6 +577,7 @@ export class Player {
     this.playing = false;
     cancelAnimationFrame(this.raf);
     for (const [, el] of this.els) el.pause();
+    for (const [, el] of this.sounds) el.pause();
     this.onChange();
   }
 }
@@ -467,8 +591,9 @@ export function drawVideoFrame(
   frame: CanvasImageSource | null,
   frameW: number,
   frameH: number,
+  fit: ClipFit = "contain",
 ) {
-  drawPicture(ctx, W, H, cssColor(background), frame ? { src: frame, w: frameW, h: frameH } : null);
+  drawPicture(ctx, W, H, cssColor(background), frame ? { src: frame, w: frameW, h: frameH, fit } : null);
 }
 
 export type ExportResult = { bytes: Uint8Array; codec: string; withSound: boolean; soundSkipped: boolean };
@@ -495,7 +620,9 @@ export async function exportVideo(opts: {
   const videoCodec = await getFirstEncodableVideoCodec(["avc", "vp9", "av1"], { width: W, height: H, frameRate: fps });
   if (!videoCodec) throw new Error("Máy này chưa xuất được video (trình duyệt thiếu bộ mã hóa)");
   const clips = doc.clips ?? [];
-  const wantsSound = clips.some((c) => (c.volume ?? 1) > 0 && opts.media(c.asset)?.hasAudio);
+  const wantsSound =
+    clips.some((c) => (c.volume ?? 1) > 0 && opts.media(c.asset)?.hasAudio) ||
+    (doc.audio ?? []).some((a) => (a.volume ?? 1) > 0 && opts.media(a.asset)?.sound);
   const audioCodec = wantsSound
     ? await getFirstEncodableAudioCodec(["aac", "opus"], { numberOfChannels: 2, sampleRate: 48000 })
     : null;
@@ -544,11 +671,11 @@ export async function exportVideo(opts: {
     const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(m.file) });
     inputs.push(input);
     const track = (await input.getPrimaryVideoTrack())!;
-    const box = containBox(track.displayWidth, track.displayHeight, W, H);
+    const box = containBox(track.displayWidth, track.displayHeight, W, H, clips[i].fit);
     return new CanvasSink(track, { width: Math.round(box.w), height: Math.round(box.h), fit: "fill" });
   };
-  const picOf = (w: { canvas: HTMLCanvasElement | OffscreenCanvas } | null): Picture =>
-    w ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height } : null;
+  const picOf = (w: { canvas: HTMLCanvasElement | OffscreenCanvas } | null, fit?: ClipFit): Picture =>
+    w ? { src: w.canvas, w: w.canvas.width, h: w.canvas.height, fit } : null;
   try {
     let frame = 0;
     const addFrame = async () => {
@@ -586,7 +713,7 @@ export async function exportVideo(opts: {
         for (let f = frame; timeOf(f) < end && f < frames; f++) {
           if (timeOf(f) >= out.start) times.push(sourceTime(doc, i + 1, timeOf(f), starts) / 1000);
         }
-        for await (const w of next.canvasesAtTimestamps(times)) head.push(picOf(w));
+        for await (const w of next.canvasesAtTimestamps(times)) head.push(picOf(w, clips[i + 1].fit));
       }
       const sink = await openSink(i);
       const times: number[] = [];
@@ -603,7 +730,7 @@ export async function exportVideo(opts: {
       const nextTail: Picture[] = [];
       let n = 0;
       for await (const w of sink.canvasesAtTimestamps(times)) {
-        const pic = picOf(w);
+        const pic = picOf(w, clips[i].fit);
         if (n >= ownCount) {
           nextTail.push(pic);
           n++;
@@ -617,7 +744,7 @@ export async function exportVideo(opts: {
         } else if (out && f >= headStart && head.length) {
           drawTransitionFrame(ctx, W, H, doc.background, out.kind, (t - out.start) / (out.end - out.start), pic, head[f - headStart]);
         } else {
-          drawVideoFrame(ctx, W, H, doc.background, pic?.src ?? null, pic?.w ?? 0, pic?.h ?? 0);
+          drawVideoFrame(ctx, W, H, doc.background, pic?.src ?? null, pic?.w ?? 0, pic?.h ?? 0, clips[i].fit);
         }
         await addFrame();
         n++;
@@ -710,6 +837,31 @@ async function mixSound(doc: SgmDocument, media: (id: string) => VideoMedia | un
     } finally {
       input.dispose();
     }
+  }
+  // The music track: each piece trimmed, placed and faded as on the timeline.
+  for (const a of doc.audio ?? []) {
+    const sound = media(a.asset)?.sound;
+    const volume = a.volume ?? 1;
+    if (!sound || volume <= 0 || a.start_ms >= totalMs) continue;
+    const node = ctx.createBufferSource();
+    node.buffer = sound;
+    const gain = ctx.createGain();
+    const start = a.start_ms / 1000;
+    const len = (a.out_ms - a.in_ms) / 1000;
+    const end = start + len;
+    const fin = (a.fade_in_ms ?? 0) / 1000;
+    const fout = (a.fade_out_ms ?? 0) / 1000;
+    gain.gain.setValueAtTime(fin ? 0 : volume, 0);
+    if (fin) {
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(volume, start + fin);
+    }
+    if (fout) {
+      gain.gain.setValueAtTime(volume, end - fout);
+      gain.gain.linearRampToValueAtTime(0, end);
+    }
+    node.connect(gain).connect(ctx.destination);
+    node.start(start, a.in_ms / 1000, len);
   }
   return ctx.startRendering();
 }

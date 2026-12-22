@@ -21,7 +21,7 @@ sửa tay và undo được.
 
 Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON trong `examples/`.
 
-![Chế độ Video: chuyển cảnh Quét giữa hai đoạn, chữ có hiệu ứng Gõ chữ](docs/images/video.png)
+![Chế độ Video: hai đoạn có chuyển cảnh, dòng nhạc nền và phụ đề](docs/images/video.png)
 
 ## Trạng thái (22/12/2026)
 
@@ -49,7 +49,8 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] Giao diện mới: dải công cụ bên trái mở từng ngăn, khung ở giữa, cột chỉnh chi tiết bên phải; kéo góc đổi cỡ, nút xoay, sửa chữ ngay trên khung, thanh nổi trên layer, bảng Layer kéo đổi thứ tự, phóng to thu nhỏ. Biểu tượng từ Lucide (giấy phép ISC).
 - [x] Chế độ **Video** (bản đầu): thêm nhiều video nối nhau, khung dọc 9:16, vuông hoặc ngang; dòng thời gian có ảnh xem trước, kéo mép để cắt đầu đuôi, kéo để đổi thứ tự, tách đoạn tại đầu phát (phím S), chỉnh âm lượng từng đoạn. Chữ, ảnh, sticker, hình khối đặt lên video và chọn được giây bắt đầu, kết thúc. Xuất MP4 có tiếng, ngay trên máy. Mọi thao tác undo được. Đọc và ghi video bằng thư viện Mediabunny (giấy phép MPL-2.0).
 - [x] Video đợt 2: lưu và mở dự án video (file `.sgm` gói luôn các tệp video), 5 kiểu chuyển cảnh giữa các đoạn (Mờ dần, Qua màu nền, Đẩy sang, Quét, Phóng to) có cả chuyển tiếng, và hiệu ứng hiện, tắt cho chữ, sticker, ảnh (Hiện dần, Bay lên, Trượt vào, Nảy ra, Thu về, Gõ chữ từng chữ cái). Xem trước và file xuất ra giống nhau.
-- [ ] Video tiếp theo: nhạc nền riêng, phụ đề tiếng Việt tự động, video phóng cho kín khung.
+- [x] Video đợt 3: dòng nhạc nền riêng (thêm nhiều bài, kéo dời, cắt hai đầu, âm lượng, to dần, nhỏ dần, một nút tắt tiếng gốc của mọi đoạn), từng đoạn chọn Vừa khung hay Kín khung, phụ đề (thêm từng dòng ở vạch xem, sửa chữ, kéo đổi lúc hiện, nhập và lưu file .srt, chỉnh cỡ, vị trí, phông, màu, viền, nền mờ).
+- [ ] Video tiếp theo: phụ đề tự nhận giọng tiếng Việt (cần tải model nhận giọng về máy), đổi tốc độ đoạn, chữ chạy theo nhịp nhạc.
 - [ ] AI sinh bố cục, MCP server: xem lộ trình trong tài liệu plan.
 - [ ] Mẫu thêm dần, chọn lọc chứ không chạy theo số lượng.
 
@@ -197,7 +198,12 @@ Trên cùng bên trái có hai chế độ **Hình** và **Video**. Các bước
     bấm phát để xem chữ hiện từng chữ cái.
 29. Bấm **Lưu**: ra file `.sgm` có cả video bên trong. Tải lại trang, bấm **Mở** chọn file đó: app tự sang chế độ
     Video với đủ đoạn, chữ và chuyển cảnh.
-30. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
+30. Mở ngăn **Nhạc**, bấm **Thêm nhạc** và chọn một bài mp3: bài nhạc nằm trên dòng xanh lá dưới các đoạn video, tự
+    nhỏ dần ở cuối. Bấm vào nó để chỉnh âm lượng, to dần, nhỏ dần; kéo để dời, kéo mép để cắt.
+31. Bấm một đoạn video quay ngang, chọn **Kín khung**: hình phóng lên kín khung dọc, không còn viền đen.
+32. Mở ngăn **Phụ đề**: bấm **Thêm dòng ở vạch xem** rồi gõ chữ, hoặc **Nhập file .srt**. Chỉnh cỡ, vị trí, tích
+    **Nền mờ sau chữ**. Phụ đề nằm trên dòng vàng, kéo để đổi lúc hiện. **Lưu file .srt** để đăng kèm lên YouTube.
+33. Bấm **Xuất file**, rồi **Xuất video MP4**. Video 7 giây mất khoảng 40 giây trên máy chủ thử không có card đồ họa,
     máy thường có tăng tốc phần cứng sẽ nhanh hơn. Có thể bấm **Hủy** giữa chừng.
 
 Giới hạn đã biết:
@@ -214,7 +220,8 @@ Giới hạn đã biết:
   Đổi qua lại Hình và Video thì mỗi bên giữ nguyên việc đang làm.
 - Chuyển cảnh lấy thêm hình ở sau điểm cắt của đoạn trước và trước điểm cắt của đoạn sau; nếu đoạn đã sát đầu hay
   cuối tệp gốc thì phần thiếu đứng hình ở khung đầu hoặc cuối.
-- Video luôn được đặt vừa trong khung (thừa thì có viền màu nền), chưa phóng to cho kín khung hay kéo vị trí.
+- Kín khung luôn lấy phần giữa hình, chưa kéo chọn phần nào của hình được giữ lại.
+- Nhạc dài hơn video thì phần thừa bị cắt khi xuất. Phụ đề chưa tự nhận giọng nói, phải gõ hoặc nhập file .srt.
 - Video xuất ra 30 khung một giây, H.264 nếu trình duyệt hay máy hỗ trợ. Tiếng là AAC trên Windows và macOS;
   một số bản Chromium trên Linux không có AAC nên tiếng là Opus.
 - Video chạy bằng tính năng có sẵn của trình duyệt (WebCodecs): cần Chrome, Edge hoặc Safari mới; Firefox cũ chưa chạy.
@@ -242,6 +249,8 @@ Lệnh lỗi không làm thay đổi gì: cả mảng lệnh bị hủy, tài li
 Video dùng cùng hệ lệnh: `add_clip`, `remove_clip`, `update_clip` (cắt đầu đuôi, âm lượng, `transition`),
 `move_clip`, `split_clip`, `set_duration`; mỗi layer có thêm `time` (`start_ms`, `end_ms`) để chọn lúc hiện, và
 `anim_in`, `anim_out` (`kind`: `fade`, `rise`, `slide`, `pop`, `zoom`, `type`) để chọn cách hiện và tắt.
+Nhạc: `add_audio`, `remove_audio`, `update_audio` (dời, cắt, âm lượng, `fade_in_ms`, `fade_out_ms`). Phụ đề:
+`set_captions`, `update_caption`, `set_caption_style`. `update_clip` nhận thêm `fit` (`contain` hoặc `cover`).
 
 ```json
 [

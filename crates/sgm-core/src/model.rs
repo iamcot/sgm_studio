@@ -22,6 +22,15 @@ pub struct Document {
     /// The main video track, played in order. Empty for a still design.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clips: Vec<crate::Clip>,
+    /// Music and other sounds under the clips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<crate::AudioItem>,
+    /// Subtitles, in time order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub captions: Vec<crate::Caption>,
+    /// How subtitles look; `None` uses the default style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_style: Option<crate::CaptionStyle>,
     /// Bottom to top: the last layer is drawn on top.
     #[serde(default)]
     pub layers: Vec<Layer>,
@@ -44,6 +53,9 @@ impl Document {
             background: Color::WHITE,
             duration_ms: 0,
             clips: Vec::new(),
+            audio: Vec::new(),
+            captions: Vec::new(),
+            caption_style: None,
             layers: Vec::new(),
         }
     }
@@ -70,7 +82,7 @@ impl Document {
     pub fn next_id(&self, prefix: &str) -> String {
         (1..)
             .map(|n| format!("{prefix}-{n}"))
-            .find(|id| self.layer(id).is_none())
+            .find(|id| !self.id_in_use(id))
             .expect("an unused id exists")
     }
 
@@ -110,6 +122,21 @@ impl Document {
                 return Err(Invalid(format!("id {:?} is used twice", clip.id)));
             }
             clip.validate()?;
+        }
+        for a in &self.audio {
+            if !seen.insert(a.id.as_str()) {
+                return Err(Invalid(format!("id {:?} is used twice", a.id)));
+            }
+            a.validate()?;
+        }
+        for c in &self.captions {
+            if !seen.insert(c.id.as_str()) {
+                return Err(Invalid(format!("id {:?} is used twice", c.id)));
+            }
+            c.validate()?;
+        }
+        if let Some(s) = &self.caption_style {
+            s.validate()?;
         }
         Ok(())
     }

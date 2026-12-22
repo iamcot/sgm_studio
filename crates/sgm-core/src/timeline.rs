@@ -24,6 +24,175 @@ pub struct Clip {
     /// How the cut from the previous clip into this one looks. Ignored on the first clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transition: Option<Transition>,
+    /// Whether the picture fits inside the frame or fills it.
+    #[serde(default, skip_serializing_if = "ClipFit::is_contain")]
+    pub fit: ClipFit,
+}
+
+/// How a clip's picture sits in the frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipFit {
+    /// The whole picture shows, with the background colour around it.
+    #[default]
+    Contain,
+    /// The picture fills the frame; what sticks out is cut off.
+    Cover,
+}
+
+impl ClipFit {
+    fn is_contain(&self) -> bool {
+        *self == ClipFit::Contain
+    }
+}
+
+/// A piece of music or other sound on the sound track, under the clips.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioItem {
+    pub id: String,
+    /// Key of the sound file in the app's media store.
+    pub asset: String,
+    /// When it starts on the timeline.
+    #[serde(default)]
+    pub start_ms: u64,
+    /// The part of the source file used.
+    pub in_ms: u64,
+    pub out_ms: u64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub volume: f32,
+    /// Grows from silence over this long at the start.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub fade_in_ms: u64,
+    /// Sinks to silence over this long at the end.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub fade_out_ms: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+impl AudioItem {
+    pub fn duration_ms(&self) -> u64 {
+        self.out_ms.saturating_sub(self.in_ms)
+    }
+
+    pub fn end_ms(&self) -> u64 {
+        self.start_ms + self.duration_ms()
+    }
+
+    pub fn validate(&self) -> Result<(), CoreError> {
+        let bad = |what: &str| Err(CoreError::Invalid(format!("sound {:?}: {what}", self.id)));
+        if self.id.trim().is_empty() || self.asset.trim().is_empty() {
+            return bad("id and asset must not be empty");
+        }
+        if self.duration_ms() < MIN_CLIP_MS {
+            return bad("a sound lasts at least 100 ms");
+        }
+        if !(self.volume.is_finite() && (0.0..=2.0).contains(&self.volume)) {
+            return bad("volume must be between 0 and 2");
+        }
+        if self.fade_in_ms + self.fade_out_ms > self.duration_ms() {
+            return bad("fades are longer than the sound");
+        }
+        Ok(())
+    }
+
+    /// The sound level at timeline moment `t`, fades included (0 outside the item).
+    pub fn level_at(&self, t: u64) -> f32 {
+        if t < self.start_ms || t >= self.end_ms() {
+            return 0.0;
+        }
+        let into = t - self.start_ms;
+        let left = self.end_ms() - t;
+        let mut k = 1.0f32;
+        if self.fade_in_ms > 0 && into < self.fade_in_ms {
+            k = k.min(into as f32 / self.fade_in_ms as f32);
+        }
+        if self.fade_out_ms > 0 && left < self.fade_out_ms {
+            k = k.min(left as f32 / self.fade_out_ms as f32);
+        }
+        k * self.volume
+    }
+}
+
+/// One line of subtitles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Caption {
+    pub id: String,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+impl Caption {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if self.id.trim().is_empty() {
+            return Err(CoreError::Invalid("caption id must not be empty".into()));
+        }
+        if self.end_ms <= self.start_ms {
+            return Err(CoreError::Invalid(format!(
+                "caption {:?}: end_ms must be after start_ms",
+                self.id
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// How subtitles look. Sizes are fractions of the frame, so they suit any frame size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CaptionStyle {
+    /// Font family; empty means the default.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub font: String,
+    /// Letter height as a share of the frame width.
+    pub size: f32,
+    pub color: crate::Color,
+    /// An outline around the letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<crate::Stroke>,
+    /// A box behind the words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<crate::Color>,
+    /// Where the middle of the words sits, from 0 (top) to 1 (bottom).
+    pub position: f32,
+    #[serde(default = "yes_bold")]
+    pub bold: bool,
+}
+
+fn yes_bold() -> bool {
+    true
+}
+
+impl Default for CaptionStyle {
+    fn default() -> Self {
+        Self {
+            font: String::new(),
+            size: 0.055,
+            color: crate::Color::WHITE,
+            stroke: Some(crate::Stroke {
+                color: crate::Color::BLACK,
+                width: 6.0,
+            }),
+            background: None,
+            position: 0.78,
+            bold: true,
+        }
+    }
+}
+
+impl CaptionStyle {
+    pub fn validate(&self) -> Result<(), CoreError> {
+        if !(self.size.is_finite() && (0.01..=0.3).contains(&self.size))
+            || !(self.position.is_finite() && (0.0..=1.0).contains(&self.position))
+        {
+            return Err(CoreError::Invalid(
+                "caption size or position is out of range".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The look of a cut between two clips.
@@ -359,6 +528,29 @@ impl Document {
             .find(|tr| t >= tr.start_ms && t < tr.end_ms)
     }
 
+    /// The subtitle line showing at `t`, if any.
+    pub fn caption_at(&self, t: u64) -> Option<&Caption> {
+        self.captions
+            .iter()
+            .find(|c| t >= c.start_ms && t < c.end_ms)
+    }
+
+    pub fn audio_item(&self, id: &str) -> Option<&AudioItem> {
+        self.audio.iter().find(|a| a.id == id)
+    }
+
+    pub fn caption(&self, id: &str) -> Option<&Caption> {
+        self.captions.iter().find(|c| c.id == id)
+    }
+
+    /// Whether any layer, clip, sound or caption already has this id.
+    pub fn id_in_use(&self, id: &str) -> bool {
+        self.layer(id).is_some()
+            || self.clip(id).is_some()
+            || self.audio_item(id).is_some()
+            || self.caption(id).is_some()
+    }
+
     pub fn clip(&self, id: &str) -> Option<&Clip> {
         self.clips.iter().find(|c| c.id == id)
     }
@@ -371,7 +563,7 @@ impl Document {
     pub fn next_clip_id(&self, prefix: &str) -> String {
         (1..)
             .map(|n| format!("{prefix}-{n}"))
-            .find(|id| self.clip(id).is_none() && self.layer(id).is_none())
+            .find(|id| !self.id_in_use(id))
             .expect("an unused id exists")
     }
 }

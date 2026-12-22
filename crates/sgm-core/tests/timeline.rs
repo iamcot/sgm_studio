@@ -8,6 +8,7 @@ fn clip(id: &str, in_ms: u64, out_ms: u64) -> Clip {
         out_ms,
         volume: 1.0,
         transition: None,
+        fit: ClipFit::Contain,
     }
 }
 
@@ -88,6 +89,7 @@ fn split_trim_move_and_undo() {
         out_ms: None,
         volume: Some(0.0),
         transition: None,
+        fit: None,
     })
     .unwrap();
     assert_eq!(ed.document().timeline_ms(), 4500);
@@ -104,6 +106,7 @@ fn split_trim_move_and_undo() {
             out_ms: None,
             volume: None,
             transition: None,
+            fit: None,
         })
         .is_err(),
         "shorter than 100 ms"
@@ -182,6 +185,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         out_ms: None,
         volume: None,
         transition: Some(Some(fade)),
+        fit: None,
     })
     .unwrap();
     let d = ed.document();
@@ -202,6 +206,7 @@ fn transitions_sit_on_the_cut_and_undo() {
         out_ms: Some(400),
         volume: None,
         transition: None,
+        fit: None,
     })
     .unwrap();
     let tr = ed.document().transition_at_cut(1).unwrap();
@@ -231,6 +236,7 @@ fn transitions_sit_on_the_cut_and_undo() {
             kind: TransitionKind::Wipe,
             duration_ms: 5000,
         })),
+        fit: None,
     };
     assert!(ed.apply(&too_long).is_err());
 }
@@ -299,4 +305,104 @@ fn layers_animate_in_and_out() {
     )
     .unwrap();
     assert!(ed.apply(&bad).is_err());
+}
+
+#[test]
+fn music_captions_and_fit_undo() {
+    let mut ed = video();
+    let song = AudioItem {
+        id: "nhac".into(),
+        asset: "song-1".into(),
+        start_ms: 500,
+        in_ms: 10_000,
+        out_ms: 14_000,
+        volume: 0.8,
+        fade_in_ms: 1000,
+        fade_out_ms: 1000,
+    };
+    ed.apply(&Command::AddAudio {
+        item: song.clone(),
+        index: None,
+    })
+    .unwrap();
+    let a = ed.document().audio_item("nhac").unwrap();
+    assert_eq!(a.level_at(400), 0.0);
+    assert_eq!(a.level_at(1000), 0.4);
+    assert_eq!(a.level_at(2500), 0.8);
+    assert_eq!(a.level_at(4000), 0.4);
+    // Ids are shared with layers and clips.
+    assert!(ed
+        .apply(&Command::AddAudio {
+            item: AudioItem {
+                id: "a".into(),
+                ..song.clone()
+            },
+            index: None
+        })
+        .is_err());
+    ed.apply(&Command::UpdateAudio {
+        id: "nhac".into(),
+        start_ms: Some(0),
+        in_ms: None,
+        out_ms: None,
+        volume: Some(0.5),
+        fade_in_ms: None,
+        fade_out_ms: Some(0),
+    })
+    .unwrap();
+    assert_eq!(ed.document().audio[0].volume, 0.5);
+    // Fades longer than the sound are refused.
+    assert!(ed
+        .apply(&Command::UpdateAudio {
+            id: "nhac".into(),
+            start_ms: None,
+            in_ms: None,
+            out_ms: None,
+            volume: None,
+            fade_in_ms: Some(9000),
+            fade_out_ms: None,
+        })
+        .is_err());
+
+    let caps = srt::parse(
+        "1\n00:00:00,500 --> 00:00:02,000\nXin chào\n\n2\n00:00:02,000 --> 00:00:04,000\nMua ngay",
+    );
+    ed.apply(&Command::SetCaptions {
+        captions: caps.clone(),
+    })
+    .unwrap();
+    assert_eq!(ed.document().caption_at(2100).unwrap().text, "Mua ngay");
+    assert!(ed.document().caption_at(4500).is_none());
+    ed.apply(&Command::UpdateCaption {
+        id: "cap-2".into(),
+        start_ms: None,
+        end_ms: None,
+        text: Some("Mua ngay hôm nay".into()),
+    })
+    .unwrap();
+    ed.apply(&Command::SetCaptionStyle {
+        style: Some(CaptionStyle {
+            position: 0.5,
+            ..CaptionStyle::default()
+        }),
+    })
+    .unwrap();
+    ed.apply(&Command::UpdateClip {
+        id: "a".into(),
+        in_ms: None,
+        out_ms: None,
+        volume: None,
+        transition: None,
+        fit: Some(ClipFit::Cover),
+    })
+    .unwrap();
+    assert_eq!(ed.document().clips[0].fit, ClipFit::Cover);
+    let json = ed.document().to_json_pretty();
+    assert_eq!(&Document::from_json(&json).unwrap(), ed.document());
+    for _ in 0..6 {
+        ed.undo();
+    }
+    let d = ed.document();
+    assert!(d.audio.is_empty() && d.captions.is_empty() && d.caption_style.is_none());
+    assert_eq!(d.clips[0].fit, ClipFit::Contain);
 }

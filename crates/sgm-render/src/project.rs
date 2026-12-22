@@ -129,7 +129,9 @@ pub fn save_with_media(
     }
     let mut n = 0;
     for m in media {
-        if !doc.clips.iter().any(|c| c.asset == m.id) || meta.media.contains_key(&m.id) {
+        let used =
+            doc.clips.iter().any(|c| c.asset == m.id) || doc.audio.iter().any(|a| a.asset == m.id);
+        if !used || meta.media.contains_key(&m.id) {
             continue;
         }
         // Keep the extension so the file still opens on its own after unzipping.
@@ -275,6 +277,7 @@ mod tests {
             out_ms: 2000,
             volume: 1.0,
             transition: None,
+            fit: Default::default(),
         });
         let media = [
             Media {

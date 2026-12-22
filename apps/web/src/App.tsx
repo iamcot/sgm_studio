@@ -6,7 +6,9 @@ import productCarUrl from "../../../examples/product-car.png?url";
 import type {
   Adjust,
   AnimKind,
+  Caption,
   Clip,
+  ClipFit,
   Command,
   Frame,
   ImageContent,
@@ -22,6 +24,7 @@ import type {
   VectorContent,
 } from "./types";
 import { contentOf } from "./types";
+import { CaptionsDrawer, MusicDrawer, MusicPanel } from "./mediaPanels";
 import { removeBackground } from "./ai";
 import { pngUrl, type AssetInfo } from "./assets";
 import { applyRatio, dragBox, finishCrop, startCrop, RATIOS, type CropState, type Handle } from "./crop";
@@ -76,6 +79,8 @@ import {
   X,
   Film,
   Scissors,
+  AudioLines,
+  Captions,
 } from "lucide-react";
 import { Timeline } from "./timeline";
 import {
@@ -85,13 +90,26 @@ import {
   drawVideoFrame,
   exportVideo,
   formatTime,
+  loadAudio,
   loadVideo,
   timelineMs,
   videoType,
   type VideoMedia,
 } from "./video";
 
-type Tool = "templates" | "media" | "text" | "photos" | "stickers" | "shapes" | "collage" | "brand" | "layers" | "ai";
+type Tool =
+  | "templates"
+  | "media"
+  | "music"
+  | "captions"
+  | "text"
+  | "photos"
+  | "stickers"
+  | "shapes"
+  | "collage"
+  | "brand"
+  | "layers"
+  | "ai";
 type Mode = "image" | "video";
 
 const TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
@@ -109,6 +127,8 @@ const TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
 /** Video mode keeps the tools that make sense over moving pictures. */
 const VIDEO_TOOLS: { id: Tool; label: string; icon: typeof Type }[] = [
   { id: "media", label: "Video", icon: Film },
+  { id: "music", label: "Nhạc", icon: AudioLines },
+  { id: "captions", label: "Phụ đề", icon: Captions },
   ...TOOLS.filter((t) => ["text", "photos", "stickers", "shapes", "brand", "layers"].includes(t.id)),
 ];
 
@@ -243,6 +263,7 @@ export default function App() {
   const [playTime, setPlayTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [selectedClip, setSelectedClip] = useState<string | null>(null);
+  const [selectedAudio, setSelectedAudio] = useState<string | null>(null);
   const exportCancel = useRef(false);
   const [videoExport, setVideoExport] = useState<number | null>(null);
 
@@ -511,6 +532,7 @@ export default function App() {
         }
         if (e.key.toLowerCase() === "s") return splitAtPlayhead();
         if ((e.key === "Delete" || e.key === "Backspace") && selectedClip && !live.length) return removeClip();
+        if ((e.key === "Delete" || e.key === "Backspace") && selectedAudio && !live.length) return removeAudio();
         if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && !live.length) {
           e.preventDefault();
           const step = e.shiftKey ? 1000 : 1000 / 30;
@@ -927,6 +949,7 @@ export default function App() {
     }
     setSelection([]);
     setSelectedClip(null);
+    setSelectedAudio(null);
     setCrop(null);
     setBrush(null);
     setCollage(null);
@@ -1004,6 +1027,82 @@ export default function App() {
   const removeClip = () => {
     if (!selectedClip) return;
     if (run({ op: "remove_clip", id: selectedClip })) setSelectedClip(null);
+  };
+
+  /** Lays these sounds one after another on the music track, from the playhead. */
+  const placeMusic = (items: VideoMedia[]) => {
+    const total = timelineMs(doc);
+    let at = Math.round(playerRef.current?.time ?? 0);
+    if (total && at >= total - 100) at = 0;
+    const commands: Command[] = [];
+    const ids = freeIds("nhac", items.length);
+    items.forEach((m, i) => {
+      // Fill the video from here; with no video yet, use the whole song.
+      const room = total ? Math.max(1000, total - at) : m.duration_ms;
+      const len = Math.max(100, Math.min(m.duration_ms, room));
+      commands.push({
+        op: "add_audio",
+        item: { id: ids[i], asset: m.id, start_ms: at, in_ms: 0, out_ms: len, fade_out_ms: len >= 3000 ? 1500 : 0 },
+      });
+      at += len;
+    });
+    if (commands.length && run({ op: "batch", label: "Thêm nhạc", commands })) setSelectedAudio(ids[0]);
+  };
+
+  const addMusic = async () => {
+    const files = await pickFiles("audio/*,.mp3,.m4a,.wav,.ogg,.aac,.flac", true);
+    if (!files.length) return;
+    setBusy("Đang đọc nhạc…");
+    try {
+      const have = new Set(Object.keys(mediaRef.current));
+      const added: VideoMedia[] = [];
+      for (const f of files) {
+        let n = 1;
+        while (have.has(`song-${n}`)) n++;
+        have.add(`song-${n}`);
+        added.push(await loadAudio(f, `song-${n}`));
+      }
+      const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
+      mediaRef.current = next;
+      setMedia(next);
+      placeMusic(added);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const removeAudio = () => {
+    if (!selectedAudio) return;
+    if (run({ op: "remove_audio", id: selectedAudio })) setSelectedAudio(null);
+  };
+
+  const importSrt = async () => {
+    const [file] = await pickFiles(".srt,text/plain");
+    if (!file) return;
+    const captions = JSON.parse(Studio.captionsFromSrt(await file.text())) as Caption[];
+    if (!captions.length) {
+      setError(`Không đọc được dòng phụ đề nào trong ${file.name}`);
+      return;
+    }
+    // Keep the ids unique next to the layers and clips.
+    const used = new Set([...doc.layers.map((l) => l.id), ...(doc.clips ?? []).map((c) => c.id), ...(doc.audio ?? []).map((a) => a.id)]);
+    let n = 1;
+    for (const c of captions) {
+      while (used.has(`cap-${n}`)) n++;
+      c.id = `cap-${n++}`;
+    }
+    if (run({ op: "set_captions", captions })) setNotice(`Đã nhập ${captions.length} dòng phụ đề từ ${file.name}`);
+  };
+
+  const exportSrt = async () => {
+    try {
+      const where = await saveBytes(new TextEncoder().encode(studio.captionsSrt()), "phu-de.srt", "srt");
+      if (where) setNotice(`Đã lưu phụ đề: ${where}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const exportVideoFile = async () => {
@@ -1287,7 +1386,7 @@ export default function App() {
     try {
       if (mode === "video") {
         // The video files go inside the project, so it opens on another computer too.
-        const used = [...new Set((doc.clips ?? []).map((c) => c.asset))];
+        const used = [...new Set([...(doc.clips ?? []).map((c) => c.asset), ...(doc.audio ?? []).map((a) => a.asset)])];
         const missing = used.filter((id) => !mediaRef.current[id]);
         if (missing.length) throw new Error("Thiếu tệp gốc của một đoạn video, hãy thêm lại video đó rồi lưu");
         if (used.length) setBusy("Đang gói video vào dự án…");
@@ -1314,6 +1413,7 @@ export default function App() {
     studios.current[m] = next;
     setSelection([]);
     setSelectedClip(null);
+    setSelectedAudio(null);
     setCrop(null);
     setBrush(null);
     setCollage(null);
@@ -1349,7 +1449,9 @@ export default function App() {
           const name = next.openedMediaName(id) ?? id;
           const bytes = next.takeOpenedMedia(id);
           if (!bytes) continue;
-          loaded[id] = await loadVideo(new File([bytes as Uint8Array<ArrayBuffer>], name, { type: videoType(name) }), id);
+          const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: videoType(name) });
+          const isSound = (opened.audio ?? []).some((a) => a.asset === id) && !(opened.clips ?? []).some((c) => c.asset === id);
+          loaded[id] = isSound ? await loadAudio(file, id) : await loadVideo(file, id);
         }
         for (const old of Object.values(mediaRef.current)) URL.revokeObjectURL(old.url);
         mediaRef.current = loaded;
@@ -1501,14 +1603,46 @@ export default function App() {
                   vào một video dưới đây để thêm lần nữa vào cuối.
                 </p>
                 <div className="photo-grid">
-                  {Object.values(media).map((m) => (
+                  {Object.values(media)
+                    .filter((m) => m.kind !== "audio")
+                    .map((m) => (
                     <button key={m.id} className="photo video-thumb" title={m.name} onClick={() => appendClips([m])}>
                       {m.thumb && <img src={m.thumb} alt="" />}
                       <span>{formatTime(m.duration_ms)}</span>
                     </button>
-                  ))}
+                    ))}
                 </div>
               </>
+            )}
+            {tool === "music" && (
+              <MusicDrawer
+                doc={doc}
+                media={media}
+                busy={!!busy}
+                onAdd={addMusic}
+                onReuse={(m) => placeMusic([m])}
+                onMuteClips={(mute) =>
+                  run({
+                    op: "batch",
+                    label: mute ? "Tắt tiếng gốc" : "Bật tiếng gốc",
+                    commands: (doc.clips ?? []).map((c) => ({ op: "update_clip", id: c.id, volume: mute ? 0 : 1 }) as Command),
+                  })
+                }
+              />
+            )}
+            {tool === "captions" && (
+              <CaptionsDrawer
+                doc={doc}
+                time={playTime}
+                newId={() => studio.nextId("cap")}
+                run={run}
+                runMerging={runMerging}
+                endMerge={endMerge}
+                onSeek={seekTo}
+                onImport={importSrt}
+                onExport={exportSrt}
+                onNotice={setNotice}
+              />
             )}
             {tool === "templates" && (
               <TemplatePanel
@@ -1850,15 +1984,26 @@ export default function App() {
             time={playTime}
             playing={playing}
             selectedClip={selectedClip}
+            selectedAudio={selectedAudio}
             selectedLayers={live}
             onSeek={seekTo}
             onPlayPause={togglePlay}
             onSelectClip={(id) => {
               setSelectedClip(id);
+              setSelectedAudio(null);
               setSelection([]);
+            }}
+            onSelectAudio={(id) => {
+              setSelectedAudio(id);
+              setSelectedClip(null);
+              setSelection([]);
+            }}
+            onSelectCaption={() => {
+              setTool("captions");
             }}
             onSelectLayer={(id) => {
               setSelectedClip(null);
+              setSelectedAudio(null);
               setSelected(id);
             }}
             onAddVideo={addVideos}
@@ -1954,12 +2099,21 @@ export default function App() {
               />
               </>
             ) : (
-              mode === "video" ? (
+              mode === "video" && selectedAudio && (doc.audio ?? []).some((a) => a.id === selectedAudio) ? (
+                <MusicPanel
+                  item={(doc.audio ?? []).find((a) => a.id === selectedAudio)!}
+                  media={media}
+                  onChange={(p, key) => runMerging({ op: "update_audio", id: selectedAudio, ...p }, key)}
+                  onEnd={endMerge}
+                  onRemove={removeAudio}
+                />
+              ) : mode === "video" ? (
                 <VideoPanel
                   doc={doc}
                   clip={(doc.clips ?? []).find((c) => c.id === selectedClip) ?? null}
                   media={media}
                   onVolume={(v) => selectedClip && runMerging({ op: "update_clip", id: selectedClip, volume: v }, `volume:${selectedClip}`)}
+                  onFit={(fit) => selectedClip && run({ op: "update_clip", id: selectedClip, fit })}
                   onTransition={(tr, merge) =>
                     selectedClip &&
                     (merge
@@ -2118,6 +2272,7 @@ function VideoPanel({
   clip,
   media,
   onVolume,
+  onFit,
   onTransition,
   onEnd,
   onRemove,
@@ -2130,6 +2285,7 @@ function VideoPanel({
   media: Record<string, VideoMedia>;
   onVolume: (v: number) => void;
   onTransition: (tr: Transition | null, merge?: boolean) => void;
+  onFit: (fit: ClipFit) => void;
   onEnd: () => void;
   onRemove: () => void;
   onSplit: () => void;
@@ -2154,6 +2310,15 @@ function VideoPanel({
           onChange={(v) => onVolume(v / 100)}
           onEnd={onEnd}
         />
+        <label className="field-label">Cách đặt hình</label>
+        <div className="row">
+          <button className={(clip.fit ?? "contain") === "contain" ? "active" : ""} onClick={() => onFit("contain")}>
+            Vừa khung
+          </button>
+          <button className={clip.fit === "cover" ? "active" : ""} onClick={() => onFit("cover")}>
+            Kín khung
+          </button>
+        </div>
         {(doc.clips ?? []).findIndex((c) => c.id === clip.id) > 0 ? (
           <>
             <label className="field-label">Chuyển cảnh từ đoạn trước</label>

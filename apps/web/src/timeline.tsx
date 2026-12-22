@@ -2,7 +2,7 @@
 // showing when it appears, the ruler and the playhead. Every change is a core command, so it
 // can be undone; a whole drag is one undo step.
 import { useEffect, useRef, useState } from "react";
-import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend } from "lucide-react";
+import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines } from "lucide-react";
 import type { Command, Layer, SgmDocument } from "./types";
 import { clipStarts, formatTime, timelineMs, type VideoMedia } from "./video";
 
@@ -12,6 +12,8 @@ type Drag =
   | { kind: "clip"; id: string; x0: number; moved: boolean }
   | { kind: "clip-in" | "clip-out"; id: string; x0: number; in0: number; out0: number; key: string }
   | { kind: "layer" | "layer-start" | "layer-end"; id: string; x0: number; start0: number; end0: number; key: string }
+  | { kind: "audio" | "audio-in" | "audio-out"; id: string; x0: number; start0: number; in0: number; out0: number; key: string }
+  | { kind: "cap" | "cap-start" | "cap-end"; id: string; x0: number; start0: number; end0: number; key: string }
   | { kind: "seek" };
 
 const KIND_LABEL: Record<Layer["type"], string> = { text: "Chữ", image: "Ảnh", shape: "Hình", vector: "Sticker" };
@@ -22,10 +24,13 @@ export function Timeline({
   time,
   playing,
   selectedClip,
+  selectedAudio,
   selectedLayers,
   onSeek,
   onPlayPause,
   onSelectClip,
+  onSelectAudio,
+  onSelectCaption,
   onSelectLayer,
   onAddVideo,
   onSplit,
@@ -39,10 +44,13 @@ export function Timeline({
   time: number;
   playing: boolean;
   selectedClip: string | null;
+  selectedAudio: string | null;
   selectedLayers: string[];
   onSeek: (t: number) => void;
   onPlayPause: () => void;
   onSelectClip: (id: string | null) => void;
+  onSelectAudio: (id: string) => void;
+  onSelectCaption: (id: string) => void;
   onSelectLayer: (id: string) => void;
   onAddVideo: () => void;
   onSplit: () => void;
@@ -108,6 +116,38 @@ export function Timeline({
       } else if (drag.kind === "layer-start") s = Math.min(Math.max(0, s + dms), en - MIN_MS);
       else en = Math.max(s + MIN_MS, en + dms);
       runMerging({ op: "update_layer", id: drag.id, patch: { time: { start_ms: s, end_ms: en } } }, drag.key);
+    } else if (drag.kind === "audio") {
+      runMerging({ op: "update_audio", id: drag.id, start_ms: Math.max(0, drag.start0 + dms) }, drag.key);
+    } else if (drag.kind === "audio-in") {
+      // Trimming the start keeps the rest of the song where it was.
+      const d = Math.min(Math.max(-Math.min(drag.in0, drag.start0), dms), drag.out0 - drag.in0 - MIN_MS);
+      runMerging({ op: "update_audio", id: drag.id, in_ms: drag.in0 + d, start_ms: drag.start0 + d }, drag.key);
+    } else if (drag.kind === "audio-out") {
+      const a = (doc.audio ?? []).find((x) => x.id === drag.id);
+      const max = media[a?.asset ?? ""]?.duration_ms ?? drag.out0;
+      const out_ms = Math.max(Math.min(max, drag.out0 + dms), drag.in0 + MIN_MS);
+      const fades = (a?.fade_in_ms ?? 0) + (a?.fade_out_ms ?? 0);
+      const len = out_ms - drag.in0;
+      // Shorten the fades with the song, so the trim is never refused.
+      const shrink = fades > len ? len / fades : 1;
+      runMerging(
+        {
+          op: "update_audio",
+          id: drag.id,
+          out_ms,
+          ...(shrink < 1 ? { fade_in_ms: Math.floor((a?.fade_in_ms ?? 0) * shrink), fade_out_ms: Math.floor((a?.fade_out_ms ?? 0) * shrink) } : {}),
+        },
+        drag.key,
+      );
+    } else if (drag.kind === "cap" || drag.kind === "cap-start" || drag.kind === "cap-end") {
+      let { start0: s, end0: en } = drag;
+      if (drag.kind === "cap") {
+        const shift = Math.max(-s, dms);
+        s += shift;
+        en += shift;
+      } else if (drag.kind === "cap-start") s = Math.min(Math.max(0, s + dms), en - MIN_MS);
+      else en = Math.max(s + MIN_MS, en + dms);
+      runMerging({ op: "update_caption", id: drag.id, start_ms: s, end_ms: en }, drag.key);
     }
   };
   const onUp = () => {
@@ -232,6 +272,68 @@ export function Timeline({
               ),
             )}
           </div>
+          {(doc.audio ?? []).length > 0 && (
+            <div className="tl-row music" onPointerDown={begin({ kind: "seek" })}>
+              {(doc.audio ?? []).map((a) => {
+                const m = media[a.asset];
+                const len = a.out_ms - a.in_ms;
+                const grab = (kind: "audio" | "audio-in" | "audio-out") => (e: React.PointerEvent) => {
+                  onSelectAudio(a.id);
+                  begin({ kind, id: a.id, x0: e.clientX, start0: a.start_ms, in0: a.in_ms, out0: a.out_ms, key: `music:${a.id}:${Date.now()}` })(e);
+                };
+                // The part of the song's loudness outline that is used.
+                const peaks = m?.peaks ?? [];
+                const from = m ? Math.floor((a.in_ms / m.duration_ms) * peaks.length) : 0;
+                const to = m ? Math.ceil((a.out_ms / m.duration_ms) * peaks.length) : 0;
+                const shown = peaks.slice(from, to);
+                const bars = Math.max(1, Math.min(shown.length, Math.floor(px(len) / 3)));
+                return (
+                  <div
+                    key={a.id}
+                    className={`tl-music ${selectedAudio === a.id ? "active" : ""}`}
+                    style={{ left: px(a.start_ms), width: Math.max(6, px(len)) }}
+                    title={m?.name}
+                    onPointerDown={grab("audio")}
+                  >
+                    <span className="tl-wave">
+                      {Array.from({ length: bars }, (_, i) => {
+                        const p = shown[Math.floor((i / bars) * shown.length)] ?? 0;
+                        return <i key={i} style={{ height: `${Math.max(8, p * 100)}%` }} />;
+                      })}
+                    </span>
+                    <span className="tl-layer-label">
+                      <AudioLines size={11} /> {m?.name ?? "Thiếu tệp nhạc"}
+                    </span>
+                    <span className="tl-edge left" onPointerDown={grab("audio-in")} />
+                    <span className="tl-edge right" onPointerDown={grab("audio-out")} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {(doc.captions ?? []).length > 0 && (
+            <div className="tl-row captions" onPointerDown={begin({ kind: "seek" })}>
+              {(doc.captions ?? []).map((c) => {
+                const grab = (kind: "cap" | "cap-start" | "cap-end") => (e: React.PointerEvent) => {
+                  onSelectCaption(c.id);
+                  begin({ kind, id: c.id, x0: e.clientX, start0: c.start_ms, end0: c.end_ms, key: `cap:${c.id}:${Date.now()}` })(e);
+                };
+                return (
+                  <div
+                    key={c.id}
+                    className={`tl-caption ${time >= c.start_ms && time < c.end_ms ? "active" : ""}`}
+                    style={{ left: px(c.start_ms), width: Math.max(6, px(c.end_ms - c.start_ms)) }}
+                    title={c.text}
+                    onPointerDown={grab("cap")}
+                  >
+                    <span className="tl-layer-label">{c.text.replace(/\n/g, " ")}</span>
+                    <span className="tl-edge left" onPointerDown={grab("cap-start")} />
+                    <span className="tl-edge right" onPointerDown={grab("cap-end")} />
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {layers.map((l) => {
             const s = l.time?.start_ms ?? 0;
             const en = l.time?.end_ms ?? Math.max(total, 1000);

@@ -3,7 +3,9 @@
 
 use crate::color::Color;
 use crate::model::{Content, Document, Frame, Layer, Shadow};
-use crate::timeline::{Anim, Clip, TimeRange, Transition, MIN_CLIP_MS};
+use crate::timeline::{
+    Anim, AudioItem, Caption, CaptionStyle, Clip, ClipFit, TimeRange, Transition, MIN_CLIP_MS,
+};
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
 
@@ -61,6 +63,51 @@ pub enum Command {
             skip_serializing_if = "Option::is_none"
         )]
         transition: Option<Option<Transition>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fit: Option<ClipFit>,
+    },
+    /// Puts a sound on the sound track. Without `index` it goes last.
+    AddAudio {
+        item: AudioItem,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<usize>,
+    },
+    RemoveAudio {
+        id: String,
+    },
+    /// Moves, trims, sets the volume or fades of a sound. Missing fields stay as they are.
+    UpdateAudio {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        out_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volume: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fade_in_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fade_out_ms: Option<u64>,
+    },
+    /// Replaces all subtitles at once (an imported .srt file, or recognised speech).
+    SetCaptions {
+        captions: Vec<Caption>,
+    },
+    /// Changes one subtitle line. Missing fields stay as they are.
+    UpdateCaption {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// Sets how subtitles look; `null` goes back to the default style.
+    SetCaptionStyle {
+        style: Option<CaptionStyle>,
     },
     /// Moves a clip to a new place on the main track (0 = first).
     MoveClip {
@@ -169,6 +216,12 @@ impl Command {
             Command::UpdateClip { .. } => "Cắt đoạn video".to_string(),
             Command::MoveClip { .. } => "Đổi thứ tự đoạn video".to_string(),
             Command::SplitClip { .. } => "Tách đoạn video".to_string(),
+            Command::AddAudio { .. } => "Thêm nhạc".to_string(),
+            Command::RemoveAudio { .. } => "Xóa nhạc".to_string(),
+            Command::UpdateAudio { .. } => "Sửa nhạc".to_string(),
+            Command::SetCaptions { .. } => "Đặt phụ đề".to_string(),
+            Command::UpdateCaption { .. } => "Sửa phụ đề".to_string(),
+            Command::SetCaptionStyle { .. } => "Kiểu phụ đề".to_string(),
             Command::SetDuration { .. } => "Đổi thời lượng".to_string(),
             Command::Batch { label, commands } => label
                 .clone()
@@ -183,7 +236,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
     match cmd {
         Command::AddLayer { layer, index } => {
             layer.validate()?;
-            if doc.layer(&layer.id).is_some() {
+            if doc.id_in_use(&layer.id) {
                 return Err(CoreError::DuplicateLayerId(layer.id.clone()));
             }
             let at = index.unwrap_or(doc.layers.len());
@@ -253,7 +306,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
         }
         Command::AddClip { clip, index } => {
             clip.validate()?;
-            if doc.clip(&clip.id).is_some() || doc.layer(&clip.id).is_some() {
+            if doc.id_in_use(&clip.id) {
                 return Err(CoreError::Invalid(format!(
                     "id {:?} is used twice",
                     clip.id
@@ -282,6 +335,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             out_ms,
             volume,
             transition,
+            fit,
         } => {
             let at = find_clip(doc, id)?;
             let before = doc.clips[at].clone();
@@ -298,6 +352,9 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
             if let Some(v) = transition {
                 after.transition = *v;
             }
+            if let Some(v) = fit {
+                after.fit = *v;
+            }
             after.validate()?;
             doc.clips[at] = after;
             Ok(Command::UpdateClip {
@@ -306,6 +363,7 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                 out_ms: out_ms.map(|_| before.out_ms),
                 volume: volume.map(|_| before.volume),
                 transition: transition.map(|_| before.transition),
+                fit: fit.map(|_| before.fit),
             })
         }
         Command::MoveClip { id, index } => {
@@ -360,9 +418,131 @@ pub fn apply(doc: &mut Document, cmd: &Command) -> Result<Command, CoreError> {
                         out_ms: Some(clip.out_ms),
                         volume: None,
                         transition: None,
+                        fit: None,
                     },
                 ],
             })
+        }
+        Command::AddAudio { item, index } => {
+            item.validate()?;
+            if doc.id_in_use(&item.id) {
+                return Err(CoreError::Invalid(format!(
+                    "id {:?} is used twice",
+                    item.id
+                )));
+            }
+            let at = index.unwrap_or(doc.audio.len());
+            if at > doc.audio.len() {
+                return Err(CoreError::IndexOutOfRange(at));
+            }
+            doc.audio.insert(at, item.clone());
+            Ok(Command::RemoveAudio {
+                id: item.id.clone(),
+            })
+        }
+        Command::RemoveAudio { id } => {
+            let at = doc
+                .audio
+                .iter()
+                .position(|a| &a.id == id)
+                .ok_or_else(|| CoreError::Invalid(format!("no sound {id:?}")))?;
+            let item = doc.audio.remove(at);
+            Ok(Command::AddAudio {
+                item,
+                index: Some(at),
+            })
+        }
+        Command::UpdateAudio {
+            id,
+            start_ms,
+            in_ms,
+            out_ms,
+            volume,
+            fade_in_ms,
+            fade_out_ms,
+        } => {
+            let at = doc
+                .audio
+                .iter()
+                .position(|a| &a.id == id)
+                .ok_or_else(|| CoreError::Invalid(format!("no sound {id:?}")))?;
+            let before = doc.audio[at].clone();
+            let mut after = before.clone();
+            if let Some(v) = start_ms {
+                after.start_ms = *v;
+            }
+            if let Some(v) = in_ms {
+                after.in_ms = *v;
+            }
+            if let Some(v) = out_ms {
+                after.out_ms = *v;
+            }
+            if let Some(v) = volume {
+                after.volume = *v;
+            }
+            if let Some(v) = fade_in_ms {
+                after.fade_in_ms = *v;
+            }
+            if let Some(v) = fade_out_ms {
+                after.fade_out_ms = *v;
+            }
+            after.validate()?;
+            doc.audio[at] = after;
+            Ok(Command::UpdateAudio {
+                id: id.clone(),
+                start_ms: start_ms.map(|_| before.start_ms),
+                in_ms: in_ms.map(|_| before.in_ms),
+                out_ms: out_ms.map(|_| before.out_ms),
+                volume: volume.map(|_| before.volume),
+                fade_in_ms: fade_in_ms.map(|_| before.fade_in_ms),
+                fade_out_ms: fade_out_ms.map(|_| before.fade_out_ms),
+            })
+        }
+        Command::SetCaptions { captions } => {
+            let mut next = doc.clone();
+            next.captions = captions.clone();
+            next.captions.sort_by_key(|c| c.start_ms);
+            next.validate()?;
+            let before = std::mem::replace(&mut doc.captions, next.captions);
+            Ok(Command::SetCaptions { captions: before })
+        }
+        Command::UpdateCaption {
+            id,
+            start_ms,
+            end_ms,
+            text,
+        } => {
+            let at = doc
+                .captions
+                .iter()
+                .position(|c| &c.id == id)
+                .ok_or_else(|| CoreError::Invalid(format!("no caption {id:?}")))?;
+            let before = doc.captions[at].clone();
+            let mut after = before.clone();
+            if let Some(v) = start_ms {
+                after.start_ms = *v;
+            }
+            if let Some(v) = end_ms {
+                after.end_ms = *v;
+            }
+            if let Some(v) = text {
+                after.text = v.clone();
+            }
+            after.validate()?;
+            doc.captions[at] = after;
+            Ok(Command::UpdateCaption {
+                id: id.clone(),
+                start_ms: start_ms.map(|_| before.start_ms),
+                end_ms: end_ms.map(|_| before.end_ms),
+                text: text.as_ref().map(|_| before.text.clone()),
+            })
+        }
+        Command::SetCaptionStyle { style } => {
+            if let Some(s) = style {
+                s.validate()?;
+            }
+            let before = std::mem::replace(&mut doc.caption_style, style.clone());
+            Ok(Command::SetCaptionStyle { style: before })
         }
         Command::SetDuration { duration_ms } => {
             let before = doc.duration_ms;

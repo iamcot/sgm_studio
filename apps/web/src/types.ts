@@ -27,7 +27,36 @@ export type TimeRange = { start_ms: number; end_ms: number };
 /** A piece of a source video on the main track. */
 export type TransitionKind = "fade" | "dip" | "slide" | "wipe" | "zoom";
 export type Transition = { kind: TransitionKind; duration_ms: number };
-export type Clip = { id: string; asset: string; in_ms: number; out_ms: number; volume?: number; transition?: Transition };
+export type ClipFit = "contain" | "cover";
+export type Clip = {
+  id: string;
+  asset: string;
+  in_ms: number;
+  out_ms: number;
+  volume?: number;
+  transition?: Transition;
+  fit?: ClipFit;
+};
+export type AudioItem = {
+  id: string;
+  asset: string;
+  start_ms: number;
+  in_ms: number;
+  out_ms: number;
+  volume?: number;
+  fade_in_ms?: number;
+  fade_out_ms?: number;
+};
+export type Caption = { id: string; start_ms: number; end_ms: number; text: string };
+export type CaptionStyle = {
+  font?: string;
+  size: number;
+  color: string;
+  stroke?: { color: string; width: number };
+  background?: string;
+  position: number;
+  bold?: boolean;
+};
 export type AnimKind = "fade" | "rise" | "slide" | "pop" | "zoom" | "type";
 export type Anim = { kind: AnimKind; duration_ms: number };
 
@@ -104,6 +133,9 @@ export type SgmDocument = {
   duration_ms?: number;
   /** The main video track, played in order. */
   clips?: Clip[];
+  audio?: AudioItem[];
+  captions?: Caption[];
+  caption_style?: CaptionStyle;
   layers: Layer[];
 };
 
@@ -134,7 +166,30 @@ export type Command =
   | { op: "set_canvas"; width?: number; height?: number; background?: string }
   | { op: "add_clip"; clip: Clip; index?: number }
   | { op: "remove_clip"; id: string }
-  | { op: "update_clip"; id: string; in_ms?: number; out_ms?: number; volume?: number; transition?: Transition | null }
+  | {
+      op: "update_clip";
+      id: string;
+      in_ms?: number;
+      out_ms?: number;
+      volume?: number;
+      transition?: Transition | null;
+      fit?: ClipFit;
+    }
+  | { op: "add_audio"; item: AudioItem; index?: number }
+  | { op: "remove_audio"; id: string }
+  | {
+      op: "update_audio";
+      id: string;
+      start_ms?: number;
+      in_ms?: number;
+      out_ms?: number;
+      volume?: number;
+      fade_in_ms?: number;
+      fade_out_ms?: number;
+    }
+  | { op: "set_captions"; captions: Caption[] }
+  | { op: "update_caption"; id: string; start_ms?: number; end_ms?: number; text?: string }
+  | { op: "set_caption_style"; style: CaptionStyle | null }
   | { op: "move_clip"; id: string; index: number }
   | { op: "split_clip"; id: string; at_ms: number; new_id: string }
   | { op: "set_duration"; duration_ms: number }

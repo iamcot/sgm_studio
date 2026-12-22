@@ -10,7 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 /// Shows the native Save dialog and writes the request body to the chosen file.
 ///
 /// The body is the raw file bytes. Headers: `x-file-name` (suggested name) and
-/// `x-file-kind` (`png`, `jpg`, `pdf`, `zip`, `sgm` or `mp4`, picks the filter). Returns the path, or `None` when the
+/// `x-file-kind` (`png`, `jpg`, `pdf`, `zip`, `sgm`, `mp4` or `srt`, picks the filter). Returns the path, or `None` when the
 /// user cancels. Async so the blocking dialog runs off the main thread.
 #[tauri::command]
 async fn save_file(app: tauri::AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
@@ -33,6 +33,7 @@ async fn save_file(app: tauri::AppHandle, request: Request<'_>) -> Result<Option
         Some("pdf") => ("Tài liệu PDF", "pdf"),
         Some("zip") => ("Tệp nén ZIP", "zip"),
         Some("mp4") => ("Video MP4", "mp4"),
+        Some("srt") => ("Phụ đề SRT", "srt"),
         _ => ("Ảnh PNG", "png"),
     };
     let Some(path) = app

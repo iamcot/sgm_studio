@@ -115,7 +115,23 @@ impl Studio {
             }
             key.push('|');
         }
+        if let Some(c) = doc.caption_at(t) {
+            key.push_str("cap:");
+            key.push_str(&c.id);
+        }
         key
+    }
+
+    /// Captions read from `.srt` text, as JSON for a `set_captions` command.
+    #[wasm_bindgen(js_name = captionsFromSrt)]
+    pub fn captions_from_srt(text: &str) -> String {
+        serde_json::to_string(&sgm_core::srt::parse(text)).expect("captions serialise")
+    }
+
+    /// The document's subtitles as `.srt` text.
+    #[wasm_bindgen(js_name = captionsSrt)]
+    pub fn captions_srt(&self) -> String {
+        sgm_core::srt::write(&self.editor.document().captions)
     }
 
     /// The transition playing at `t_ms` as JSON `{index, kind, start_ms, end_ms}`, or nothing.

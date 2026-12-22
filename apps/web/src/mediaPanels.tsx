@@ -1,0 +1,284 @@
+// Panels for Video mode's sound and subtitles: the music drawer, the selected music piece, and
+// the subtitle list with its style. Every change is a core command, so it can be undone.
+import { useState } from "react";
+import { Download, Plus, Trash, Upload, Volume2, VolumeX } from "lucide-react";
+import { FONTS } from "./brand";
+import { ColorField, Slider } from "./panels";
+import type { AudioItem, Caption, CaptionStyle, Command, SgmDocument } from "./types";
+import { formatTime, timelineMs, type VideoMedia } from "./video";
+
+/** The default subtitle look; the same values as `CaptionStyle::default` in sgm-core. */
+export const DEFAULT_CAPTION_STYLE: CaptionStyle = {
+  size: 0.055,
+  color: "#FFFFFF",
+  stroke: { color: "#000000", width: 6 },
+  position: 0.78,
+  bold: true,
+};
+
+/** Drawer: add music, and turn the clips' own sound off or on. */
+export function MusicDrawer({
+  doc,
+  media,
+  busy,
+  onAdd,
+  onReuse,
+  onMuteClips,
+}: {
+  doc: SgmDocument;
+  media: Record<string, VideoMedia>;
+  busy: boolean;
+  onAdd: () => void;
+  onReuse: (m: VideoMedia) => void;
+  onMuteClips: (mute: boolean) => void;
+}) {
+  const songs = Object.values(media).filter((m) => m.kind === "audio");
+  const clips = doc.clips ?? [];
+  const allMuted = clips.length > 0 && clips.every((c) => (c.volume ?? 1) === 0);
+  return (
+    <>
+      <h3>Nhạc nền</h3>
+      <button className="primary wide" onClick={onAdd} disabled={busy}>
+        <Plus size={16} /> Thêm nhạc
+      </button>
+      <p className="hint">
+        Nhạc đặt từ vạch xem, nằm trên dòng nhạc dưới các đoạn video. Kéo để dời, kéo hai mép để cắt. Bấm vào nhạc trên dòng
+        thời gian để chỉnh âm lượng, to dần, nhỏ dần.
+      </p>
+      {songs.length > 0 && (
+        <div className="song-list">
+          {songs.map((m) => (
+            <button key={m.id} className="song" title="Thêm lần nữa tại vạch xem" onClick={() => onReuse(m)}>
+              <span className="song-name">{m.name}</span>
+              <small>{formatTime(m.duration_ms)}</small>
+            </button>
+          ))}
+        </div>
+      )}
+      {clips.length > 0 && (
+        <button className="wide" onClick={() => onMuteClips(!allMuted)}>
+          {allMuted ? <Volume2 size={14} /> : <VolumeX size={14} />}{" "}
+          {allMuted ? "Bật lại tiếng gốc của video" : "Tắt tiếng gốc của mọi đoạn video"}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** Right panel for the selected piece of music. */
+export function MusicPanel({
+  item,
+  media,
+  onChange,
+  onEnd,
+  onRemove,
+}: {
+  item: AudioItem;
+  media: Record<string, VideoMedia>;
+  onChange: (patch: Partial<AudioItem>, key: string) => void;
+  onEnd: () => void;
+  onRemove: () => void;
+}) {
+  const len = item.out_ms - item.in_ms;
+  const maxFade = (other: number) => Math.max(0, Math.min(5000, len - other));
+  return (
+    <>
+      <h3>Nhạc</h3>
+      <p className="hint">
+        {media[item.asset]?.name ?? "Thiếu tệp nhạc, hãy thêm lại"}. Chạy từ {formatTime(item.start_ms)} đến{" "}
+        {formatTime(item.start_ms + len)}.
+      </p>
+      <Slider
+        label="Âm lượng"
+        value={Math.round((item.volume ?? 1) * 100)}
+        min={0}
+        max={200}
+        unit="%"
+        onChange={(v) => onChange({ volume: v / 100 }, `music-volume:${item.id}`)}
+        onEnd={onEnd}
+      />
+      <Slider
+        label="To dần lúc đầu"
+        value={item.fade_in_ms ?? 0}
+        min={0}
+        max={maxFade(item.fade_out_ms ?? 0)}
+        unit=" ms"
+        onChange={(v) => onChange({ fade_in_ms: v }, `music-fade-in:${item.id}`)}
+        onEnd={onEnd}
+      />
+      <Slider
+        label="Nhỏ dần lúc cuối"
+        value={item.fade_out_ms ?? 0}
+        min={0}
+        max={maxFade(item.fade_in_ms ?? 0)}
+        unit=" ms"
+        onChange={(v) => onChange({ fade_out_ms: v }, `music-fade-out:${item.id}`)}
+        onEnd={onEnd}
+      />
+      <button className="danger" onClick={onRemove}>
+        <Trash size={14} /> Xóa nhạc
+      </button>
+    </>
+  );
+}
+
+/** Drawer: the subtitle lines and how they look. */
+export function CaptionsDrawer({
+  doc,
+  time,
+  newId,
+  run,
+  runMerging,
+  endMerge,
+  onSeek,
+  onImport,
+  onExport,
+  onNotice,
+}: {
+  doc: SgmDocument;
+  time: number;
+  newId: () => string;
+  run: (c: Command) => unknown;
+  runMerging: (c: Command, key: string) => unknown;
+  endMerge: () => void;
+  onSeek: (t: number) => void;
+  onImport: () => void;
+  onExport: () => void;
+  onNotice: (s: string) => void;
+}) {
+  const caps = doc.captions ?? [];
+  const style = doc.caption_style ?? DEFAULT_CAPTION_STYLE;
+  const total = timelineMs(doc);
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const setStyle = (p: Partial<CaptionStyle>, key?: string) => {
+    const next: CaptionStyle = { ...style, ...p };
+    if (key) runMerging({ op: "set_caption_style", style: next }, key);
+    else run({ op: "set_caption_style", style: next });
+  };
+
+  const addHere = () => {
+    const t = Math.round(time);
+    if (caps.some((c) => t >= c.start_ms && t < c.end_ms)) {
+      onNotice("Chỗ này đã có phụ đề. Dời vạch xem tới chỗ trống rồi thêm");
+      return;
+    }
+    const next = caps.find((c) => c.start_ms > t);
+    const end = Math.min(t + 2000, next?.start_ms ?? Infinity, total || t + 2000);
+    if (end - t < 300) {
+      onNotice("Chỗ trống ở đây ngắn quá để thêm một dòng");
+      return;
+    }
+    const cap: Caption = { id: newId(), start_ms: t, end_ms: end, text: "Phụ đề" };
+    run({ op: "set_captions", captions: [...caps, cap] });
+  };
+
+  const commit = (c: Caption) => {
+    const text = edits[c.id];
+    if (text === undefined || text === c.text) return;
+    run({ op: "update_caption", id: c.id, text });
+    setEdits(({ [c.id]: _, ...rest }) => rest);
+  };
+
+  return (
+    <>
+      <h3>Phụ đề</h3>
+      <div className="row">
+        <button className="primary" onClick={addHere}>
+          <Plus size={14} /> Thêm dòng ở vạch xem
+        </button>
+      </div>
+      <div className="row">
+        <button onClick={onImport}>
+          <Upload size={14} /> Nhập file .srt
+        </button>
+        <button onClick={onExport} disabled={!caps.length}>
+          <Download size={14} /> Lưu file .srt
+        </button>
+      </div>
+      {caps.length === 0 ? (
+        <p className="hint">Chưa có phụ đề. Thêm từng dòng tại vạch xem, hoặc nhập một file .srt có sẵn.</p>
+      ) : (
+        <div className="caption-list">
+          {caps.map((c) => {
+            const on = time >= c.start_ms && time < c.end_ms;
+            return (
+              <div key={c.id} className={`caption-row ${on ? "active" : ""}`}>
+                <button className="caption-time" title="Tới dòng này" onClick={() => onSeek(c.start_ms)}>
+                  {formatTime(c.start_ms)} – {formatTime(c.end_ms)}
+                </button>
+                <textarea
+                  rows={2}
+                  value={edits[c.id] ?? c.text}
+                  onChange={(e) => setEdits((m) => ({ ...m, [c.id]: e.target.value }))}
+                  onBlur={() => commit(c)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      (e.target as HTMLTextAreaElement).blur();
+                    }
+                    e.stopPropagation();
+                  }}
+                />
+                <button
+                  className="icon"
+                  title="Xóa dòng này"
+                  onClick={() => run({ op: "set_captions", captions: caps.filter((x) => x.id !== c.id) })}
+                >
+                  <Trash size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <h4 className="subhead">Kiểu phụ đề</h4>
+      <Slider
+        label="Cỡ chữ"
+        value={Math.round(style.size * 1000)}
+        min={20}
+        max={120}
+        unit=""
+        onChange={(v) => setStyle({ size: v / 1000 }, "caption-size")}
+        onEnd={endMerge}
+      />
+      <Slider
+        label="Vị trí (trên xuống dưới)"
+        value={Math.round(style.position * 100)}
+        min={5}
+        max={95}
+        unit="%"
+        onChange={(v) => setStyle({ position: v / 100 }, "caption-position")}
+        onEnd={endMerge}
+      />
+      <label className="field">
+        <span>Phông chữ</span>
+        <select value={style.font || FONTS[0]} onChange={(e) => setStyle({ font: e.target.value === FONTS[0] ? "" : e.target.value })}>
+          {FONTS.map((f) => (
+            <option key={f}>{f}</option>
+          ))}
+        </select>
+      </label>
+      <ColorField label="Màu chữ" value={style.color} onChange={(c) => setStyle({ color: c })} />
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!style.stroke}
+          onChange={(e) => setStyle({ stroke: e.target.checked ? { color: "#000000", width: 6 } : undefined })}
+        />
+        Viền chữ đen
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={!!style.background}
+          onChange={(e) => setStyle({ background: e.target.checked ? "#000000AA" : undefined })}
+        />
+        Nền mờ sau chữ
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={style.bold !== false} onChange={(e) => setStyle({ bold: e.target.checked })} />
+        Chữ đậm
+      </label>
+    </>
+  );
+}

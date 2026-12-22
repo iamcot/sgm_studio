@@ -34,3 +34,8 @@
   animations (`anim_in`/`anim_out`) are drawn by the Rust renderer from `Layer::motion_at`; the app
   redraws the overlay when `overlayKey(t)` changes. Video projects keep the source files under
   `media/` in the `.sgm` zip (`project::save_with_media`).
+- Music lives in `Document.audio` (played by <audio> elements in preview, decoded and mixed in
+  `mixSound` for export); `AudioItem::level_at` and `audioLevel` in `video.ts` must agree.
+  Subtitles are `Document.captions` + `caption_style`, drawn by the Rust renderer at a moment;
+  `.srt` read/write is `sgm_core::srt`. Layer, clip, sound and caption ids share one namespace
+  (`Document::id_in_use`).

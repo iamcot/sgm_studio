@@ -7,8 +7,8 @@
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use sgm_core::{
     path::{parse_path, Segment},
-    Adjust, Color, Content, Crop, Document, FontWeight, Image, ImageFit, ImageMask, Layer, Motion,
-    Shape, ShapeKind, Text, TextAlign, Vector,
+    Adjust, Color, Content, Crop, Document, FontWeight, Frame, Image, ImageFit, ImageMask, Layer,
+    Motion, Shape, ShapeKind, Text, TextAlign, Vector,
 };
 use std::collections::HashMap;
 use tiny_skia::{
@@ -202,6 +202,9 @@ impl Renderer {
             }
             self.draw_layer_moving(&mut canvas, layer, scale, motion);
         }
+        if let Some(cap) = t.and_then(|t| doc.caption_at(t)) {
+            self.draw_caption(&mut canvas, doc, &cap.text, scale);
+        }
         Ok(canvas)
     }
 
@@ -325,6 +328,66 @@ impl Renderer {
             ..PixmapPaint::default()
         };
         canvas.draw_pixmap(0, 0, local.as_ref(), &paint, transform, None);
+    }
+
+    /// Draws one subtitle line in the document's caption style, centred across the frame.
+    fn draw_caption(&mut self, canvas: &mut Pixmap, doc: &Document, words: &str, scale: f32) {
+        if words.trim().is_empty() {
+            return;
+        }
+        let style = doc.caption_style.clone().unwrap_or_default();
+        let (w, h) = (doc.width as f32, doc.height as f32);
+        let font_size = (style.size * w).max(4.0);
+        let text = Text {
+            text: words.to_string(),
+            font_size,
+            color: style.color,
+            stroke: style.stroke.filter(|s| s.width > 0.0),
+            curve: 0.0,
+            letter_spacing: 0.0,
+            font: style.font.clone(),
+            weight: if style.bold {
+                FontWeight::ExtraBold
+            } else {
+                FontWeight::Regular
+            },
+            align: TextAlign::Center,
+            line_height: 1.2,
+        };
+        let max_w = w * 0.86;
+        let (tw, th) = self.measure_text_size(&text, max_w);
+        let y = (style.position * h - th / 2.0).clamp(0.0, (h - th).max(0.0));
+        if let Some(bg) = style.background {
+            let pad = font_size * 0.35;
+            let bw = tw + pad * 2.0;
+            let shape = Layer::new(
+                "caption-box",
+                Frame::new((w - bw) / 2.0, y - pad * 0.6, bw, th + pad * 1.2),
+                Content::Shape(Shape {
+                    shape: ShapeKind::Rect,
+                    fill: bg,
+                    corner_radius: font_size * 0.3,
+                    stroke: None,
+                }),
+            );
+            self.draw_layer_moving(canvas, &shape, scale, Motion::STILL);
+        }
+        let layer = Layer::new(
+            "caption",
+            Frame::new((w - max_w) / 2.0, y, max_w, th),
+            Content::Text(text),
+        );
+        self.draw_layer_moving(canvas, &layer, scale, Motion::STILL);
+    }
+
+    /// Widest line and total height, in canvas pixels, of `t` laid out `width` wide.
+    pub fn measure_text_size(&mut self, t: &Text, width: f32) -> (f32, f32) {
+        let buffer = self.layout_text(t, width, 1.0);
+        let wide = buffer
+            .layout_runs()
+            .map(|run| run.line_w)
+            .fold(0.0, f32::max);
+        (wide, buffer_height(&buffer))
     }
 
     /// Height in canvas pixels that `t` needs when laid out in a box `width` wide.
@@ -1087,6 +1150,34 @@ mod tests {
         assert!(lit(&typing) >= lit(&typing_only));
         // A still design ignores animations.
         assert_eq!(r.render(&doc, 1.0).unwrap(), full);
+    }
+
+    #[test]
+    fn captions_show_in_their_time_and_style() {
+        let mut doc = Document::from_json(
+            r##"{"width":300,"height":200,"background":"#000000","duration_ms":4000,
+              "captions":[{"id":"c1","start_ms":1000,"end_ms":2000,"text":"Xin chào"}],
+              "caption_style":{"size":0.08,"color":"#FFFFFF","position":0.5,"background":"#FF0000"},
+              "layers":[]}"##,
+        )
+        .unwrap();
+        let mut r = Renderer::new();
+        let lit = |p: &Pixmap| p.pixels().iter().filter(|c| c.red() > 128).count();
+        assert_eq!(
+            lit(&r.render_frame(&doc, 1.0, Some(500), false).unwrap()),
+            0
+        );
+        let on = r.render_frame(&doc, 1.0, Some(1500), false).unwrap();
+        // The red box sits around the middle of the frame, the words on it.
+        let mid = on.pixel(150, 100).unwrap();
+        assert!(mid.red() > 128);
+        assert_eq!(on.pixel(5, 5).unwrap().red(), 0);
+        assert!(lit(&on) > 0);
+        // Still designs never show captions.
+        assert_eq!(lit(&r.render(&doc, 1.0).unwrap()), 0);
+        doc.caption_style = None;
+        let plain = r.render_frame(&doc, 1.0, Some(1500), false).unwrap();
+        assert!(lit(&plain) > 0 && lit(&plain) < lit(&on));
     }
 
     #[test]

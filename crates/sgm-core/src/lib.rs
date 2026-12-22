@@ -9,6 +9,7 @@ pub mod editor;
 pub mod model;
 pub mod path;
 pub mod resize;
+pub mod srt;
 pub mod timeline;
 
 pub use color::Color;
@@ -16,8 +17,8 @@ pub use command::{apply, Command, LayerPatch};
 pub use editor::Editor;
 pub use model::*;
 pub use timeline::{
-    Anim, AnimKind, Clip, ClipAt, Motion, TimeRange, Transition, TransitionAt, TransitionKind,
-    MAX_ANIM_MS, MAX_TRANSITION_MS, MIN_CLIP_MS,
+    Anim, AnimKind, AudioItem, Caption, CaptionStyle, Clip, ClipAt, ClipFit, Motion, TimeRange,
+    Transition, TransitionAt, TransitionKind, MAX_ANIM_MS, MAX_TRANSITION_MS, MIN_CLIP_MS,
 };
 
 #[derive(Debug, thiserror::Error)]

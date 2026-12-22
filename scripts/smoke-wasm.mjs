@@ -182,6 +182,21 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   assert.deepEqual([...back.takeOpenedMedia("still")], [1, 2, 3]);
   assert.equal(back.takeOpenedMedia("still"), undefined);
   back.free();
+
+  // Music, subtitles and a clip that fills the frame, all kept in the project.
+  v.apply(JSON.stringify({ op: "add_audio", item: { id: "nhac-1", asset: "song", start_ms: 0, in_ms: 0, out_ms: 5000, fade_out_ms: 1000 } }));
+  const caps = JSON.parse(Studio.captionsFromSrt("1\n00:00:01,000 --> 00:00:02,000\nXin chào\n"));
+  assert.equal(caps[0].text, "Xin chào");
+  v.apply(JSON.stringify({ op: "set_captions", captions: caps }));
+  assert.match(v.captionsSrt(), /00:00:01,000 --> 00:00:02,000\nXin chào/);
+  assert.ok(v.overlayKey(1500).includes("cap:"));
+  v.apply('{"op":"update_clip","id":"clip-1","fit":"cover"}');
+  v.stageMedia("still", "quay.mp4", new Uint8Array([1]));
+  v.stageMedia("song", "bai-hat.mp3", new Uint8Array([7, 7]));
+  const withMusic = Studio.fromProject(v.saveProject());
+  assert.deepEqual(withMusic.openedMediaIds().sort(), ["song", "still"]);
+  assert.equal(withMusic.documentJson(), v.documentJson());
+  withMusic.free();
   v.free();
   console.log("video timeline works");
 }
