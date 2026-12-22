@@ -6,12 +6,15 @@ import {
   FPT_VOICES,
   GOOGLE_VOICES,
   elevenVoices,
+  elevenVoicesViaClaude,
   loadVoiceSettings,
   saveVoiceSettings,
   speak,
+  viaClaude,
   voiceReady,
   type VoiceSettings,
 } from "./voice";
+import { helpersAvailable } from "./helpers";
 
 export function VoiceSettingsBox({
   voice,
@@ -32,9 +35,9 @@ export function VoiceSettingsBox({
   const voiceOk = voiceReady(voice);
 
   const loadVoices = async () => {
-    setVoiceMsg("Đang lấy danh sách giọng…");
+    setVoiceMsg(viaClaude(voice) ? "Claude Code đang hỏi ElevenLabs danh sách giọng, chừng nửa phút…" : "Đang lấy danh sách giọng…");
     try {
-      const list = await elevenVoices(voice.elKey);
+      const list = viaClaude(voice) ? await elevenVoicesViaClaude() : await elevenVoices(voice.elKey);
       setVoices(list);
       if (list.length && !list.some((v) => v.id === voice.elVoice))
         setVoiceField({ elVoice: list[0].id, elVoiceName: list[0].name });
@@ -82,18 +85,36 @@ export function VoiceSettingsBox({
       </div>
       {voice.service === "elevenlabs" && (
         <>
-          <label>
-            Khóa API ElevenLabs
-            <input
-              type="password"
-              autoComplete="off"
-              value={voice.elKey}
-              placeholder="Dán khóa ở trang API keys của ElevenLabs"
-              onChange={(e) => setVoiceField({ elKey: e.target.value })}
-            />
-          </label>
+          {helpersAvailable() && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={voice.elVia === "claude"}
+                onChange={(e) => setVoiceField({ elVia: e.target.checked ? "claude" : "key" })}
+              />
+              Qua Claude Code (không cần khóa API)
+            </label>
+          )}
+          {viaClaude(voice) ? (
+            <p className="hint">
+              Dùng ElevenLabs đã kết nối trong Claude Code trên máy, trừ credit như dùng trong ElevenLabs. Chưa kết nối thì mở Terminal chạy{" "}
+              <code>claude mcp add --transport http elevenlabs https://api.elevenlabs.io/v1/mcp-creative</code> rồi gõ <code>/mcp</code> trong claude để
+              đăng nhập. Mỗi lần tạo giọng mất chừng nửa phút đến vài phút.
+            </p>
+          ) : (
+            <label>
+              Khóa API ElevenLabs
+              <input
+                type="password"
+                autoComplete="off"
+                value={voice.elKey}
+                placeholder="Dán khóa ở trang API keys của ElevenLabs"
+                onChange={(e) => setVoiceField({ elKey: e.target.value })}
+              />
+            </label>
+          )}
           <div className="row">
-            <button onClick={loadVoices} disabled={!voice.elKey.trim()}>
+            <button onClick={loadVoices} disabled={!viaClaude(voice) && !voice.elKey.trim()}>
               Lấy danh sách giọng
             </button>
             <select
@@ -130,17 +151,19 @@ export function VoiceSettingsBox({
               ))}
             </select>
           )}
-          <label className="field">
-            Tốc độ <b>{voice.elSpeed.toFixed(2)}×</b>
-            <input
-              type="range"
-              min={0.7}
-              max={1.2}
-              step={0.05}
-              value={voice.elSpeed}
-              onChange={(e) => setVoiceField({ elSpeed: +e.target.value })}
-            />
-          </label>
+          {!viaClaude(voice) && (
+            <label className="field">
+              Tốc độ <b>{voice.elSpeed.toFixed(2)}×</b>
+              <input
+                type="range"
+                min={0.7}
+                max={1.2}
+                step={0.05}
+                value={voice.elSpeed}
+                onChange={(e) => setVoiceField({ elSpeed: +e.target.value })}
+              />
+            </label>
+          )}
         </>
       )}
       {voice.service === "fpt" && (
@@ -194,8 +217,8 @@ export function VoiceSettingsBox({
       </button>
       {voiceMsg && <p className="hint">{voiceMsg}</p>}
       <p className="hint">
-        Khóa chỉ lưu trên máy này và chỉ gửi tới dịch vụ đó. Dùng giọng cho
-        video bán hàng cần gói trả phí của dịch vụ.
+        {viaClaude(voice) ? "" : "Khóa chỉ lưu trên máy này và chỉ gửi tới dịch vụ đó. "}Dùng giọng cho video bán hàng cần gói trả phí của
+        dịch vụ.
       </p>
     </div>
   );

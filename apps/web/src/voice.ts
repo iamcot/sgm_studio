@@ -1,7 +1,8 @@
 // Read-aloud voices for sales videos. Free voices that run on the device don't allow selling
 // with them, so the voice comes from a service the user has an account with: ElevenLabs
 // (first choice), FPT.AI or Google Cloud. The user pastes their own key; it stays on this
-// computer (localStorage) and goes only to that service.
+// computer (localStorage) and goes only to that service. In the desktop app ElevenLabs can also
+// go through the user's own Claude Code, with ElevenLabs connected there: no key at all.
 import { isDesktop } from "./files";
 
 export type VoiceService = "none" | "elevenlabs" | "fpt" | "google";
@@ -13,6 +14,8 @@ export type VoiceSettings = {
   elVoice: string;
   elVoiceName: string;
   elModel: string;
+  /** "claude": through the user's Claude Code and its ElevenLabs connection (desktop only). */
+  elVia: "key" | "claude";
   /** 0.7 to 1.2. */
   elSpeed: number;
   fptKey: string;
@@ -62,6 +65,7 @@ export const DEFAULT_VOICE: VoiceSettings = {
   elVoice: "",
   elVoiceName: "",
   elModel: "eleven_v4",
+  elVia: "claude",
   elSpeed: 1,
   fptKey: "",
   fptVoice: "linhsan",
@@ -85,8 +89,39 @@ export function saveVoiceSettings(s: VoiceSettings) {
 
 /** Whether a voice can be made with these settings. */
 export const voiceReady = (s: VoiceSettings) =>
-  (s.service === "elevenlabs" && s.elKey.trim().length > 0 && s.elVoice.length > 0) ||
+  (s.service === "elevenlabs" && (viaClaude(s) || s.elKey.trim().length > 0) && s.elVoice.length > 0) ||
   (s.service === "fpt" && s.fptKey.trim().length > 0) || (s.service === "google" && s.googleKey.trim().length > 0);
+
+/** Whether ElevenLabs goes through Claude Code (only the desktop app can run it). */
+export const viaClaude = (s: VoiceSettings) => s.service === "elevenlabs" && s.elVia === "claude" && isDesktop();
+
+/**
+ * Reads several lines aloud with ElevenLabs through Claude Code, in one run: Claude makes each
+ * line with the ElevenLabs tools and the desktop app downloads the sounds.
+ */
+export async function speakViaClaude(lines: string[], s: VoiceSettings): Promise<Blob[]> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const b64 = await invoke<string[]>("eleven_claude_speak", { lines: lines.map((l) => l.trim()), voiceId: s.elVoice, modelId: s.elModel });
+  return b64.map((x) => {
+    const bin = atob(x);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: "audio/mpeg" });
+  });
+}
+
+/** The Vietnamese voices of the user's ElevenLabs account, asked through Claude Code. */
+export async function elevenVoicesViaClaude(): Promise<{ id: string; name: string; note: string }[]> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const answer = await invoke<string>("eleven_claude_voices");
+  const a = answer.indexOf("[");
+  const b = answer.lastIndexOf("]");
+  if (a < 0 || b <= a) throw new Error("Claude Code không trả về danh sách giọng");
+  const list = JSON.parse(answer.slice(a, b + 1)) as { id?: unknown; name?: unknown; note?: unknown }[];
+  return list
+    .filter((v) => typeof v.id === "string" && /^[A-Za-z0-9_-]+$/.test(v.id))
+    .map((v) => ({ id: String(v.id), name: String(v.name ?? v.id), note: String(v.note ?? "") }));
+}
 
 /** Hosts a voice request may go to. The desktop app refuses any other. */
 export const VOICE_HOSTS = ["api.elevenlabs.io", "api.fpt.ai", "texttospeech.googleapis.com"];
@@ -142,6 +177,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function speak(line: string, s: VoiceSettings, send: HttpSender = defaultSender()): Promise<Blob> {
   const t = line.trim();
   if (!t) throw new Error("Câu đọc đang trống");
+  if (viaClaude(s)) return (await speakViaClaude([t], s))[0];
   if (s.service === "elevenlabs") {
     const r = await send({
       url: `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(s.elVoice)}?output_format=mp3_44100_128`,

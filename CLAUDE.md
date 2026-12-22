@@ -104,6 +104,10 @@
   `Clip.float` (`ClipFloat::box_at`: a cut-out over the picture that bobs and moves 1.5x the
   camera). The web player and export mirror these in video.ts `motionAt`; keep them in step.
   Saving keeps float assets (project.rs and App `saveProject`).
+- ElevenLabs through Claude Code (`apps/desktop/src-tauri/src/eleven.rs`): finds the ElevenLabs
+  server in `claude mcp list`, runs claude with no built-in tools and only the speech tools of that
+  server allowed, gets signed links back and downloads them itself, only from ElevenLabs hosts.
+  Web side: voice.ts `viaClaude`, `speakViaClaude`; App `prefetchVoices` batches a video's lines.
 - Brand colours from a logo: `apps/web/src/logoColors.ts` (`colorsFromPixels` is pure, tested by
   scripts/test-logo-colors.mjs); picking a logo fills the 4 colours, the user can still edit them.
 - Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's

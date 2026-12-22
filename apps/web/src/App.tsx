@@ -33,7 +33,7 @@ import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
 import { estimateMs, framePhoto, productStyle, productVideoCommands } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
-import { speak } from "./voice";
+import { speak, speakViaClaude, viaClaude } from "./voice";
 import { onChatGPTImage } from "./helpers";
 import { ChatGPTImagePanel } from "./chatgptPanel";
 import { VoiceOverPanel } from "./voicePanel";
@@ -1209,6 +1209,7 @@ export default function App() {
         floats.push(float);
       }
       // 2. The voice, one line at a time, so each line's length is known.
+      if (r.voice) await prefetchVoices(r.lines.map((l) => l.text), r.voice);
       const voices: string[] = [];
       const lens: number[] = [];
       for (let i = 0; i < r.lines.length; i++) {
@@ -1501,6 +1502,35 @@ export default function App() {
     return m;
   };
 
+  /**
+   * Makes the voices for several lines ahead, in one go, when ElevenLabs goes through Claude
+   * Code: one run for all the lines is much quicker than one per line. Lines already made are
+   * skipped; `voiceFor` then finds them all made.
+   */
+  const prefetchVoices = async (texts: string[], v: VoiceSettings) => {
+    if (!viaClaude(v)) return;
+    const { elKey: _a, fptKey: _b, googleKey: _c, elVoiceName: _d, ...how } = v;
+    const keyOf = (t: string) => JSON.stringify([how, t.trim()]);
+    const todo = [...new Set(texts.map((t) => t.trim()).filter(Boolean))].filter((t) => {
+      const had = productCache.current.voice.get(keyOf(t));
+      return !(had && mediaRef.current[had]);
+    });
+    for (let start = 0; start < todo.length; start += 20) {
+      const part = todo.slice(start, start + 20);
+      setBusy(`Claude Code đang tạo ${todo.length} câu giọng đọc bằng ElevenLabs, chừng vài phút…`);
+      const blobs = await speakViaClaude(part, v);
+      for (let i = 0; i < part.length; i++) {
+        let k = 1;
+        while (mediaRef.current[`voice-${k}`]) k++;
+        const m = await loadAudio(new File([blobs[i]], `giong-doc-${start + i + 1}.mp3`, { type: "audio/mpeg" }), `voice-${k}`);
+        mediaRef.current = { ...mediaRef.current, [m.id]: m };
+        productCache.current.voice.set(keyOf(part[i]), m.id);
+        void keepInLibrary(LIB_FOLDERS.voice, `${slug(part[i])}.mp3`, blobs[i]);
+      }
+      setMedia(mediaRef.current);
+    }
+  };
+
   /** Reads a line aloud and puts it on the sound row at the playhead. */
   const speakAt = async (text: string, v: VoiceSettings) => {
     if (!doc || busy) return;
@@ -1526,6 +1556,10 @@ export default function App() {
     const caps = (doc.captions ?? []).filter((c) => c.text.trim());
     if (!caps.length) return;
     try {
+      await prefetchVoices(
+        caps.map((c) => c.text.replace(/\n/g, " ")),
+        v,
+      );
       const ids = freeAudioIds(caps.length);
       const commands: Command[] = [];
       for (let i = 0; i < caps.length; i++) {

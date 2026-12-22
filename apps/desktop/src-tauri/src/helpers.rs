@@ -47,7 +47,11 @@ pub fn parse_claude_reply(stdout: &str) -> Result<String, String> {
 }
 
 /// Runs a command with `input` on stdin, killing it after the timeout.
-fn run_with_input(mut cmd: Command, input: &str) -> Result<(bool, String, String), String> {
+pub(crate) fn run_with_input(
+    mut cmd: Command,
+    input: &str,
+    timeout: Duration,
+) -> Result<(bool, String, String), String> {
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -81,9 +85,12 @@ fn run_with_input(mut cmd: Command, input: &str) -> Result<(bool, String, String
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break s;
         }
-        if started.elapsed() > CLAUDE_TIMEOUT {
+        if started.elapsed() > timeout {
             let _ = child.kill();
-            return Err("Claude Code chưa trả lời sau 4 phút".into());
+            return Err(format!(
+                "Claude Code chưa trả lời sau {} phút",
+                timeout.as_secs() / 60
+            ));
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -94,21 +101,27 @@ fn run_with_input(mut cmd: Command, input: &str) -> Result<(bool, String, String
     ))
 }
 
-/// The `claude` command, with the options that keep it to a text answer. `tools` is the one
-/// tool it may use ("" for none; "Read" to look at the photos in its folder).
-fn claude_command(model: &str, dir: &Path, tools: &str, minimal: bool) -> Command {
+/// The `claude` command, with the options that keep it to a text answer. `tools` is the
+/// built-in tools it has ("" for none; "Read" to look at the photos in its folder) and
+/// `allowed` the tools it may use without asking (built-in or MCP).
+fn claude_command(model: &str, dir: &Path, tools: &str, allowed: &str, minimal: bool) -> Command {
     let mut args: Vec<&str> = vec!["-p", "--output-format", "json", "--model", model];
     if !minimal {
         args.extend(["--tools", tools, "--no-session-persistence"]);
     }
-    if !tools.is_empty() {
-        args.extend(["--allowedTools", tools]);
+    if !allowed.is_empty() {
+        args.extend(["--allowedTools", allowed]);
     }
+    claude_cli(&args, dir)
+}
+
+/// `claude` with `args`, started the way the user's own terminal would start it.
+pub(crate) fn claude_cli(args: &[&str], dir: &Path) -> Command {
     #[cfg(windows)]
     let mut cmd = {
         // npm puts claude.cmd on the PATH, which only cmd can run.
         let mut c = Command::new("cmd");
-        c.arg("/C").arg("claude").args(&args);
+        c.arg("/C").arg("claude").args(args);
         c
     };
     #[cfg(not(windows))]
@@ -131,12 +144,32 @@ fn claude_command(model: &str, dir: &Path, tools: &str, minimal: bool) -> Comman
 
 /// Runs claude in `dir`, trying again with the basic options on an older version.
 fn ask_in(dir: &Path, model: &str, tools: &str, prompt: &str) -> Result<String, String> {
-    let (ok, out, err) = run_with_input(claude_command(model, dir, tools, false), prompt)?;
+    ask_with(dir, model, tools, tools, prompt, CLAUDE_TIMEOUT)
+}
+
+/// Like `ask_in`, with the tools it may use without asking and how long it may take.
+pub(crate) fn ask_with(
+    dir: &Path,
+    model: &str,
+    tools: &str,
+    allowed: &str,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    let (ok, out, err) = run_with_input(
+        claude_command(model, dir, tools, allowed, false),
+        prompt,
+        timeout,
+    )?;
     if ok {
         return parse_claude_reply(&out);
     }
     if err.contains("unknown option") || err.contains("Unknown option") {
-        let (ok, out, err) = run_with_input(claude_command(model, dir, tools, true), prompt)?;
+        let (ok, out, err) = run_with_input(
+            claude_command(model, dir, tools, allowed, true),
+            prompt,
+            timeout,
+        )?;
         if ok {
             return parse_claude_reply(&out);
         }
@@ -145,7 +178,7 @@ fn ask_in(dir: &Path, model: &str, tools: &str, prompt: &str) -> Result<String, 
     Err(explain_claude_error(&out, &err))
 }
 
-fn check_model(model: &str) -> Result<(), String> {
+pub(crate) fn check_model(model: &str) -> Result<(), String> {
     if model
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
@@ -448,7 +481,7 @@ mod tests {
         cmd.arg("-c")
             .arg("exec claude -p")
             .env("PATH", format!("{}:/usr/bin:/bin", dir.display()));
-        let (ok, out, _) = run_with_input(cmd, "chao ban\n").unwrap();
+        let (ok, out, _) = run_with_input(cmd, "chao ban\n", Duration::from_secs(30)).unwrap();
         assert!(ok);
         assert_eq!(parse_claude_reply(&out).unwrap(), "chao ban");
         std::fs::remove_file(&bin).unwrap();

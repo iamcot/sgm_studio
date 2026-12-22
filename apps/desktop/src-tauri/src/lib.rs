@@ -4,6 +4,7 @@
 //! A webview can't save a download to disk the way a browser does, so saving goes through
 //! the native Save dialog here. Later: video encoding with ffmpeg and on-device AI models.
 
+mod eleven;
 mod helpers;
 mod library;
 
@@ -154,6 +155,8 @@ pub fn run() {
             voice_request,
             helpers::claude_ask,
             helpers::claude_ask_images,
+            eleven::eleven_claude_voices,
+            eleven::eleven_claude_speak,
             helpers::open_chatgpt,
             helpers::read_chatgpt_file,
             library::library_root,

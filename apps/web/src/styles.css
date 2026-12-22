@@ -591,6 +591,8 @@ kbd {
 .pv-lines { display: grid; gap: 7px; }
 .pv-lines small { font-size: 11px; }
 .pv-voice { display: grid; gap: 8px; }
+.pv-voice label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 13px; }
+.pv-voice label.check input { width: auto; }
 .pv-voice .row { display: flex; gap: 6px; flex-wrap: wrap; }
 .pv-dialog .check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; margin: 8px 0; }
 button.small { font-size: 11.5px; padding: 3px 8px; }
