@@ -365,19 +365,46 @@ export function planScenes(
   return out;
 }
 
-/** Splits a line into subtitle pieces of at most `max` words, each timed by its share of words. */
-export function subtitlePieces(line: string, start: number, end: number, max = 6): { text: string; start: number; end: number }[] {
-  const w = words(line);
-  if (!w.length) return [];
-  const n = Math.ceil(w.length / max);
-  const size = Math.ceil(w.length / n);
+/** Small joining words a subtitle can break before without cutting a phrase in two. */
+const BREAK_BEFORE = new Set(["và", "với", "cho", "của", "để", "là", "thì", "mà", "nên", "khi", "từ", "trong", "rồi", "cùng", "có", "không", "nhưng", "hay", "lại", "ngay", "bằng", "như"]);
+
+/**
+ * Splits a line into subtitle pieces at its commas and full stops, so a phrase stays whole. A
+ * piece longer than `max` words is cut once more, before a small joining word near its middle
+ * ("và", "cho", "là"…), never between the two syllables of a word like "búp bê". Each piece is
+ * timed by its share of words.
+ */
+export function subtitlePieces(line: string, start: number, end: number, max = 9): { text: string; start: number; end: number }[] {
+  const total = words(line).length;
+  if (!total) return [];
+  const clauses = line
+    .split(/(?<=[,.;:!?…])\s+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
   const pieces: string[] = [];
-  for (let i = 0; i < w.length; i += size) pieces.push(w.slice(i, i + size).join(" "));
-  const per = (end - start) / w.length;
+  for (const c of clauses) {
+    const w = words(c);
+    if (w.length <= max) {
+      pieces.push(c);
+      continue;
+    }
+    // The joining word nearest the middle, else the middle itself.
+    const mid = w.length / 2;
+    let cut = Math.round(mid);
+    let best = Infinity;
+    for (let i = 2; i <= w.length - 2; i++) {
+      if (BREAK_BEFORE.has(w[i].toLocaleLowerCase("vi-VN")) && Math.abs(i - mid) < best) {
+        best = Math.abs(i - mid);
+        cut = i;
+      }
+    }
+    pieces.push(w.slice(0, cut).join(" "), w.slice(cut).join(" "));
+  }
+  const per = (end - start) / total;
   let at = start;
   return pieces.map((p) => {
     const len = words(p).length * per;
-    const piece = { text: p, start: Math.round(at), end: Math.round(at + len) };
+    const piece = { text: p.replace(/[,;:]$/, ""), start: Math.round(at), end: Math.round(at + len) };
     at += len;
     return piece;
   });
@@ -531,22 +558,22 @@ function blurredBack(g: CanvasRenderingContext2D, photo: ImageBitmap, dim = 0.7)
 }
 
 /** Darker at the top and bottom, so white outlined text reads over any picture. */
-function shade(g: CanvasRenderingContext2D) {
+function shade(g: CanvasRenderingContext2D, strength = 0.45) {
   const top = g.createLinearGradient(0, 0, 0, 640);
-  top.addColorStop(0, "rgba(0,0,0,0.45)");
+  top.addColorStop(0, `rgba(0,0,0,${strength})`);
   top.addColorStop(1, "rgba(0,0,0,0)");
   g.fillStyle = top;
   g.fillRect(0, 0, PV_WIDTH, 640);
   const bottom = g.createLinearGradient(0, 1000, 0, PV_HEIGHT);
   bottom.addColorStop(0, "rgba(0,0,0,0)");
-  bottom.addColorStop(1, "rgba(0,0,0,0.5)");
+  bottom.addColorStop(1, `rgba(0,0,0,${strength + 0.05})`);
   g.fillStyle = bottom;
   g.fillRect(0, 1000, PV_WIDTH, PV_HEIGHT - 1000);
 }
 
 /**
- * Frames a cut-out product for 9:16: its own photo, blurred and tinted with the style's colours,
- * fills the frame, and the product stands large in the middle with a soft shadow under it. With
+ * Frames a cut-out product for 9:16: a clean backdrop in the style's colours, and the product
+ * large in the middle with a soft shadow under it. With
  * `separate`, the product is left off the frame and returned on its own with its place, so the
  * video can draw it hovering over the background.
  */
@@ -560,15 +587,19 @@ export async function framePhoto(
   c.width = PV_WIDTH;
   c.height = PV_HEIGHT;
   const g = c.getContext("2d")!;
-  blurredBack(g, photo, 0.85);
-  const tint = g.createLinearGradient(0, 0, PV_WIDTH * 0.3, PV_HEIGHT);
-  tint.addColorStop(0, style.bg[0]);
-  tint.addColorStop(1, style.bg[1]);
-  g.globalAlpha = 0.55;
-  g.fillStyle = tint;
+  // A clean studio backdrop in the style's colours. Not the photo blurred: that would show the
+  // product a second time as a ghost behind it.
+  const grad = g.createLinearGradient(0, 0, PV_WIDTH * 0.3, PV_HEIGHT);
+  grad.addColorStop(0, style.bg[0]);
+  grad.addColorStop(1, style.bg[1]);
+  g.fillStyle = grad;
   g.fillRect(0, 0, PV_WIDTH, PV_HEIGHT);
-  g.globalAlpha = 1;
-  shade(g);
+  const glow = g.createRadialGradient(PV_WIDTH / 2, 820, 40, PV_WIDTH / 2, 820, 640);
+  glow.addColorStop(0, "rgba(255,255,255,0.45)");
+  glow.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = glow;
+  g.fillRect(0, 0, PV_WIDTH, PV_HEIGHT);
+  shade(g, 0.3);
 
   // The product fills the band between the opening line and the subtitles.
   const box = { x: 50, y: 470, w: PV_WIDTH - 100, h: 680 };
@@ -577,13 +608,17 @@ export async function framePhoto(
   const h = cutout.height * k;
   const x = box.x + (box.w - w) / 2;
   const y = box.y + (box.h - h) / 2;
-  g.save();
-  g.fillStyle = "rgba(0,0,0,0.32)";
-  g.filter = "blur(24px)";
-  g.beginPath();
-  g.ellipse(PV_WIDTH / 2, y + h - 10, w * 0.42, 34, 0, 0, Math.PI * 2);
-  g.fill();
-  g.restore();
+  if (!separate) {
+    // A shadow on the "floor" under the product. A floating product gets none: it moves, a
+    // painted shadow would not.
+    g.save();
+    g.fillStyle = "rgba(0,0,0,0.25)";
+    g.filter = "blur(24px)";
+    g.beginPath();
+    g.ellipse(PV_WIDTH / 2, y + h - 10, w * 0.4, 30, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
   if (!separate) g.drawImage(cutout, x, y, w, h);
   const frame = await png(c);
   if (!separate) return { frame };
@@ -592,6 +627,40 @@ export async function framePhoto(
   p.height = Math.max(1, Math.round(h));
   p.getContext("2d")!.drawImage(cutout, 0, 0, p.width, p.height);
   return { frame, product: { blob: await png(p), x: x / PV_WIDTH, y: y / PV_HEIGHT, w: w / PV_WIDTH, h: h / PV_HEIGHT } };
+}
+
+/**
+ * True when a photo was shot on a plain backdrop (a studio white, a single colour), the kind a
+ * cut-out suits. A photo with a scene around the product (a room, a child playing, a picture
+ * made in ChatGPT) is better kept whole: cutting it out loses the scene and leaves odd pieces.
+ * Looks at the photo's outer edge: on a plain backdrop nearly all of it is one colour.
+ */
+export function plainBackground(px: Uint8ClampedArray, width: number, height: number): boolean {
+  const edge: number[][] = [];
+  const band = Math.max(1, Math.round(Math.min(width, height) * 0.04));
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      if (x >= band && x < width - band && y >= band && y < height - band) continue;
+      const i = (y * width + x) * 4;
+      if (px[i + 3] < 128) continue; // see-through counts as plain
+      edge.push([px[i], px[i + 1], px[i + 2]]);
+    }
+  if (edge.length < 20) return true;
+  const median = [0, 1, 2].map((c) => edge.map((p) => p[c]).sort((a, b) => a - b)[edge.length >> 1]);
+  const near = edge.filter((p) => Math.hypot(p[0] - median[0], p[1] - median[1], p[2] - median[2]) < 28).length;
+  return near / edge.length >= 0.8;
+}
+
+/** `plainBackground` for a picture file, on a small copy. */
+export async function photoIsPlain(f: Blob): Promise<boolean> {
+  const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+  const k = Math.min(1, 160 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext("2d")!;
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  return plainBackground(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
 }
 
 /** How a whole photo is laid in the frame: tall ones fill it, wider ones sit on a blurred copy. */
@@ -603,11 +672,12 @@ export function sceneBox(width: number, height: number): { x: number; y: number;
     const h = height * k;
     return { x: (PV_WIDTH - w) / 2, y: (PV_HEIGHT - h) * 0.45, w, h, cover: true };
   }
-  // Square or wide: the full width, a little above the middle, clear of the subtitles.
-  const k = Math.min(PV_WIDTH / width, 1180 / height);
+  // Square or wide: as tall as it can be while losing at most a sixth of its width on each
+  // side, a little above the middle, over a blurred copy of itself.
+  const k = Math.min(Math.max(PV_WIDTH / width, 1400 / height), (PV_WIDTH * 1.4) / width);
   const w = width * k;
   const h = height * k;
-  return { x: (PV_WIDTH - w) / 2, y: 740 - h / 2, w, h, cover: false };
+  return { x: (PV_WIDTH - w) / 2, y: 900 - h / 2, w, h, cover: false };
 }
 
 /**

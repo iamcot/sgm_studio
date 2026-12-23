@@ -9,6 +9,7 @@ import {
   VIDEO_KINDS,
   checkVideo,
   estimateMs,
+  photoIsPlain,
   lineTimes,
   videoKind,
   videoLength,
@@ -283,6 +284,10 @@ export function ProductVideoDialog(props: {
                   onClick={async () => {
                     const files = await props.pickFiles();
                     setPhotos((p) => [...p, ...files].slice(0, 8));
+                    // A photo with a scene around the product is kept whole; only a photo on a
+                    // plain backdrop is cut out. The chip on each photo still switches it.
+                    const kept = (await Promise.all(files.map(async (f) => ((await photoIsPlain(f).catch(() => true)) ? null : f)))).filter((f): f is File => !!f);
+                    if (kept.length) setScenes((s) => [...s, ...kept.filter((f) => !s.includes(f))]);
                   }}
                 >
                   <ImagePlus size={22} />
@@ -359,8 +364,8 @@ export function ProductVideoDialog(props: {
                 checked={cutout}
                 onChange={(e) => setCutout(e.target.checked)}
               />
-              Tách nền, cho sản phẩm nổi trên nền màu (chạy trên máy, vài giây
-              mỗi ảnh)
+              Tách nền ảnh chụp trên nền trơn, cho sản phẩm nổi giữa khung (ảnh
+              có bối cảnh tự giữ nguyên cảnh; chạy trên máy, vài giây mỗi ảnh)
             </label>
 
             <h4>2. Thông tin</h4>

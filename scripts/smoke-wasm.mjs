@@ -253,6 +253,24 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
   assert.deepEqual(pv.kindRoles("van-de", 2, true), ["hook", "problem", "solution", "point", "point", "service", "cta"]);
   assert.deepEqual(pv.kindRoles("chi-tiet", 3, false), ["hook", "name", "point", "point", "point", "cta"]);
   assert.deepEqual(pv.subtitlePieces("một hai ba bốn năm sáu bảy tám chín mười", 0, 1000).map((p) => p.text), ["một hai ba bốn năm", "sáu bảy tám chín mười"]);
+  // Subtitles break at commas and before joining words, never inside "búp bê".
+  assert.deepEqual(pv.subtitlePieces("Đây là bộ xe đẩy búp bê hồng, nhìn là mê.", 0, 1000).map((p) => p.text), ["Đây là bộ xe đẩy búp bê hồng", "nhìn là mê."]);
+  assert.deepEqual(pv.subtitlePieces("Mái che và thân nôi bằng vải hồng in dâu tây xinh xắn", 0, 1000).map((p) => p.text), ["Mái che và thân nôi", "bằng vải hồng in dâu tây xinh xắn"]);
+  // A studio shot on white is cut out; a photo with a scene around it is kept whole.
+  {
+    const W = 40, px = new Uint8ClampedArray(W * W * 4);
+    for (let i = 0; i < W * W; i++) {
+      const x = i % W, y = Math.floor(i / W), inside = x > 10 && x < 30 && y > 8 && y < 34;
+      px.set(inside ? [200, 40, 90, 255] : [250, 250, 250, 255], i * 4);
+    }
+    assert.equal(pv.plainBackground(px, W, W), true);
+    let seed = 7;
+    for (let i = 0; i < W * W; i++) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      px.set([seed % 256, (seed >> 8) % 256, (seed >> 16) % 256, 255], i * 4);
+    }
+    assert.equal(pv.plainBackground(px, W, W), false);
+  }
   // Scenes: never longer than 4 s, the opening and the call to buy on the first photo, no photo twice in a row.
   {
     const ls = [{ role: "hook" }, { role: "point" }, { role: "point" }, { role: "point" }, { role: "cta" }];
@@ -296,7 +314,7 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
     const hook = d.layers.find((l) => l.id === "sp-cau-mo");
     assert.ok(hook && hook.time.start_ms === 0 && hook.text === lines[0].text.replace(/[.…]+$/, ""));
     assert.ok(d.captions.length >= lines.length - 1);
-    assert.ok(d.captions.every((c) => c.text.split(" ").length <= 6));
+    assert.ok(d.captions.every((c) => c.text.split(" ").length <= 9));
     // Nothing on screen or in the subtitles names a price.
     for (const w of pv.videoWords(d)) assert.equal(pv.findMoney(w), null, w);
     // Text stays inside the safe area: under the top bar, above what the app covers at the bottom.

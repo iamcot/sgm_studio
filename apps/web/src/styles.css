@@ -694,3 +694,12 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .pv-checks .warn { color: var(--ink); }
 .export-check { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 0 0 10px; }
 .export-check input { width: auto; }
+
+/* The voice settings never grow wider than their panel: a long voice name or sentence is cut
+   inside its own box instead of pushing the whole column off the side. */
+.vo-panel, .pv-voice { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.vo-panel > *, .pv-voice > * { min-width: 0; max-width: 100%; }
+.vo-panel textarea, .pv-voice select, .pv-voice input:not([type="range"]):not([type="checkbox"]) { width: 100%; box-sizing: border-box; min-width: 0; }
+.pv-voice select { text-overflow: ellipsis; }
+.pv-voice .row > * { min-width: 0; flex: 1 1 auto; }
+.drawer { min-width: 0; overflow-x: hidden; }
