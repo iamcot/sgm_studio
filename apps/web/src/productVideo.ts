@@ -438,11 +438,13 @@ export function productVideoCommands(opts: {
   photos: string[];
   /** For each photo, its cut-out product to hover over it, if any. */
   floats?: (ClipFloat | null | undefined)[];
+  /** For each photo, the clip Gemini made of it (asset id and length), shown in its place. */
+  videos?: ({ asset: string; ms: number } | null | undefined)[];
   /** Voice asset ids, one per line, or empty for no voice. */
   voices: string[];
   current: { clips: string[]; audio: string[]; layers: string[] };
 }): Command[] {
-  const { info, lines, lens, photos, voices, current, floats = [] } = opts;
+  const { info, lines, lens, photos, voices, current, floats = [], videos = [] } = opts;
   const style = productStyle(info.style);
   const times = lineTimes(lens, lines);
   const total = videoLength(times);
@@ -457,19 +459,35 @@ export function productVideoCommands(opts: {
     { op: "set_caption_style", style: subtitleStyle(style) },
   ];
 
-  // Scenes: one per line, the camera moving a different way each time, mostly hard cuts.
+  // Scenes: one per line, the camera moving a different way each time, mostly hard cuts. A
+  // photo Gemini brought to life shows its clip instead, silent under the voice, each time from
+  // a little further in so it doesn't repeat itself.
+  const used = new Map<number, number>();
   planScenes(lines, times, photos.length, total).forEach((s, i) => {
+    const len = s.to - s.from;
+    const v = videos[s.photo];
+    const transition = i > 0 && i % 2 === 0 ? { transition: { kind: style.transitions[(i / 2 - 1) % style.transitions.length], duration_ms: 300 } } : {};
+    if (v && v.ms >= len) {
+      const k = used.get(s.photo) ?? 0;
+      used.set(s.photo, k + 1);
+      const from = Math.min(k * 1200, v.ms - len);
+      commands.push({
+        op: "add_clip",
+        clip: { id: `sp-canh-${i + 1}`, asset: v.asset, in_ms: from, out_ms: from + len, fit: "cover", volume: 0, ...transition },
+      });
+      return;
+    }
     commands.push({
       op: "add_clip",
       clip: {
         id: `sp-canh-${i + 1}`,
         asset: photos[s.photo],
         in_ms: 0,
-        out_ms: s.to - s.from,
+        out_ms: len,
         fit: "cover",
         zoom: MOTIONS[i % MOTIONS.length],
         ...(floats[s.photo] ? { float: floats[s.photo]! } : {}),
-        ...(i > 0 && i % 2 === 0 ? { transition: { kind: style.transitions[(i / 2 - 1) % style.transitions.length], duration_ms: 300 } } : {}),
+        ...transition,
       },
     });
   });
@@ -632,7 +650,7 @@ export async function framePhoto(
 /**
  * True when a photo was shot on a plain backdrop (a studio white, a single colour), the kind a
  * cut-out suits. A photo with a scene around the product (a room, a child playing, a picture
- * made in ChatGPT) is better kept whole: cutting it out loses the scene and leaves odd pieces.
+ * made by Gemini) is better kept whole: cutting it out loses the scene and leaves odd pieces.
  * Looks at the photo's outer edge: on a plain backdrop nearly all of it is one colour.
  */
 export function plainBackground(px: Uint8ClampedArray, width: number, height: number): boolean {

@@ -84,8 +84,6 @@
   requests from Rust (`voice_request` in apps/desktop, hosts allow-listed) because webviews hit
   CORS. Free on-device Vietnamese voices (MMS, Valtec) are non-commercial, so don't add them for
   sales videos.
-- Don't automate the ChatGPT website (OpenAI terms forbid extracting output programmatically);
-  image generation goes through a copied prompt the user pastes, or the OpenAI image API.
 - Hidden rows: `Document.hidden` (core `Track`: video, video_sound, audio, captions) via the
   `set_track_hidden` command; the renderer skips hidden captions, `video.ts` skips hidden picture
   and sound in the preview and export. Layers use their own `visible`.
@@ -93,21 +91,31 @@
   play or seek. Don't go back to seeking <audio> elements to chase drift: mp3s stutter.
 - The user's AI tools (desktop only), `apps/desktop/src-tauri/src/helpers.rs` and
   `apps/web/src/helpers.ts`: `claude_ask` runs `claude -p --output-format json --tools ""` through
-  the login shell (macOS PATH) or cmd (Windows), in an empty temp folder; `open_chatgpt` opens
-  chatgpt.com in its own window with no app permissions and only watches downloads, which go to
-  Downloads/SGM Studio and reach the editor through `read_chatgpt_file` (that folder only).
-  Never script the ChatGPT page.
+  the login shell (macOS PATH) or cmd (Windows), in an empty temp folder.
 - `claude_ask_images` puts photos as anh-N.jpg in a fresh temp folder, runs claude with only the
   Read tool there, then removes the folder; `draftFromPhotos` (helpers.ts) fills only empty fields.
-- ChatGPT picture prompts (`imagePromptWithClaude`, `basicImagePrompt`): with "Ảnh sản phẩm" on,
-  attached photos are the real product and the prompt must keep it identical (brand colours only
-  for background and props); off, they are style examples and the request decides the content.
-  The user attaches the photos in ChatGPT themselves (`copyImage`).
+- Pictures and clips come from Google Gemini (ChatGPT was dropped on 24/12/2026), desktop only,
+  through the owner's own commands (`apps/desktop/src-tauri/src/gemini.rs`): `gemini_draw` runs
+  `gemini-draw` (or ~/www/gemini-draw/gemini_draw.py) and returns the picture with its cost;
+  `gemini_video` runs `gemini-api video` (Omni, 9:16, 720p, 3 to 15 s), then reads the token use
+  with `gemini-api agent status <id>` and prices it (input 1.50, thought 9.00, video 12.00 USD per
+  million). Both save into the library. Every call is paid: one call per press, never retry.
+  Clips are not counted in gemini-draw's daily limit or usage.jsonl.
+- Claude writes every Gemini prompt, never the user. The rules live in
+  `apps/web/src/geminiPrompts.ts` (`GEMINI_IMAGE_RULES`, `GEMINI_VIDEO_RULES`, the two worked
+  examples, `motionPromptRequest`). Change prompts there, not inline.
+- The owner's first rule (24/12): "quan trọng ko đổi chi tiết sản phẩm vì như thế dễ sai sp,
+  khách hàng kiện". `PRODUCT_FIDELITY` opens every picture and clip prompt made from real product
+  photos; `withFidelity` adds it in code even when Claude leaves it out. Never weaken or drop it.
+  With "Ảnh sản phẩm" off, attached photos are style examples and the request decides the content.
 - `draftFromPhotos` with fewer than 5 photos also asks for `shots` (title, refs = photos to attach,
-  ChatGPT prompt keeping the product). The dialog keeps them in the draft; App routes ChatGPT
-  downloads and pasted pictures to the dialog's photos while it is open (`bindAddPhoto`).
-- The ChatGPT window handles `on_new_window` by opening another window from `chatgpt_window`
-  (same download catching); never script those pages either.
+  prompt keeping the product). "Vẽ bằng Gemini" draws one with the refs attached and puts it in the
+  photos as a whole scene; "Vẽ lại" replaces it. Pasted pictures reach the dialog (`bindAddPhoto`).
+- "Cảnh động" on a photo: `motionPrompts` (Claude looks at it, writes a 9:16 frame prompt if the
+  photo isn't vertical, and a motion prompt), `geminiDraw` for the frame, `geminiVideo` for 5 s.
+  "Làm lại" keeps the frame and prompt and makes only the clip again. `ProductVideoRequest.clips`
+  carries them; `productVideoCommands({ videos })` shows a clip silent (volume 0, no zoom) in its
+  photo's scenes, each reuse starting a little further in.
 - Clip camera moves: `ClipZoom` (in, out, pan_left/right/up/down; `scale_at`, `offset_at`) and
   `Clip.float` (`ClipFloat::box_at`: a cut-out over the picture that bobs and moves 1.5x the
   camera). The web player and export mirror these in video.ts `motionAt`; keep them in step.
@@ -116,10 +124,6 @@
   server in `claude mcp list`, runs claude with no built-in tools and only the speech tools of that
   server allowed, gets signed links back and downloads them itself, only from ElevenLabs hosts.
   Web side: voice.ts `viaClaude`, `speakViaClaude`; App `prefetchVoices` batches a video's lines.
-- ChatGPT tab: `chatgpt_tab` (helpers.rs) adds a child webview "chatgpt-tab" to the main window
-  (tauri feature `unstable`) over the box App's `.gpt-tab-view` reports (ResizeObserver), hides it
-  when leaving the tab. The capability file grants permissions to webview "main" only, so the
-  ChatGPT page gets none; keep it that way. `openChatGPT()` on desktop fires OPEN_CHATGPT_EVENT.
 - Brand colours from a logo: `apps/web/src/logoColors.ts` (`colorsFromPixels` is pure, tested by
   scripts/test-logo-colors.mjs); picking a logo fills the 4 colours, the user can still edit them.
 - Voice settings UI is shared (`voicePanel.tsx`): `VoiceSettingsBox` and the Music drawer's
@@ -128,4 +132,4 @@
   (apps/desktop/src-tauri/src/library.rs: list, read, write only inside it; paths from the UI
   are relative and checked); browsers use the File System Access API with the handle in
   IndexedDB (`apps/web/src/library.ts`). Drawer in `libraryPanel.tsx`, used by both modes.
-  Exports, ChatGPT downloads and AI voices are copied in (`keepInLibrary`), never required.
+  Exports, Gemini pictures and clips and AI voices are copied in (`keepInLibrary`), never required.

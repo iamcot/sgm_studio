@@ -330,6 +330,24 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
     assert.equal(sv.documentJson(), before);
     sv.free();
   }
+  // A photo Gemini brought to life shows its clip, silent, instead of the still photo.
+  {
+    const info = { name: "xe đẩy", points: ["Gấp gọn một tay"], service: "", cta: "", style: "nang-dong", kind: "chi-tiet" };
+    const lines = pv.writeScript(info);
+    const lens = lines.map((l) => pv.estimateMs(l.text));
+    const sv = new Studio(JSON.stringify({ width: 1080, height: 1080, background: "#000000", layers: [] }));
+    const commands = pv.productVideoCommands({
+      info, lines, lens, photos: ["p1", "p2"], videos: [{ asset: "c1", ms: 5000 }, null],
+      voices: lines.map((_, i) => `v${i}`), current: { clips: [], audio: [], layers: [] },
+    });
+    sv.apply(JSON.stringify({ op: "batch", commands }));
+    const d = JSON.parse(sv.documentJson());
+    const moving = d.clips.filter((c) => c.asset === "c1");
+    assert.ok(moving.length >= 1 && !d.clips.some((c) => c.asset === "p1"), "the clip takes the photo's place");
+    for (const c of moving) assert.ok(c.volume === 0 && c.out_ms <= 5000 && !c.zoom, JSON.stringify(c));
+    assert.ok(d.clips.some((c) => c.asset === "p2" && c.zoom), "a still photo still moves the camera");
+    sv.free();
+  }
   // A price typed anywhere stops the video.
   {
     const info = { name: "xe đẩy", points: ["Chỉ 199k"], service: "", cta: "", style: "nang-dong", kind: "chi-tiet" };

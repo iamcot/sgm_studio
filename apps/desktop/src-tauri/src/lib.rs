@@ -5,6 +5,7 @@
 //! the native Save dialog here. Later: video encoding with ffmpeg and on-device AI models.
 
 mod eleven;
+mod gemini;
 mod helpers;
 mod library;
 
@@ -141,7 +142,6 @@ pub(crate) fn percent_decode(s: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(helpers::Downloads::default())
         .manage(library::Library::default())
         .setup(|app| {
             let found = library::load(app.handle());
@@ -157,9 +157,8 @@ pub fn run() {
             helpers::claude_ask_images,
             eleven::eleven_claude_voices,
             eleven::eleven_claude_speak,
-            helpers::open_chatgpt,
-            helpers::chatgpt_tab,
-            helpers::read_chatgpt_file,
+            gemini::gemini_draw,
+            gemini::gemini_video,
             library::library_root,
             library::library_pick,
             library::library_list,

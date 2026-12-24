@@ -1,11 +1,11 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the editor's own webview only; the ChatGPT tab (a child webview with a website) gets none.",
+  "description": "Permissions for the editor window.",
   "permissions": [
     "core:default"
   ],
-  "webviews": [
+  "windows": [
     "main"
   ]
 }

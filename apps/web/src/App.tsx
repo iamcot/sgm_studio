@@ -34,8 +34,7 @@ import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type Video
 import { checkVideo, estimateMs, findMoney, framePhoto, frameScene, lineTimes, productStyle, productVideoCommands, videoLength, videoWords } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
 import { speak, speakViaClaude, viaClaude } from "./voice";
-import { OPEN_CHATGPT_EVENT, helpersAvailable, onChatGPTImage, placeChatGPT } from "./helpers";
-import { ChatGPTImagePanel } from "./chatgptPanel";
+import { GeminiImagePanel } from "./geminiPanel";
 import { VoiceOverPanel } from "./voicePanel";
 import { LIB_FOLDERS, readLibrary, saveToLibrary, slug, type LibEntry } from "./library";
 import { LIB_DRAG, LibraryDrawer } from "./libraryPanel";
@@ -326,23 +325,7 @@ export default function App() {
   const keepDraft = useCallback((d: ProductDraft) => {
     productDraft.current = d;
   }, []);
-  // Images the user downloads in the ChatGPT window come into the design (or the video's files).
-  const chatgptImage = useRef<(f: File) => void>(() => {});
-  useEffect(() => {
-    // The listener arrives later than the clean-up can run (React runs effects twice while
-    // developing), so a listener that comes after the clean-up stops at once: one listener only.
-    let stop: (() => void) | null = null;
-    let gone = false;
-    void onChatGPTImage((f) => chatgptImage.current(f)).then((s) => {
-      if (gone) s();
-      else stop = s;
-    });
-    return () => {
-      gone = true;
-      stop?.();
-    };
-  }, []);
-  // How tall the top bar is, for what sits under it (the ChatGPT tab, the sales video dialog).
+  // How tall the top bar is, for what sits under it (the sales video dialog).
   useEffect(() => {
     const bar = document.querySelector<HTMLElement>(".topbar");
     if (!bar) return;
@@ -352,41 +335,7 @@ export default function App() {
     ro.observe(bar);
     return () => ro.disconnect();
   }, [!!studio]);
-  // The ChatGPT tab (desktop app): ChatGPT's page laid over the area under the top bar.
-  const [gptTab, setGptTab] = useState(false);
-  const [gptGot, setGptGot] = useState<string[]>([]);
-  const gptView = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const open = () => {
-      setGptGot([]);
-      setGptTab(true);
-    };
-    window.addEventListener(OPEN_CHATGPT_EVENT, open);
-    return () => window.removeEventListener(OPEN_CHATGPT_EVENT, open);
-  }, []);
-  useEffect(() => {
-    if (!gptTab) {
-      if (helpersAvailable()) void placeChatGPT(null).catch(() => {});
-      return;
-    }
-    const el = gptView.current;
-    if (!el) return;
-    const bar = document.querySelector<HTMLElement>(".topbar");
-    if (bar) document.documentElement.style.setProperty("--topbar-h", `${bar.offsetHeight}px`);
-    const place = () => {
-      const r = el.getBoundingClientRect();
-      void placeChatGPT({ x: r.left, y: r.top, width: r.width, height: r.height }).catch((e) => setError(String(e)));
-    };
-    place();
-    const ro = new ResizeObserver(place);
-    ro.observe(el);
-    window.addEventListener("resize", place);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [gptTab]);
-  // A picture pasted with Ctrl/⌘+V (copied in ChatGPT or anywhere else) comes in the same way.
+  // A picture pasted with Ctrl/⌘+V comes into the design, the Video panel or the sales video.
   const pastedImage = useRef<(f: File) => void>(() => {});
   // While the product video dialog is open, new pictures go to its photos.
   const productAdd = useRef<((f: File) => void) | null>(null);
@@ -1221,7 +1170,7 @@ export default function App() {
       const floats: (ClipFloat | undefined)[] = [];
       for (let i = 0; i < r.photos.length; i++) {
         const f = r.photos[i];
-        // A whole scene (made in ChatGPT, say) keeps its picture: no cut-out, no style background.
+        // A whole scene (made by Gemini, say) keeps its picture: no cut-out, no style background.
         // Without the cut-out, every photo is laid in whole the same way.
         const scene = !!r.scenes?.[i] || !r.cutout;
         const key = `${fileKey(f)}|${style.id}|${scene ? "scene" : "cut"}`;
@@ -1271,6 +1220,26 @@ export default function App() {
         photos.push(id);
         floats.push(float);
       }
+      // The clips Gemini made of some photos: shown in their place.
+      const videos: ({ asset: string; ms: number } | null)[] = [];
+      for (let i = 0; i < r.photos.length; i++) {
+        const c = r.clips?.[i];
+        if (!c) {
+          videos.push(null);
+          continue;
+        }
+        const key = `clip|${fileKey(c)}`;
+        let id = cache.framed.get(key)?.id;
+        if (!id || !mediaRef.current[id]) {
+          setBusy(`Đang nạp cảnh động ${i + 1}…`);
+          const m = await loadVideo(c, freeMedia("video"));
+          added.push(m);
+          id = m.id;
+          cache.framed.set(key, { id });
+        }
+        const ms = mediaRef.current[id]?.duration_ms ?? added.find((m) => m.id === id)?.duration_ms ?? 0;
+        videos.push(ms ? { asset: id, ms } : null);
+      }
       // 2. The voice, one line at a time, so each line's length is known.
       if (r.voice) await prefetchVoices(r.lines.map((l) => l.text), r.voice);
       const voices: string[] = [];
@@ -1296,6 +1265,7 @@ export default function App() {
         lens,
         photos,
         floats,
+        videos,
         voices,
         current: { clips: (doc.clips ?? []).map((c) => c.id), audio: (doc.audio ?? []).map((a) => a.id), layers: doc.layers.map((l) => l.id) },
       });
@@ -2149,19 +2119,6 @@ export default function App() {
     else void addImage(f).then(() => setNotice("Đã dán ảnh vào thiết kế."));
   };
 
-  chatgptImage.current = (f: File) => {
-    setGptGot((g) => [...g, f.name].slice(-5));
-    if (productAdd.current) {
-      productAdd.current(f);
-      return setNotice(`Ảnh ${f.name} từ ChatGPT đã vào video sản phẩm.`);
-    }
-    if (mode === "video") {
-      void loadPicked([f]).then(() => setNotice(`Ảnh ${f.name} từ ChatGPT đã vào ngăn Video, bấm vào để thêm vào video.`));
-    } else {
-      void addImage(f).then(() => setNotice(`Đã thêm ảnh ${f.name} từ ChatGPT vào thiết kế.`));
-    }
-  };
-
   const collageCommands = (c: Collage, current: SgmDocument): Command[] => {
     const frames = collageFrames(c.layout, current.width, current.height, c.gap);
     return c.ids.flatMap((id, i): Command[] => {
@@ -2481,9 +2438,8 @@ export default function App() {
           </div>
           <div className="modes">
             <button
-              className={`mode ${mode === "image" && !gptTab ? "active" : ""}`}
+              className={`mode ${mode === "image" ? "active" : ""}`}
               onClick={() => {
-                setGptTab(false);
                 // The sales video dialog belongs to Video; what's in it is kept for next time.
                 setProductOpen(false);
                 switchMode("image");
@@ -2492,19 +2448,11 @@ export default function App() {
               Hình
             </button>
             <button
-              className={`mode ${mode === "video" && !gptTab ? "active" : ""}`}
-              onClick={() => {
-                setGptTab(false);
-                switchMode("video");
-              }}
+              className={`mode ${mode === "video" ? "active" : ""}`}
+              onClick={() => switchMode("video")}
             >
               Video
             </button>
-            {helpersAvailable() && (
-              <button className={`mode ${gptTab ? "active" : ""}`} onClick={() => setGptTab(true)} title="ChatGPT ngay trong app">
-                ChatGPT
-              </button>
-            )}
           </div>
           <span className="spacer" />
           <button
@@ -2733,7 +2681,8 @@ export default function App() {
                   <Plus size={16} /> Tải ảnh lên
                 </button>
                 <p className="hint">Ảnh nằm ngay trên máy, không gửi đi đâu. Bấm vào ảnh bên dưới để thêm lại vào thiết kế.</p>
-                <ChatGPTImagePanel
+                <GeminiImagePanel
+                  onAdd={addImage}
                   width={doc.width}
                   height={doc.height}
                   colors={[brand.primary, brand.accent, brand.light].filter(Boolean)}
@@ -3262,30 +3211,7 @@ export default function App() {
             pickFiles={() => pickFiles("image/*", true)}
             bindAddPhoto={bindProductAdd}
             onNotice={setNotice}
-            hidden={gptTab}
           />
-        )}
-        {gptTab && (
-          <div className="gpt-tab">
-            <div className="gpt-tab-bar">
-              {gptGot.length ? (
-                <span className="gpt-got">
-                  ✓ Đã thêm {gptGot.length} ảnh vào {productOpen ? "video sản phẩm" : mode === "video" ? "ngăn Video" : "thiết kế"}: {gptGot.join(", ")}
-                </span>
-              ) : (
-                <span>
-                  Đăng nhập, dán prompt và ảnh, bấm gửi như bình thường. Ảnh anh tải về tự vào{" "}
-                  {productOpen ? "video sản phẩm" : mode === "video" ? "ngăn Video" : "thiết kế"}.
-                </span>
-              )}
-              <button className="primary" onClick={() => setGptTab(false)}>
-                Về {mode === "video" ? "Video" : "Hình"}
-              </button>
-            </div>
-            <div className="gpt-tab-view" ref={gptView}>
-              Đang mở ChatGPT…
-            </div>
-          </div>
         )}
         {notice && (
           <div className="notice" onClick={() => setNotice(null)}>

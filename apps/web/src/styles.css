@@ -551,7 +551,7 @@ kbd {
 .pv-open small { font-size: 11.5px; opacity: 0.92; line-height: 1.35; }
 .pv-open:hover:not(:disabled) { filter: brightness(1.06); }
 .pv-overlay {
-  /* Under the top bar, which stays usable (to switch to the ChatGPT tab, say). */
+  /* Under the top bar, which stays usable (to switch between Hình and Video, say). */
   position: fixed; inset: var(--topbar-h, 56px) 0 0 0; z-index: 50; background: rgb(10 10 20 / 0.45); backdrop-filter: blur(3px);
   display: grid; place-items: center; padding: 20px;
 }
@@ -575,7 +575,7 @@ kbd {
 .pv-photo button { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; padding: 0; border-radius: 50%; }
 .pv-photo > button.icon { width: 26px; height: 26px; top: 6px; right: 6px; background: rgb(0 0 0 / 0.65); color: #fff; border: none; display: grid; place-items: center; }
 .pv-photo > button.icon:hover { background: var(--danger); }
-.pv-photo button.pv-kind { top: auto; right: auto; bottom: 4px; left: 4px; width: auto; height: auto; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgb(0 0 0 / 0.6); color: #fff; border: none; }
+.pv-photo button.pv-kind { top: 6px; right: auto; bottom: auto; left: 6px; width: auto; height: auto; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgb(0 0 0 / 0.6); color: #fff; border: none; }
 .pv-photo button.pv-kind.scene { background: var(--accent); }
 .pv-add {
   aspect-ratio: 1; display: grid; place-items: center; align-content: center; gap: 4px; font-size: 11.5px;
@@ -670,13 +670,6 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .pv-shot .row button { font-size: 12px; padding: 4px 8px; }
 .pv-shot .row .icon { margin-left: auto; }
 
-/* The ChatGPT tab: the page itself is a separate webview laid over .gpt-tab-view. */
-.gpt-tab { position: fixed; inset: var(--topbar-h, 56px) 0 0 0; z-index: 80; display: flex; flex-direction: column; background: var(--bg); }
-.gpt-tab-bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; font-size: 12.5px; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel); }
-.gpt-tab-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gpt-tab-bar button { padding: 5px 12px; font-size: 12.5px; }
-.gpt-tab-bar .gpt-got { color: var(--text-success, #15803d); font-weight: 600; }
-.gpt-tab-view { flex: 1; display: grid; place-items: center; color: var(--muted); }
 
 /* Sales video: the five kinds of story, other opening lines, and the checks before making it. */
 .pv-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 4px; }
@@ -703,3 +696,21 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .pv-voice select { text-overflow: ellipsis; }
 .pv-voice .row > * { min-width: 0; flex: 1 1 auto; }
 .drawer { min-width: 0; overflow-x: hidden; }
+
+/* Gemini: pictures drawn right in the panel, photos brought to life in the sales video. */
+.gpt-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.gem-results { display: grid; gap: 10px; }
+.gem-result { display: grid; gap: 6px; padding: 8px; border-radius: 10px; background: var(--soft); }
+.gem-result img { width: 100%; border-radius: 8px; display: block; }
+.gem-result small { font-size: 11px; color: var(--muted); }
+.gem-result .row { display: flex; gap: 6px; flex-wrap: wrap; }
+.gem-result .row button { font-size: 12px; padding: 5px 10px; }
+.gem-prompt summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.gem-prompt textarea { width: 100%; box-sizing: border-box; margin-top: 6px; font: inherit; font-size: 12px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); color: var(--ink); }
+.gem-prompt .row { display: flex; gap: 6px; margin-top: 6px; }
+.pv-photo video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pv-photo.moving { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pv-photo button.pv-move { top: auto; left: 0; right: 0; bottom: 0; width: 100%; height: auto; padding: 4px 6px; border-radius: 0; justify-content: center; font-size: 11px; font-weight: 600; background: rgb(0 0 0 / 0.6); color: #fff; border: none; display: inline-flex; align-items: center; gap: 3px; }
+.pv-photo button.pv-move.on { background: var(--accent); }
+.pv-photo button.pv-move:disabled { opacity: 0.6; }
+.pv-moving { color: var(--accent); font-weight: 600; }

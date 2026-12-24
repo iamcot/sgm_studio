@@ -1,6 +1,7 @@
-// The user's own AI tools, from the desktop app: Claude Code writes, ChatGPT draws.
+// The user's own AI tools, from the desktop app: Claude Code writes, Gemini draws and moves.
 // See apps/desktop/src-tauri/src/helpers.rs for what each one may do.
 import { isDesktop } from "./files";
+import { GEMINI_IMAGE_RULES, PRODUCT_FIDELITY, isVertical, motionPromptRequest, withFidelity } from "./geminiPrompts";
 import { VIDEO_KINDS, kindRoles, productStyle, videoKind, type LineRole, type ProductInfo, type ScriptLine, type VideoKind } from "./productVideo";
 
 export const helpersAvailable = () => isDesktop();
@@ -121,15 +122,15 @@ async function photoForClaude(f: File): Promise<string> {
   return c.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 
-/** A shot the video still needs, with a ChatGPT prompt that keeps the real product. */
-export type ShotIdea = { title: string; prompt: string; /** Which photos (0-based) to attach. */ refs: number[] };
+/** A shot the video still needs, with a Gemini prompt that keeps the real product. */
+export type ShotIdea = { title: string; prompt: string; /** Which photos (0-based) to attach. */ refs: number[]; /** The picture Gemini drew for it. */ drawn?: File };
 export type PhotoDraft = { name: string; points: string[]; scripts: KindScript[]; shots: ShotIdea[] };
 
 /**
  * Claude Code looks at the product photos, picks the two kinds of video that suit them best and
  * writes a script for each, with other opening lines to choose from. It fills in the name and
  * selling points the user left empty (what the user typed stays as typed), and says which shots
- * the first kind still needs, each with a ChatGPT prompt. Never a price.
+ * the first kind still needs, each with a Gemini prompt. Never a price.
  */
 export async function draftFromPhotos(photos: File[], info: ProductInfo): Promise<PhotoDraft> {
   if (!isDesktop()) throw new Error("AI viết từ ảnh chỉ có trong app SGM Studio trên máy tính");
@@ -147,15 +148,16 @@ Các câu theo thứ tự:
 ${rolesText(kindRoles(k.id, nPoints, service))}`,
   ).join("\n\n");
   // A good short video wants five or six different shots; with fewer photos, Claude says which
-  // shots the story still needs and writes a ChatGPT prompt for each, based on the real product.
+  // shots the story still needs and writes a Gemini prompt for each, based on the real product.
   const missing = Math.min(3, Math.max(0, 6 - files.length));
   const shotsAsk = missing
     ? `
 
 Video mới có ${files.length} ảnh. Ảnh có thể là ảnh ghép nhiều khung hoặc có chữ chú thích (ví dụ "có thể gấp gọn"): đọc kỹ. So các ảnh đang có với danh sách "Cảnh cần có" của kiểu video thứ nhất em chọn, rồi đề xuất tối đa ${missing} cảnh còn thiếu, mỗi cảnh một ý khác nhau và khác ảnh đã có. Với mỗi cảnh viết:
 - "title": tên cảnh tiếng Việt, tối đa 6 chữ.
-- "refs": số thứ tự các ảnh nên đính kèm cho ChatGPT ở cảnh này (ví dụ [1] hoặc [1, 2]), chọn ảnh thấy sản phẩm rõ nhất cho ý đó.
-- "prompt": prompt tiếng Anh cho ChatGPT tạo ảnh. Mở đầu bằng: người dùng sẽ đính kèm ảnh sản phẩm thật; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn, phụ kiện, tỉ lệ), không vẽ lại, không đổi màu, không thêm bớt bộ phận. Tả lại sản phẩm đúng như ảnh, rồi tả cảnh, góc máy, ánh sáng. Ảnh dọc 9:16 (1080×1920), sản phẩm nằm ở khoảng giữa khung, không chữ, không logo, không giá. Nếu có người thì không thấy rõ mặt.`
+- "refs": số thứ tự các ảnh app sẽ đính kèm cho Gemini ở cảnh này (ví dụ [1] hoặc [1, 2]), chọn ảnh thấy sản phẩm rõ nhất cho ý đó.
+- "prompt": prompt tiếng Anh cho Gemini vẽ ảnh khung dọc 9:16 cho video, theo đúng các quy tắc này:
+${GEMINI_IMAGE_RULES}`
     : "";
   const prompt = `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm của một shop online: ${files.join(", ")}. Dùng công cụ Read xem từng ảnh trước.
 
@@ -205,7 +207,8 @@ Chỉ trả về một đối tượng JSON, không giải thích:
       const refs = (Array.isArray(x.refs) ? x.refs : [])
         .map((n) => Math.round(Number(n)) - 1)
         .filter((n, k, all) => n >= 0 && n < files.length && all.indexOf(n) === k);
-      return { title: String(x.title ?? "").trim(), prompt: String(x.prompt ?? "").trim(), refs: refs.length ? refs : [0] };
+      const prompt = String(x.prompt ?? "").trim();
+      return { title: String(x.title ?? "").trim(), prompt: prompt && withFidelity(prompt), refs: refs.length ? refs : [0] };
     })
     .filter((x) => x.title && x.prompt)
     .slice(0, missing);
@@ -242,7 +245,7 @@ export function basicImagePrompt(b: ImageBrief): string {
     !b.refs?.length
       ? ""
       : b.product
-        ? "Dùng ảnh sản phẩm đính kèm làm mẫu chính xác: giữ nguyên sản phẩm (hình dáng, màu sắc, chất liệu, chi tiết, phụ kiện, tỉ lệ), không vẽ lại hay đổi màu sản phẩm; chỉ thay nền, ánh sáng, góc chụp và bố cục."
+        ? `${PRODUCT_FIDELITY} Dùng ảnh sản phẩm đính kèm làm mẫu chính xác: giữ nguyên sản phẩm (hình dáng, màu sắc, chất liệu, chi tiết, phụ kiện, tỉ lệ), không vẽ lại hay đổi màu sản phẩm; chỉ thay nền, ánh sáng, góc chụp và bố cục.`
         : "Lấy ảnh mẫu đính kèm làm tham khảo phong cách: bố cục, góc chụp, ánh sáng, tông màu và không khí; nội dung ảnh theo yêu cầu dưới đây, không cần chép y chủ thể trong ảnh mẫu.",
     b.request.trim() || (b.auto ? "Ảnh quảng cáo bán hàng đẹp, bối cảnh đời thường hợp với sản phẩm, đạo cụ nhẹ nhàng, cảm giác muốn mua ngay." : ""),
     `Ảnh khung ${ratio(b.width, b.height)} (${b.width}×${b.height} px), chất lượng cao, ánh sáng studio mềm, phong cách ảnh quảng cáo thương mại điện tử.`,
@@ -257,10 +260,10 @@ export function basicImagePrompt(b: ImageBrief): string {
     .join(" ");
 }
 
-/** Claude Code turns a short request into a detailed prompt for ChatGPT's image maker. With
+/** Claude Code turns a short request into a detailed prompt for Gemini's image maker. With
  * attached pictures it looks at them first: real product photos make the prompt describe that
- * product and tell ChatGPT to keep it exactly as in the photo; example pictures make it carry
- * over their look while the request decides what is shown. */
+ * product and tell Gemini to keep it exactly as in the photo; example pictures make it carry
+ * over their look while the request decides what is shown. The pictures go to Gemini too. */
 export async function imagePromptWithClaude(b: ImageBrief): Promise<string> {
   const refs = (b.refs ?? []).slice(0, 4);
   const files = refs.map((_, i) => `anh-${i + 1}.jpg`);
@@ -276,15 +279,15 @@ export async function imagePromptWithClaude(b: ImageBrief): Promise<string> {
       ? `Màu thương hiệu của shop: ${b.colors.join(", ")}. Chỉ dùng cho nền, ánh sáng hay đồ trang trí; tuyệt đối không đổi màu sản phẩm.`
       : `Màu thương hiệu của shop: ${b.colors.join(", ")}. Có thể dùng làm tông màu chủ đạo.`;
   const steps = product
-    ? `- Mở đầu bằng: người dùng sẽ đính kèm ảnh sản phẩm thật; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn trên sản phẩm, phụ kiện đi kèm, tỉ lệ), không vẽ lại, không đổi màu, không thêm hay bớt bộ phận.
-- Tả lại sản phẩm đúng như trong ảnh (màu thật, các bộ phận, phụ kiện thấy được) để ChatGPT bám theo.
+    ? `- Mở đầu bằng: ảnh sản phẩm thật được đính kèm; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn trên sản phẩm, phụ kiện đi kèm, tỉ lệ), không vẽ lại, không đổi màu, không thêm hay bớt bộ phận.
+- Tả lại sản phẩm đúng như trong ảnh (màu thật, các bộ phận, phụ kiện thấy được) để Gemini bám theo.
 - Sau đó mới tả bố cục, nền, góc máy, ánh sáng theo yêu cầu người dùng.`
     : refs.length
-      ? `- Mở đầu bằng: người dùng sẽ đính kèm ảnh mẫu để tham khảo phong cách, không phải để chép y.
+      ? `- Mở đầu bằng: ảnh mẫu được đính kèm để tham khảo phong cách, không phải để chép y.
 - Tả cụ thể phong cách lấy từ ảnh mẫu: bố cục, góc máy, ánh sáng, tông màu, chất liệu, không khí.
 - Chủ thể và nội dung theo yêu cầu người dùng; không chép người, sản phẩm, chữ hay logo có trong ảnh mẫu.`
       : "- Tả chủ thể, bố cục, góc máy, ánh sáng, chất liệu, nền, màu.";
-  const prompt = `${look}Bạn viết prompt tạo ảnh cho ChatGPT (công cụ tạo ảnh). Người dùng làm ảnh bán hàng cho shop online.
+  const prompt = `${look}Bạn viết prompt tạo ảnh cho Google Gemini (công cụ vẽ ảnh). Người dùng làm ảnh bán hàng cho shop online.
 
 ${
   b.auto
@@ -296,74 +299,103 @@ ${colours}
 Chữ của thiết kế sẽ được đặt sau trong app, ${b.textArea ?? "ở phần trên"}.
 
 Viết một prompt chi tiết bằng tiếng Anh:
-${steps}
-- Ghi rõ tỉ lệ khung, không thêm chữ, logo hay hình mờ mới, chừa khoảng trống cho chữ ở chỗ đã nói. Không bịa thương hiệu thật.
+${product ? `- Đặt nguyên văn đoạn này lên đầu prompt: "${PRODUCT_FIDELITY}" Không được đổi bất kỳ chi tiết nào của sản phẩm: sai sản phẩm thì khách kiện.\n` : ""}${steps}
+- Ghi rõ tỉ lệ khung, không thêm chữ, logo, giá hay hình mờ mới, chừa khoảng trống cho chữ ở chỗ đã nói. Không bịa thương hiệu thật. Không thấy rõ mặt trẻ em.
 Chỉ trả về prompt, không giải thích.`;
   if (!refs.length) return (await askClaude(prompt)).trim();
   const { invoke } = await import("@tauri-apps/api/core");
   const images = await Promise.all(refs.map(photoForClaude));
-  return (await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" })).trim();
+  const written = (await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" })).trim();
+  // Real product photos: the product rule opens the prompt, whatever Claude wrote.
+  return product ? withFidelity(written) : written;
 }
 
-/** Puts a picture on the clipboard as PNG, to paste into ChatGPT next to the prompt. */
-export async function copyImage(f: File): Promise<void> {
+/** A picture as JPEG in base64, at most `max` px on its long side, on white (for see-through PNGs). */
+async function jpegBase64(f: Blob, max: number): Promise<{ data: string; width: number; height: number }> {
   const bmp = await createImageBitmap(f, { imageOrientation: "from-image" });
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
-  c.width = bmp.width;
-  c.height = bmp.height;
-  c.getContext("2d")!.drawImage(bmp, 0, 0);
-  const png = await new Promise<Blob>((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error("Không chép được ảnh"))), "image/png"));
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  c.width = Math.max(1, Math.round(bmp.width * k));
+  c.height = Math.max(1, Math.round(bmp.height * k));
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#FFFFFF";
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  return { data: c.toDataURL("image/jpeg", 0.9).split(",")[1], width: bmp.width, height: bmp.height };
 }
 
-/** The event that asks the editor to show its ChatGPT tab. */
-export const OPEN_CHATGPT_EVENT = "sgm-open-chatgpt";
+const fromBase64 = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
-/** Opens ChatGPT: the ChatGPT tab of the desktop app, a new browser tab otherwise. */
-export async function openChatGPT() {
-  if (isDesktop()) window.dispatchEvent(new Event(OPEN_CHATGPT_EVENT));
-  else window.open("https://chatgpt.com/", "_blank", "noopener");
+/** What one paid Gemini call cost, as gemini-draw or the app worked it out. */
+export type GeminiCost = { usd?: number | null; vnd?: number | null; left?: number | null };
+
+/** "≈ 1.000 đ (0,039 USD), còn 17 lượt hôm nay" for a notice. */
+export function costText(c: GeminiCost): string {
+  const parts: string[] = [];
+  if (c.vnd != null) parts.push(`khoảng ${Math.round(c.vnd).toLocaleString("vi-VN")} đ`);
+  if (c.usd != null) parts.push(`${c.usd.toFixed(3)} USD`);
+  const cost = parts.length ? parts.join(", ") : "chưa đọc được giá";
+  return c.left != null ? `${cost}, còn ${c.left} lượt vẽ hôm nay` : cost;
 }
 
 /**
- * Puts the ChatGPT page over `box` (CSS pixels in the window), or hides it with null. It is a
- * webview of its own inside the app's window, with no access to the app; the page and the
- * sign-in stay while it is hidden.
+ * Draws one picture with Gemini through the user's gemini-draw (desktop app only): the prompt,
+ * the frame's size (for its shape) and up to four reference photos. Paid: call it once per
+ * press, never again by itself. The picture is also kept in the library's Ảnh folder.
  */
-export function placeChatGPT(box: { x: number; y: number; width: number; height: number } | null): Promise<void> {
-  // One call at a time, in order, so the tab is made once and the last place wins.
-  const run = async () => {
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("chatgpt_tab", box ? { ...box, visible: true } : { x: 0, y: 0, width: 100, height: 100, visible: false });
-  };
-  const next = placing.then(run, run);
-  placing = next.catch(() => {});
-  return next;
-}
-let placing: Promise<void> = Promise.resolve();
-
-/**
- * Calls `onImage` with each image the user downloads in the ChatGPT window (desktop only).
- * Returns a function that stops listening.
- */
-export async function onChatGPTImage(onImage: (file: File) => void): Promise<() => void> {
-  if (!isDesktop()) return () => {};
-  const { listen } = await import("@tauri-apps/api/event");
+export async function geminiDraw(opts: { prompt: string; width: number; height: number; refs?: Blob[]; size?: "1K" | "2K" }): Promise<{ file: File } & GeminiCost> {
+  if (!isDesktop()) throw new Error("Vẽ bằng Gemini chỉ có trong app SGM Studio trên máy tính");
   const { invoke } = await import("@tauri-apps/api/core");
-  const seen = new Set<string>();
-  return listen<string>("chatgpt-download", async (e) => {
-    const path = e.payload;
-    if (!/\.(png|jpe?g|webp)$/i.test(path)) return;
-    // One file comes in once, even if its download is reported twice or saved again under a
-    // new name (the same picture downloaded twice).
-    if (seen.has(path)) return;
-    seen.add(path);
-    const bytes = await invoke<ArrayBuffer>("read_chatgpt_file", { path });
-    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
-    if (seen.has(hash)) return;
-    seen.add(hash);
-    const name = path.split(/[\\/]/).pop() ?? "chatgpt.png";
-    const type = /\.png$/i.test(name) ? "image/png" : /\.webp$/i.test(name) ? "image/webp" : "image/jpeg";
-    onImage(new File([bytes], name, { type }));
+  const inputs = await Promise.all((opts.refs ?? []).slice(0, 4).map(async (f) => (await jpegBase64(f, 2048)).data));
+  const r = await invoke<{ image: string; mime: string; saved?: string | null; usd?: number | null; vnd?: number | null; images_left_today?: number | null }>("gemini_draw", {
+    prompt: opts.prompt,
+    width: opts.width,
+    height: opts.height,
+    size: opts.size ?? "1K",
+    inputs,
   });
+  const ext = r.mime === "image/png" ? "png" : r.mime === "image/webp" ? "webp" : "jpg";
+  const name = r.saved?.split(/[\\/]/).pop() ?? `gemini-${Date.now()}.${ext}`;
+  return { file: new File([fromBase64(r.image)], name, { type: r.mime }), usd: r.usd, vnd: r.vnd, left: r.images_left_today };
+}
+
+/**
+ * Brings one picture to life as a short vertical clip with Gemini Omni (desktop app only). Paid,
+ * about US$0.36 for 5 seconds at 720p in the owner's try. The clip is kept in the library's
+ * Video folder.
+ */
+export async function geminiVideo(opts: { prompt: string; image: Blob; seconds?: number }): Promise<{ file: File } & GeminiCost> {
+  if (!isDesktop()) throw new Error("Cảnh động bằng Gemini chỉ có trong app SGM Studio trên máy tính");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const image = (await jpegBase64(opts.image, 1920)).data;
+  const r = await invoke<{ video: string; saved?: string | null; usd?: number | null; vnd?: number | null }>("gemini_video", {
+    prompt: opts.prompt,
+    image,
+    seconds: opts.seconds ?? 5,
+    vertical: true,
+  });
+  const name = r.saved?.split(/[\\/]/).pop() ?? `gemini-${Date.now()}.mp4`;
+  return { file: new File([fromBase64(r.video)], name, { type: "video/mp4" }), usd: r.usd, vnd: r.vnd };
+}
+
+/**
+ * Claude looks at one product photo and writes the prompts to bring it to life, by the rules in
+ * geminiPrompts.ts: a 9:16 redraw first when the photo is not vertical, then the clip.
+ */
+export async function motionPrompts(photo: Blob, info: { name: string; points: string[] }, seconds = 5): Promise<{ frame?: string; motion: string }> {
+  if (!isDesktop()) throw new Error("Chỉ có trong app SGM Studio trên máy tính");
+  const shot = await jpegBase64(photo, 1024);
+  const needsFrame = !isVertical(shot.width, shot.height);
+  const prompt = motionPromptRequest({ product: info.name, points: info.points, seconds, needsFrame });
+  const { invoke } = await import("@tauri-apps/api/core");
+  const reply = await invoke<string>("claude_ask_images", { prompt, images: [shot.data], model: "sonnet" });
+  const a = reply.indexOf("{");
+  const b = reply.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new Error("Claude Code trả lời không đúng dạng, thử lại nhé");
+  const j = JSON.parse(reply.slice(a, b + 1)) as { frame?: unknown; motion?: unknown };
+  const motion = typeof j.motion === "string" ? j.motion.trim() : "";
+  const frame = needsFrame && typeof j.frame === "string" ? j.frame.trim() : undefined;
+  if (!motion || (needsFrame && !frame)) throw new Error("Claude Code viết thiếu prompt, thử lại nhé");
+  // The product rule opens both prompts, whatever Claude wrote.
+  return { frame: frame && withFidelity(frame), motion: withFidelity(motion) };
 }

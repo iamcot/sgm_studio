@@ -2,19 +2,13 @@
 //!
 //! - **Claude Code** (`claude` command line, signed in on this computer) writes scripts and image
 //!   prompts. It runs with no tools, in an empty folder, so it can only answer with text.
-//! - **ChatGPT** opens in a window of its own, where the user signs in, pastes the prompt and
-//!   presses send themselves. The app never types into that page or reads it (OpenAI's terms
-//!   forbid taking its output by program); it only notices images the user downloads there and
-//!   hands them to the editor.
+//!
+//! Pictures are drawn by Gemini through the user's `gemini-draw` command: see `gemini.rs`.
 
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
-use tauri::{Emitter, Manager};
 
 const CLAUDE_TIMEOUT: Duration = Duration::from_secs(240);
 
@@ -329,32 +323,6 @@ pub(crate) fn explain_claude_error(out: &str, err: &str) -> String {
     format!("Claude Code báo lỗi: {tail}")
 }
 
-/// Where images downloaded in the ChatGPT window go: the library's picture folder when there
-/// is a library, so Hình and Video both see them, otherwise Downloads/SGM Studio.
-fn chatgpt_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    if let Some(root) = crate::library::root(app) {
-        let dir = root.join(crate::library::SUBFOLDERS[0]);
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        return Ok(dir);
-    }
-    downloads_folder(app)
-}
-
-fn downloads_folder(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let base = app
-        .path()
-        .download_dir()
-        .or_else(|_| app.path().home_dir())
-        .map_err(|e| e.to_string())?;
-    let dir = base.join("SGM Studio");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir)
-}
-
-/// Where each download is going, by its address: on macOS the finished event has no path.
-#[derive(Default)]
-pub struct Downloads(Mutex<HashMap<String, PathBuf>>);
-
 /// A file name free in `dir`, keeping the extension.
 pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
     let clean: String = name
@@ -362,7 +330,7 @@ pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
         .map(|c| if "/\\:*?\"<>|".contains(c) { '_' } else { c })
         .collect();
     let clean = if clean.trim().is_empty() {
-        "chatgpt.png".to_string()
+        "tep.png".to_string()
     } else {
         clean
     };
@@ -370,7 +338,7 @@ pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
     let stem = p
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or("chatgpt")
+        .unwrap_or("tep")
         .to_string();
     let ext = p
         .extension()
@@ -384,190 +352,6 @@ pub(crate) fn free_name(dir: &Path, name: &str) -> PathBuf {
         n += 1;
     }
     path
-}
-
-/// Opens ChatGPT in its own window (or brings it forward). The user signs in and works there.
-#[tauri::command]
-pub async fn open_chatgpt(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("chatgpt") {
-        let _ = w.unminimize();
-        return w.set_focus().map_err(|e| e.to_string());
-    }
-    let url: tauri::Url = "https://chatgpt.com/".parse().map_err(|e| format!("{e}"))?;
-    chatgpt_folder(&app)?;
-    chatgpt_window(&app, "chatgpt", url, None)
-        .title("ChatGPT · SGM Studio")
-        .inner_size(1100.0, 820.0)
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-/// Shows ChatGPT as a tab inside the editor's window: a webview of its own (no app permissions)
-/// laid over the box the editor leaves for it, in logical pixels. `visible: false` hides it and
-/// keeps the page (and the sign-in) for next time.
-#[tauri::command]
-pub async fn chatgpt_tab(
-    app: tauri::AppHandle,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    visible: bool,
-) -> Result<(), String> {
-    use tauri::{LogicalPosition, LogicalSize};
-    // Calls come close together (first show, then a resize): one at a time, so the tab is
-    // made once.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    if !visible {
-        if let Some(tab) = app.get_webview("chatgpt-tab") {
-            tab.hide().map_err(|e| e.to_string())?;
-        }
-        return Ok(());
-    }
-    let window = app.get_window("main").ok_or("không thấy cửa sổ chính")?;
-    // The box comes in the editor page's own coordinates; the tab is placed in the window's,
-    // so add where the editor's webview itself sits (on macOS it need not start at the top).
-    let (dx, dy) = app
-        .get_webview("main")
-        .and_then(|m| m.bounds().ok())
-        .map(|b| {
-            let p = b
-                .position
-                .to_logical::<f64>(window.scale_factor().unwrap_or(1.0));
-            (p.x, p.y)
-        })
-        .unwrap_or((0.0, 0.0));
-    let at = LogicalPosition::new((x + dx).max(0.0), (y + dy).max(0.0));
-    let size = LogicalSize::new(width.max(100.0), height.max(100.0));
-    if let Some(tab) = app.get_webview("chatgpt-tab") {
-        // Place and size together, so the corner doesn't move with the old size in between.
-        tab.set_bounds(tauri::Rect {
-            position: at.into(),
-            size: size.into(),
-        })
-        .map_err(|e| e.to_string())?;
-        tab.show().map_err(|e| e.to_string())?;
-        return tab.set_focus().map_err(|e| e.to_string());
-    }
-    let url: tauri::Url = "https://chatgpt.com/".parse().map_err(|e| format!("{e}"))?;
-    chatgpt_folder(&app)?;
-    let main = app.clone();
-    let opener = app.clone();
-    let builder =
-        tauri::webview::WebviewBuilder::new("chatgpt-tab", tauri::WebviewUrl::External(url))
-            .on_download(move |_webview, event| {
-                catch_download(&main, event);
-                true
-            })
-            .on_new_window(move |url, features| new_chatgpt_window(&opener, url, features));
-    window
-        .add_child(builder, at, size)
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-/// A page ChatGPT opens in a new window (an image's own page, say) gets a ChatGPT window of
-/// its own, which catches downloads too.
-fn new_chatgpt_window(
-    app: &tauri::AppHandle,
-    url: tauri::Url,
-    features: tauri::webview::NewWindowFeatures,
-) -> tauri::webview::NewWindowResponse<tauri::Wry> {
-    if !matches!(url.scheme(), "https" | "http" | "about" | "blob") {
-        return tauri::webview::NewWindowResponse::Deny;
-    }
-    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
-    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    match chatgpt_window(app, &format!("chatgpt-{n}"), url, Some(features))
-        .title(format!("ChatGPT · SGM Studio ({n})"))
-        .build()
-    {
-        Ok(window) => tauri::webview::NewWindowResponse::Create { window },
-        Err(_) => tauri::webview::NewWindowResponse::Deny,
-    }
-}
-
-/// A ChatGPT window: downloads go to the library (or Downloads/SGM Studio) and reach the editor,
-/// and a link or button that opens a new window (an image's own page, say) gets one more window
-/// of the same kind instead of being dropped, so its downloads are caught too.
-fn chatgpt_window<'a>(
-    app: &'a tauri::AppHandle,
-    label: &str,
-    url: tauri::Url,
-    features: Option<tauri::webview::NewWindowFeatures>,
-) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle> {
-    let main = app.clone();
-    let opener = app.clone();
-    let mut builder =
-        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
-            .on_download(move |_webview, event| {
-                catch_download(&main, event);
-                true
-            })
-            .on_new_window(move |url, features| new_chatgpt_window(&opener, url, features));
-    if let Some(f) = features {
-        builder = builder.window_features(f);
-    } else {
-        builder = builder.inner_size(1100.0, 820.0);
-    }
-    builder
-}
-
-/// Saves a download from a ChatGPT window into the library's Ảnh folder (or Downloads/SGM Studio)
-/// and tells the editor when it is done.
-fn catch_download(main: &tauri::AppHandle, event: tauri::webview::DownloadEvent<'_>) {
-    let state = main.state::<Downloads>();
-    match event {
-        tauri::webview::DownloadEvent::Requested { url, destination } => {
-            let name = destination
-                .file_name()
-                .and_then(|n| n.to_str())
-                .map(str::to_owned)
-                .or_else(|| {
-                    url.path_segments()
-                        .and_then(|mut s| s.next_back().map(str::to_owned))
-                })
-                .unwrap_or_default();
-            // Looked up each time, so a library chosen later is used.
-            let folder = chatgpt_folder(main).unwrap_or_else(|_| std::env::temp_dir());
-            let path = free_name(&folder, &name);
-            *destination = path.clone();
-            if let Ok(mut m) = state.0.lock() {
-                m.insert(url.to_string(), path);
-            }
-        }
-        tauri::webview::DownloadEvent::Finished { url, path, success } => {
-            let known = state.0.lock().ok().and_then(|mut m| m.remove(url.as_str()));
-            if success {
-                if let Some(p) = path.or(known) {
-                    let _ = main.emit_to("main", "chatgpt-download", p.display().to_string());
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Reads an image the user downloaded in the ChatGPT window. Only files in that folder.
-#[tauri::command]
-pub async fn read_chatgpt_file(
-    app: tauri::AppHandle,
-    path: String,
-) -> Result<tauri::ipc::Response, String> {
-    let folders = [chatgpt_folder(&app)?, downloads_folder(&app)?]
-        .into_iter()
-        .filter_map(|f| f.canonicalize().ok())
-        .collect::<Vec<_>>();
-    let file = PathBuf::from(&path)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    if !folders.iter().any(|f| file.starts_with(f)) {
-        return Err("tệp không nằm trong thư mục tải về của SGM Studio".into());
-    }
-    let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
-    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[cfg(test)]

@@ -118,7 +118,7 @@ export function LibraryDrawer(props: { mode: "design" | "video"; tick: number; b
         <>
           <p className="hint">
             Chọn một thư mục làm thư viện chung cho Hình và Video. App tạo sẵn các thư mục Ảnh, Video, Nhạc, Giọng đọc; ảnh xuất,
-            ảnh từ ChatGPT và giọng đọc AI tự lưu vào đó.
+            ảnh và cảnh động Gemini vẽ, giọng đọc AI tự lưu vào đó.
           </p>
           <button className="primary wide" onClick={choose}>
             <FolderOpen size={16} /> Chọn thư mục thư viện

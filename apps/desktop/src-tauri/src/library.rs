@@ -1,6 +1,6 @@
 //! The library: one folder the user picks, shared by Hình and Video. The app lists the
 //! pictures, videos, music and voices in it, reads them when the user uses one, and saves its
-//! own results there (exports, ChatGPT pictures, voices). It only ever touches files inside
+//! own results there (exports, Gemini pictures and clips, voices). It only ever touches files inside
 //! that folder, and the folder is remembered here, not taken from the web UI.
 
 use std::path::{Path, PathBuf};

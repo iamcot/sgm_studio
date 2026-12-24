@@ -1,7 +1,8 @@
 // The "photos to sales video" dialog: product photos, a few facts, the script to read, and the
 // voice. The parent turns it into a project (see productVideo.ts).
 import { useEffect, useMemo, useState } from "react";
-import { Clipboard, ExternalLink, ImagePlus, Mic, RotateCcw, Sparkles, X } from "lucide-react";
+import { sceneOnly } from "./geminiPrompts";
+import { Clapperboard, ImagePlus, Mic, RefreshCw, RotateCcw, Sparkles, X } from "lucide-react";
 import {
   DEFAULT_CTA,
   PRODUCT_STYLES,
@@ -20,10 +21,12 @@ import {
   writeScript,
 } from "./productVideo";
 import {
-  copyImage,
+  costText,
   draftFromPhotos,
+  geminiDraw,
+  geminiVideo,
   helpersAvailable,
-  openChatGPT,
+  motionPrompts,
   writeScriptWithClaude,
   type KindScript,
   type ShotIdea,
@@ -44,7 +47,12 @@ export type ProductVideoRequest = {
   /** For each photo: a whole scene to keep as it is (no cut-out, no style background). */
   scenes: boolean[];
   voice: VoiceSettings | null;
+  /** For each photo, its Gemini clip (the photo brought to life), if it has one. */
+  clips: (File | null)[];
 };
+
+/** A photo brought to life by Gemini, with the prompts, so it can be made again for less. */
+export type PhotoClip = { photo: File; clip: File; url: string; frame?: File; motion: string; cost: string };
 
 const EMPTY: ProductInfo = {
   name: "",
@@ -66,13 +74,15 @@ export type ProductDraft = {
   lines: ScriptLine[];
   edited: boolean;
   cutout: boolean;
-  /** Photos that are whole scenes (made in ChatGPT, say), kept as they are. */
+  /** Photos that are whole scenes (made by Gemini, say), kept as they are. */
   scenes: File[];
   useVoice: boolean;
-  /** Shots Claude suggested adding, each with a ChatGPT prompt. */
+  /** Shots Claude suggested adding, each with a Gemini prompt. */
   shots: ShotIdea[];
   /** The scripts Claude wrote, one per kind of video, with other opening lines. */
   scripts: KindScript[];
+  /** Photos Gemini brought to life. */
+  clips: PhotoClip[];
 };
 
 export const emptyDraft = (): ProductDraft => ({
@@ -85,6 +95,7 @@ export const emptyDraft = (): ProductDraft => ({
   useVoice: voiceReady(loadVoiceSettings()),
   shots: [],
   scripts: [],
+  clips: [],
 });
 
 export function ProductVideoDialog(props: {
@@ -93,11 +104,9 @@ export function ProductVideoDialog(props: {
   onClose: () => void;
   onMake: (r: ProductVideoRequest) => void;
   pickFiles: () => Promise<File[]>;
-  /** Lets the app hand in pictures downloaded in ChatGPT or pasted while the dialog is open. */
+  /** Lets the app hand in pictures pasted while the dialog is open. */
   bindAddPhoto: (add: ((f: File) => void) | null) => void;
   onNotice: (s: string) => void;
-  /** Kept open but out of sight, while the ChatGPT tab shows. */
-  hidden?: boolean;
   busy: string | null;
 }) {
   const [photos, setPhotos] = useState<File[]>(props.draft.photos);
@@ -111,11 +120,16 @@ export function ProductVideoDialog(props: {
   const [useVoice, setUseVoice] = useState(props.draft.useVoice);
   const [shots, setShots] = useState<ShotIdea[]>(props.draft.shots ?? []);
   const [scripts, setScripts] = useState<KindScript[]>(props.draft.scripts ?? []);
+  const [clips, setClips] = useState<PhotoClip[]>(props.draft.clips ?? []);
+  const clipOf = (f: File) => clips.find((c) => c.photo === f);
+  /** Which photo Gemini is working on, and what it is doing. */
+  const [moving, setMoving] = useState<{ photo: File; what: string } | null>(null);
+  const [drawing, setDrawing] = useState<number | null>(null);
   const kind = videoKind(info.kind);
   const written = scripts.find((s) => s.kind === info.kind);
   const { bindAddPhoto } = props;
   useEffect(() => {
-    // Pictures from ChatGPT or pasted are whole scenes: kept as they are.
+    // Pasted pictures are whole scenes: kept as they are.
     bindAddPhoto((f) => {
       const same = (x: File) => x.name === f.name && x.size === f.size;
       setPhotos((p) => (p.some(same) ? p : [...p, f].slice(0, 8)));
@@ -126,8 +140,8 @@ export function ProductVideoDialog(props: {
   // Everything typed stays with the app, so closing and opening again picks up where it was.
   const { onDraft } = props;
   useEffect(
-    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts }),
-    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts],
+    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips }),
+    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips],
   );
   const startOver = () => {
     const d = emptyDraft();
@@ -139,6 +153,69 @@ export function ProductVideoDialog(props: {
     setScenes([]);
     setShots([]);
     setScripts([]);
+    setClips([]);
+  };
+
+  /**
+   * Brings a photo to life with Gemini: Claude writes the prompts from the photo (rules in
+   * geminiPrompts.ts), Gemini redraws it as a clean 9:16 frame when it isn't vertical, then Omni
+   * moves it for 5 seconds. "Again" makes only the clip again, from the same frame and prompt.
+   * Each step that draws or moves is paid, and runs once per press.
+   */
+  const makeClip = async (photo: File, again = false) => {
+    if (moving) return;
+    const old = clipOf(photo);
+    try {
+      let frame = old?.frame;
+      let motion = old?.motion ?? "";
+      const costs: string[] = [];
+      if (!again || !old) {
+        setMoving({ photo, what: "Claude đang xem ảnh và viết prompt…" });
+        const p = await motionPrompts(photo, { name: info.name, points: info.points });
+        motion = p.motion;
+        frame = undefined;
+        if (p.frame) {
+          setMoving({ photo, what: "Gemini đang vẽ lại ảnh thành khung dọc…" });
+          const d = await geminiDraw({ prompt: p.frame, width: 1080, height: 1920, refs: [photo] });
+          frame = d.file;
+          costs.push(`ảnh khung dọc ${costText(d)}`);
+        }
+      }
+      setMoving({ photo, what: "Gemini đang làm cảnh động, thường dưới một phút…" });
+      const v = await geminiVideo({ prompt: motion, image: frame ?? photo, seconds: 5 });
+      costs.push(`clip 5 giây ${costText(v)}`);
+      if (old) URL.revokeObjectURL(old.url);
+      const made: PhotoClip = { photo, clip: v.file, url: URL.createObjectURL(v.file), frame, motion, cost: costs.join("; ") };
+      setClips((c) => [...c.filter((x) => x.photo !== photo), made]);
+      props.onNotice(`Cảnh động đã xong: ${made.cost}.`);
+    } catch (e) {
+      props.onNotice(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMoving(null);
+    }
+  };
+
+  /** Gemini draws a shot Claude said is missing, with the real photos attached. "Again" replaces it. */
+  const drawShot = async (i: number) => {
+    const sh = shots[i];
+    if (!sh || drawing !== null) return;
+    setDrawing(i);
+    try {
+      const refs = (sh.refs ?? [0]).map((k) => photos[k]).filter(Boolean);
+      const d = await geminiDraw({ prompt: sh.prompt, width: 1080, height: 1920, refs });
+      const before = sh.drawn;
+      setPhotos((p) => {
+        const without = before ? p.filter((x) => x !== before) : p;
+        return [...without, d.file].slice(0, 8);
+      });
+      setScenes((s) => [...s.filter((x) => x !== before), d.file]);
+      setShots((x) => x.map((y, k) => (k === i ? { ...y, drawn: d.file } : y)));
+      props.onNotice(`Gemini đã vẽ cảnh "${sh.title}": ${costText(d)}.`);
+    } catch (e) {
+      props.onNotice(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDrawing(null);
+    }
   };
   const [claudeBusy, setClaudeBusy] = useState(false);
   const [claudeMsg, setClaudeMsg] = useState<string | null>(null);
@@ -221,7 +298,6 @@ export function ProductVideoDialog(props: {
   return (
     <div
       className="pv-overlay"
-      style={props.hidden ? { display: "none" } : undefined}
       onMouseDown={(e) =>
         e.target === e.currentTarget && !props.busy && props.onClose()
       }
@@ -249,8 +325,27 @@ export function ProductVideoDialog(props: {
             <h4>1. Ảnh sản phẩm</h4>
             <div className="pv-photos">
               {urls.map((u, i) => (
-                <div key={u} className="pv-photo">
-                  <img src={u} alt="" />
+                <div key={u} className={`pv-photo${clipOf(photos[i]) ? " moving" : ""}`}>
+                  {clipOf(photos[i]) ? (
+                    <video src={clipOf(photos[i])!.url} muted loop autoPlay playsInline />
+                  ) : (
+                    <img src={u} alt="" />
+                  )}
+                  {helpersAvailable() && (
+                    <button
+                      className={`pv-move${clipOf(photos[i]) ? " on" : ""}`}
+                      disabled={!!moving}
+                      title={
+                        clipOf(photos[i])
+                          ? `Làm lại cảnh động từ cùng khung và prompt (tính thêm một clip). Lần trước: ${clipOf(photos[i])!.cost}`
+                          : "Gemini biến ảnh này thành cảnh động 5 giây (có tính tiền, khoảng 0,36 USD mỗi clip)"
+                      }
+                      onClick={() => void makeClip(photos[i], !!clipOf(photos[i]))}
+                    >
+                      {moving?.photo === photos[i] ? "…" : clipOf(photos[i]) ? <RefreshCw size={12} /> : <Clapperboard size={12} />}
+                      {moving?.photo === photos[i] ? "" : clipOf(photos[i]) ? " Làm lại" : " Cảnh động"}
+                    </button>
+                  )}
                   {cutout && (
                     <button
                       className={`pv-kind ${isScene(photos[i]) ? "scene" : ""}`}
@@ -270,9 +365,11 @@ export function ProductVideoDialog(props: {
                   <button
                     className="icon"
                     title="Bỏ ảnh này"
-                    onClick={() =>
-                      setPhotos((p) => p.filter((_, k) => k !== i))
-                    }
+                    onClick={() => {
+                      const f = photos[i];
+                      setPhotos((p) => p.filter((_, k) => k !== i));
+                      setClips((c) => c.filter((x) => x.photo !== f));
+                    }}
                   >
                     <X size={15} strokeWidth={2.5} />
                   </button>
@@ -309,6 +406,7 @@ export function ProductVideoDialog(props: {
               {claudeBusy ? "Claude đang xem ảnh và viết…" : "AI viết từ ảnh"}
             </button>
             {claudeMsg && <p className="hint">{claudeMsg}</p>}
+            {moving && <p className="hint pv-moving">{moving.what}</p>}
             {shots.length > 0 && (
               <div className="pv-shots">
                 <h5>Nên có thêm ảnh</h5>
@@ -316,37 +414,22 @@ export function ProductVideoDialog(props: {
                   <div key={i} className="pv-shot">
                     <div>
                       <b>{sh.title}</b>
-                      <span title={sh.prompt}>{sh.prompt}</span>
+                      <span title={sh.prompt}>{sceneOnly(sh.prompt)}</span>
                     </div>
                     <div className="row">
                       <button
-                        onClick={async () => {
-                          try {
-                            await navigator.clipboard.writeText(sh.prompt);
-                          } catch {
-                            props.onNotice("Máy chưa cho chép; anh chép prompt bằng tay nhé");
-                          }
-                          await openChatGPT();
-                          props.onNotice("Đã chép prompt. Dán vào ChatGPT, rồi bấm Chép ảnh và dán tiếp ảnh sản phẩm vào cùng tin nhắn.");
-                        }}
+                        className={sh.drawn ? "" : "primary"}
+                        disabled={drawing !== null || !helpersAvailable()}
+                        title={
+                          helpersAvailable()
+                            ? "Gemini vẽ cảnh này với ảnh sản phẩm thật đính kèm (có tính tiền)"
+                            : "Chỉ có trong app SGM Studio trên máy tính"
+                        }
+                        onClick={() => void drawShot(i)}
                       >
-                        <ExternalLink size={13} /> Chép prompt
+                        {sh.drawn ? <RefreshCw size={13} /> : <Sparkles size={13} />}{" "}
+                        {drawing === i ? "Gemini đang vẽ…" : sh.drawn ? "Vẽ lại" : "Vẽ bằng Gemini"}
                       </button>
-                      {(sh.refs ?? [0])
-                        .filter((k) => photos[k])
-                        .map((k) => (
-                          <button
-                            key={k}
-                            title="Chép ảnh này để dán vào ChatGPT cùng prompt"
-                            onClick={() =>
-                              void copyImage(photos[k])
-                                .then(() => props.onNotice(`Đã chép ảnh ${k + 1}. Dán vào ChatGPT cùng prompt.`))
-                                .catch(() => props.onNotice("Máy chưa cho chép ảnh; anh kéo ảnh gốc vào ChatGPT nhé"))
-                            }
-                          >
-                            <Clipboard size={13} /> Chép ảnh {k + 1}
-                          </button>
-                        ))}
                       <button className="icon" title="Bỏ cảnh này" onClick={() => setShots((x) => x.filter((_, k) => k !== i))}>
                         <X size={12} />
                       </button>
@@ -354,7 +437,7 @@ export function ProductVideoDialog(props: {
                   </div>
                 ))}
                 <p className="hint">
-                  Ảnh tải về trong cửa sổ ChatGPT, hoặc ảnh chép rồi bấm ⌘V hay Ctrl+V, tự vào mục ảnh sản phẩm ở trên.
+                  Ảnh Gemini vẽ tự vào mục ảnh sản phẩm ở trên, giữ nguyên cảnh. Vẽ lại thì ảnh mới thay ảnh cũ.
                 </p>
               </div>
             )}
@@ -604,6 +687,7 @@ export function ProductVideoDialog(props: {
                 cutout,
                 scenes: photos.map(isScene),
                 voice: useVoice ? voice : null,
+                clips: photos.map((f) => clipOf(f)?.clip ?? null),
               })
             }
           >
