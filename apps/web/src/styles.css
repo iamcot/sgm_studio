@@ -665,7 +665,7 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .pv-shots h5 { margin: 0; font-size: 13px; color: var(--soft-ink); }
 .pv-shot { display: grid; gap: 6px; padding: 8px; border-radius: 8px; background: var(--surface); }
 .pv-shot b { display: block; font-size: 13px; color: var(--ink); }
-.pv-shot span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; color: var(--muted); }
+.pv-shot > div > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; color: var(--muted); }
 .pv-shot .row { display: flex; gap: 6px; flex-wrap: wrap; }
 .pv-shot .row button { font-size: 12px; padding: 4px 8px; }
 .pv-shot .row .icon { margin-left: auto; }
@@ -714,3 +714,24 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .pv-photo button.pv-move.on { background: var(--accent); }
 .pv-photo button.pv-move:disabled { opacity: 0.6; }
 .pv-moving { color: var(--accent); font-weight: 600; }
+
+/* Cropping an original photo, and checking what Gemini will leave out. */
+.crop-back { position: fixed; inset: 0; z-index: 5000; background: rgb(0 0 0 / 0.55); display: grid; place-items: center; }
+.crop-dialog { background: var(--panel, var(--surface)); color: var(--ink); border-radius: 14px; padding: 14px; display: grid; gap: 10px; width: min(92vw, 980px); box-sizing: border-box; max-height: 92vh; box-shadow: 0 20px 60px rgb(0 0 0 / 0.35); }
+.crop-dialog header, .crop-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.crop-dialog header b { display: inline-flex; align-items: center; gap: 6px; }
+.crop-dialog footer { justify-content: flex-end; }
+.crop-stage { position: relative; justify-self: center; line-height: 0; cursor: crosshair; touch-action: none; user-select: none; }
+.crop-stage img { max-width: min(88vw, 940px); max-height: 66vh; display: block; }
+.crop-box { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.5); cursor: move; outline: 1px dashed rgb(0 0 0 / 0.6); }
+.gpt-ref .gpt-crop { left: 2px; right: auto; }
+.pv-photo > button.icon.pv-crop { right: 38px; }
+.gem-check { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--soft); border: 1px solid var(--accent); }
+.gem-check b { font-size: 12px; }
+.gem-check small { font-size: 11px; color: var(--muted); }
+.gem-check .row { display: flex; gap: 6px; align-items: center; }
+.gem-check input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); }
+.gem-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.gem-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: 999px; background: var(--surface); font-size: 12px; }
+.gem-chip button.icon { width: 16px; height: 16px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
+.pv-check { display: grid; gap: 6px; }

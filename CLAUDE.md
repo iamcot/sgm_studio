@@ -108,6 +108,14 @@
   khách hàng kiện". `PRODUCT_FIDELITY` opens every picture and clip prompt made from real product
   photos; `withFidelity` adds it in code even when Claude leaves it out. Never weaken or drop it.
   With "Ảnh sản phẩm" off, attached photos are style examples and the request decides the content.
+- Original photos (24/12): several shots of one product from different angles, often uncropped
+  with a hand, a cable or room clutter. `MANY_ANGLES` tells Gemini they are one product; every
+  prompt from real photos ends with a `LEAVE_OUT_LABEL` line (`LEAVE_OUT_RULE`), split and joined
+  by `splitLeaveOut` / `joinLeaveOut`. The owner checks that list (`LeaveOutCheck`, leaveOut.tsx)
+  before anything is drawn: in the Ảnh panel and before a Cảnh động frame it stops for a press,
+  on a missing shot the list sits on its card. When unsure whether something comes with the
+  product, keep it. `CropDialog` (cropDialog.tsx) crops a photo before it is sent; the original is
+  kept for undo.
 - `draftFromPhotos` with fewer than 5 photos also asks for `shots` (title, refs = photos to attach,
   prompt keeping the product). "Vẽ bằng Gemini" draws one with the refs attached and puts it in the
   photos as a whole scene; "Vẽ lại" replaces it. Pasted pictures reach the dialog (`bindAddPhoto`).

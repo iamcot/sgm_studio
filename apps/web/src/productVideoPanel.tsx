@@ -1,8 +1,10 @@
 // The "photos to sales video" dialog: product photos, a few facts, the script to read, and the
 // voice. The parent turns it into a project (see productVideo.ts).
 import { useEffect, useMemo, useState } from "react";
-import { sceneOnly } from "./geminiPrompts";
-import { Clapperboard, ImagePlus, Mic, RefreshCw, RotateCcw, Sparkles, X } from "lucide-react";
+import { CropDialog } from "./cropDialog";
+import { joinLeaveOut, sceneOnly, splitLeaveOut } from "./geminiPrompts";
+import { LeaveOutCheck } from "./leaveOut";
+import { Clapperboard, Crop, ImagePlus, Mic, RefreshCw, RotateCcw, Sparkles, Undo2, X } from "lucide-react";
 import {
   DEFAULT_CTA,
   PRODUCT_STYLES,
@@ -125,6 +127,11 @@ export function ProductVideoDialog(props: {
   /** Which photo Gemini is working on, and what it is doing. */
   const [moving, setMoving] = useState<{ photo: File; what: string } | null>(null);
   const [drawing, setDrawing] = useState<number | null>(null);
+  /** A clip waiting for the owner to check what will be painted out of its frame. */
+  const [pendingMove, setPendingMove] = useState<{ photo: File; body: string; leaveOut: string[]; motion: string } | null>(null);
+  /** The photo being cropped, and each cropped photo's original, to undo the crop. */
+  const [cropping, setCropping] = useState<File | null>(null);
+  const [originals, setOriginals] = useState<Map<File, File>>(() => new Map());
   const kind = videoKind(info.kind);
   const written = scripts.find((s) => s.kind === info.kind);
   const { bindAddPhoto } = props;
@@ -165,21 +172,39 @@ export function ProductVideoDialog(props: {
   const makeClip = async (photo: File, again = false) => {
     if (moving) return;
     const old = clipOf(photo);
+    if (again && old) return runClip(photo, old.motion, old.frame);
+    let p: { frame?: string; motion: string };
     try {
-      let frame = old?.frame;
-      let motion = old?.motion ?? "";
+      setPendingMove(null);
+      setMoving({ photo, what: "Claude đang xem ảnh và viết prompt…" });
+      p = await motionPrompts(photo, { name: info.name, points: info.points });
+    } catch (e) {
+      props.onNotice(e instanceof Error ? e.message : String(e));
+      setMoving(null);
+      return;
+    }
+    setMoving(null);
+    // What Claude says is not the product waits for the owner's check before the frame is drawn.
+    if (p.frame) {
+      const split = splitLeaveOut(p.frame);
+      if (split.leaveOut.length) {
+        setPendingMove({ photo, body: split.body, leaveOut: split.leaveOut, motion: p.motion });
+        return;
+      }
+    }
+    await runClip(photo, p.motion, undefined, p.frame);
+  };
+
+  /** The paid part: the 9:16 frame when there is a prompt for it, then the clip. */
+  const runClip = async (photo: File, motion: string, frame?: File, framePrompt?: string) => {
+    const old = clipOf(photo);
+    try {
       const costs: string[] = [];
-      if (!again || !old) {
-        setMoving({ photo, what: "Claude đang xem ảnh và viết prompt…" });
-        const p = await motionPrompts(photo, { name: info.name, points: info.points });
-        motion = p.motion;
-        frame = undefined;
-        if (p.frame) {
-          setMoving({ photo, what: "Gemini đang vẽ lại ảnh thành khung dọc…" });
-          const d = await geminiDraw({ prompt: p.frame, width: 1080, height: 1920, refs: [photo] });
-          frame = d.file;
-          costs.push(`ảnh khung dọc ${costText(d)}`);
-        }
+      if (!frame && framePrompt) {
+        setMoving({ photo, what: "Gemini đang vẽ lại ảnh thành khung dọc sạch…" });
+        const d = await geminiDraw({ prompt: framePrompt, width: 1080, height: 1920, refs: [photo] });
+        frame = d.file;
+        costs.push(`ảnh khung dọc ${costText(d)}`);
       }
       setMoving({ photo, what: "Gemini đang làm cảnh động, thường dưới một phút…" });
       const v = await geminiVideo({ prompt: motion, image: frame ?? photo, seconds: 5 });
@@ -193,6 +218,14 @@ export function ProductVideoDialog(props: {
     } finally {
       setMoving(null);
     }
+  };
+
+  /** A cropped photo takes the place of the one it was cut from, keeping its scene setting. */
+  const replacePhoto = (old: File, f: File) => {
+    setPhotos((p) => p.map((x) => (x === old ? f : x)));
+    setScenes((s) => s.map((x) => (x === old ? f : x)));
+    setClips((c) => c.filter((x) => x.photo !== old));
+    setPendingMove((m) => (m?.photo === old ? null : m));
   };
 
   /** Gemini draws a shot Claude said is missing, with the real photos attached. "Again" replaces it. */
@@ -362,6 +395,19 @@ export function ProductVideoDialog(props: {
                       {isScene(photos[i]) ? "Giữ cảnh" : "Tách nền"}
                     </button>
                   )}
+                  {originals.has(photos[i]) ? (
+                    <button
+                      className="icon pv-crop"
+                      title="Bỏ cắt, dùng lại ảnh gốc"
+                      onClick={() => replacePhoto(photos[i], originals.get(photos[i])!)}
+                    >
+                      <Undo2 size={13} />
+                    </button>
+                  ) : (
+                    <button className="icon pv-crop" title="Cắt bỏ tay, dây, hộp hay đồ xung quanh" onClick={() => setCropping(photos[i])}>
+                      <Crop size={13} />
+                    </button>
+                  )}
                   <button
                     className="icon"
                     title="Bỏ ảnh này"
@@ -407,6 +453,35 @@ export function ProductVideoDialog(props: {
             </button>
             {claudeMsg && <p className="hint">{claudeMsg}</p>}
             {moving && <p className="hint pv-moving">{moving.what}</p>}
+            {cropping && (
+              <CropDialog
+                file={cropping}
+                onDone={(f) => {
+                  const old = cropping;
+                  setCropping(null);
+                  if (!f) return;
+                  setOriginals((m) => new Map(m).set(f, originals.get(old) ?? old));
+                  replacePhoto(old, f);
+                }}
+              />
+            )}
+            {pendingMove && photos.includes(pendingMove.photo) && (
+              <div className="pv-check">
+                <p className="hint">Cảnh động cho ảnh {photos.indexOf(pendingMove.photo) + 1}: Gemini vẽ lại thành khung dọc sạch trước.</p>
+                <LeaveOutCheck
+                  items={pendingMove.leaveOut}
+                  onChange={(leaveOut) => setPendingMove({ ...pendingMove, leaveOut })}
+                  go="Làm cảnh động"
+                  busy={!!moving}
+                  onGo={() => {
+                    const m = pendingMove;
+                    setPendingMove(null);
+                    void runClip(m.photo, m.motion, undefined, joinLeaveOut(m.body, m.leaveOut));
+                  }}
+                  onCancel={() => setPendingMove(null)}
+                />
+              </div>
+            )}
             {shots.length > 0 && (
               <div className="pv-shots">
                 <h5>Nên có thêm ảnh</h5>
@@ -414,8 +489,16 @@ export function ProductVideoDialog(props: {
                   <div key={i} className="pv-shot">
                     <div>
                       <b>{sh.title}</b>
-                      <span title={sh.prompt}>{sceneOnly(sh.prompt)}</span>
+                      <span title={sh.prompt}>{sceneOnly(splitLeaveOut(sh.prompt).body)}</span>
                     </div>
+                    {splitLeaveOut(sh.prompt).leaveOut.length > 0 && (
+                      <LeaveOutCheck
+                        items={splitLeaveOut(sh.prompt).leaveOut}
+                        onChange={(list) =>
+                          setShots((x) => x.map((y, k) => (k === i ? { ...y, prompt: joinLeaveOut(splitLeaveOut(y.prompt).body, list) } : y)))
+                        }
+                      />
+                    )}
                     <div className="row">
                       <button
                         className={sh.drawn ? "" : "primary"}

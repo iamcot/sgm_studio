@@ -1,7 +1,7 @@
 // The user's own AI tools, from the desktop app: Claude Code writes, Gemini draws and moves.
 // See apps/desktop/src-tauri/src/helpers.rs for what each one may do.
 import { isDesktop } from "./files";
-import { GEMINI_IMAGE_RULES, PRODUCT_FIDELITY, isVertical, motionPromptRequest, withFidelity } from "./geminiPrompts";
+import { GEMINI_IMAGE_RULES, LEAVE_OUT_RULE, MANY_ANGLES, PRODUCT_FIDELITY, isVertical, motionPromptRequest, withFidelity } from "./geminiPrompts";
 import { VIDEO_KINDS, kindRoles, productStyle, videoKind, type LineRole, type ProductInfo, type ScriptLine, type VideoKind } from "./productVideo";
 
 export const helpersAvailable = () => isDesktop();
@@ -155,11 +155,11 @@ ${rolesText(kindRoles(k.id, nPoints, service))}`,
 
 Video mới có ${files.length} ảnh. Ảnh có thể là ảnh ghép nhiều khung hoặc có chữ chú thích (ví dụ "có thể gấp gọn"): đọc kỹ. So các ảnh đang có với danh sách "Cảnh cần có" của kiểu video thứ nhất em chọn, rồi đề xuất tối đa ${missing} cảnh còn thiếu, mỗi cảnh một ý khác nhau và khác ảnh đã có. Với mỗi cảnh viết:
 - "title": tên cảnh tiếng Việt, tối đa 6 chữ.
-- "refs": số thứ tự các ảnh app sẽ đính kèm cho Gemini ở cảnh này (ví dụ [1] hoặc [1, 2]), chọn ảnh thấy sản phẩm rõ nhất cho ý đó.
+- "refs": số thứ tự các ảnh app sẽ đính kèm cho Gemini ở cảnh này (ví dụ [1] hoặc [1, 2, 3]), tối đa 4 ảnh: ảnh thấy sản phẩm rõ nhất cho ý đó, cộng thêm các góc khác cần để Gemini vẽ đúng phần sản phẩm hiện trong cảnh.
 - "prompt": prompt tiếng Anh cho Gemini vẽ ảnh khung dọc 9:16 cho video, theo đúng các quy tắc này:
 ${GEMINI_IMAGE_RULES}`
     : "";
-  const prompt = `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm của một shop online: ${files.join(", ")}. Dùng công cụ Read xem từng ảnh trước.
+  const prompt = `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm của một shop online: ${files.join(", ")}. Dùng công cụ Read xem từng ảnh trước.${files.length > 1 ? " Các ảnh thường là cùng một sản phẩm chụp nhiều góc; xem hết để nắm đủ chi tiết." : ""} Ảnh có thể còn dính tay, dây, hộp hay đồ xung quanh: đó không phải sản phẩm, đừng nói về chúng.
 
 Rồi viết lời đọc cho video dọc ngắn bán sản phẩm này trên Shopee Video và TikTok Shop, giọng ${style.name.toLowerCase()} (${style.note.toLowerCase()}).
 
@@ -271,7 +271,7 @@ export async function imagePromptWithClaude(b: ImageBrief): Promise<string> {
   const look = !refs.length
     ? ""
     : product
-      ? `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm thật của shop: ${files.join(", ")}. Dùng công cụ Read xem kỹ từng ảnh trước.\n\n`
+      ? `Trong thư mục hiện tại có ${files.length} ảnh sản phẩm thật của shop: ${files.join(", ")}. Dùng công cụ Read xem kỹ từng ảnh trước.${files.length > 1 ? " Đây là cùng một sản phẩm chụp nhiều góc hoặc nhiều trạng thái (trước, sau, bên, lúc gấp, cận cảnh); xem hết để nắm đủ chi tiết." : ""} Ảnh có thể chưa cắt gọn, còn dính tay, dây, hộp hay đồ xung quanh không phải sản phẩm.\n\n`
       : `Trong thư mục hiện tại có ${files.length} ảnh mẫu người dùng thích: ${files.join(", ")}. Dùng công cụ Read xem kỹ từng ảnh trước.\n\n`;
   const colours = !b.colors.length
     ? ""
@@ -280,6 +280,7 @@ export async function imagePromptWithClaude(b: ImageBrief): Promise<string> {
       : `Màu thương hiệu của shop: ${b.colors.join(", ")}. Có thể dùng làm tông màu chủ đạo.`;
   const steps = product
     ? `- Mở đầu bằng: ảnh sản phẩm thật được đính kèm; dùng nó làm mẫu chính xác, giữ nguyên sản phẩm (hình dáng, màu, chất liệu, hoa văn, chữ in sẵn trên sản phẩm, phụ kiện đi kèm, tỉ lệ), không vẽ lại, không đổi màu, không thêm hay bớt bộ phận.
+- ${MANY_ANGLES}
 - Tả lại sản phẩm đúng như trong ảnh (màu thật, các bộ phận, phụ kiện thấy được) để Gemini bám theo.
 - Sau đó mới tả bố cục, nền, góc máy, ánh sáng theo yêu cầu người dùng.`
     : refs.length
@@ -301,7 +302,7 @@ Chữ của thiết kế sẽ được đặt sau trong app, ${b.textArea ?? "�
 Viết một prompt chi tiết bằng tiếng Anh:
 ${product ? `- Đặt nguyên văn đoạn này lên đầu prompt: "${PRODUCT_FIDELITY}" Không được đổi bất kỳ chi tiết nào của sản phẩm: sai sản phẩm thì khách kiện.\n` : ""}${steps}
 - Ghi rõ tỉ lệ khung, không thêm chữ, logo, giá hay hình mờ mới, chừa khoảng trống cho chữ ở chỗ đã nói. Không bịa thương hiệu thật. Không thấy rõ mặt trẻ em.
-Chỉ trả về prompt, không giải thích.`;
+${product ? `- ${LEAVE_OUT_RULE}\n` : ""}Chỉ trả về prompt, không giải thích.`;
   if (!refs.length) return (await askClaude(prompt)).trim();
   const { invoke } = await import("@tauri-apps/api/core");
   const images = await Promise.all(refs.map(photoForClaude));
@@ -394,7 +395,7 @@ export async function motionPrompts(photo: Blob, info: { name: string; points: s
   if (a < 0 || b <= a) throw new Error("Claude Code trả lời không đúng dạng, thử lại nhé");
   const j = JSON.parse(reply.slice(a, b + 1)) as { frame?: unknown; motion?: unknown };
   const motion = typeof j.motion === "string" ? j.motion.trim() : "";
-  const frame = needsFrame && typeof j.frame === "string" ? j.frame.trim() : undefined;
+  const frame = typeof j.frame === "string" && j.frame.trim() ? j.frame.trim() : undefined;
   if (!motion || (needsFrame && !frame)) throw new Error("Claude Code viết thiếu prompt, thử lại nhé");
   // The product rule opens both prompts, whatever Claude wrote.
   return { frame: frame && withFidelity(frame), motion: withFidelity(motion) };

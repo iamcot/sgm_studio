@@ -5,7 +5,10 @@
 // gemini-draw command, and the picture shows right here with what it cost, to add to the design
 // or draw again. Each picture is paid, so nothing is drawn without a press.
 import { useEffect, useMemo, useState } from "react";
-import { Copy, FolderOpen, ImagePlus, MousePointer2, Plus, RefreshCw, Sparkles, X } from "lucide-react";
+import { Copy, Crop, FolderOpen, ImagePlus, MousePointer2, Plus, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
+import { CropDialog } from "./cropDialog";
+import { joinLeaveOut, splitLeaveOut } from "./geminiPrompts";
+import { LeaveOutCheck } from "./leaveOut";
 import { basicImagePrompt, costText, geminiDraw, helpersAvailable, imagePromptWithClaude, type GeminiCost, type ImageBrief } from "./helpers";
 import { pickFiles } from "./files";
 import { libraryState, listLibrary, readLibrary, type LibEntry } from "./library";
@@ -38,6 +41,13 @@ export function GeminiImagePanel(props: {
   const [auto, setAuto] = useState(() => localStorage.getItem(AUTO_KEY) === "1");
   const [lib, setLib] = useState<{ entry: LibEntry; url: string }[] | null>(null);
   const [drawn, setDrawn] = useState<Drawn[]>([]);
+  /** The photo being cropped, and each cropped photo's original, to undo the crop. */
+  const [cropping, setCropping] = useState<number | null>(null);
+  const [originals, setOriginals] = useState<Map<File, File>>(() => new Map());
+  /** What Claude says is not the product, waiting for the owner's check before drawing. */
+  const [check, setCheck] = useState<{ body: string; leaveOut: string[] } | null>(null);
+  /** The prompt whose list the owner checked, so "Vẽ lại" doesn't ask again. */
+  const [checked, setChecked] = useState("");
   useEffect(() => () => lib?.forEach((l) => URL.revokeObjectURL(l.url)), [lib]);
   useEffect(() => () => drawn.forEach((d) => URL.revokeObjectURL(d.url)), [drawn]);
   const desktop = helpersAvailable();
@@ -61,7 +71,10 @@ export function GeminiImagePanel(props: {
     }
   };
 
-  /** Writes the prompt if the request changed since, then has Gemini draw it. One paid picture. */
+  /**
+   * Writes the prompt if the request changed since, then has Gemini draw it. One paid picture.
+   * With real product photos, what Claude says is not the product is shown for a check first.
+   */
   const draw = async (again = false) => {
     if (!canWrite || busy) return;
     try {
@@ -73,15 +86,43 @@ export function GeminiImagePanel(props: {
         setPromptFrom(briefKey);
       }
       if (!desktop) return;
-      setBusy("Gemini đang vẽ, thường mất nửa phút…");
-      const r = await geminiDraw({ prompt: p, width: props.width, height: props.height, refs, size });
-      setDrawn((d) => [{ file: r.file, url: URL.createObjectURL(r.file), cost: r }, ...d].slice(0, 6));
-      props.onNotice(`Gemini đã vẽ xong: ${costText(r)}.`);
+      if (product && refs.length && p !== checked) {
+        const split = splitLeaveOut(p);
+        if (split.leaveOut.length) {
+          setCheck(split);
+          return;
+        }
+      }
+      await paint(p);
     } catch (e) {
       props.onError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
+  };
+
+  /** The owner checked the list: it goes back into the prompt, and Gemini draws. */
+  const confirm = async () => {
+    if (!check || busy) return;
+    const p = joinLeaveOut(check.body, check.leaveOut);
+    setPrompt(p);
+    setChecked(p);
+    setCheck(null);
+    try {
+      await paint(p);
+    } catch (e) {
+      props.onError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** One paid picture from the prompt as it stands. */
+  const paint = async (p: string) => {
+    setBusy("Gemini đang vẽ, thường mất nửa phút…");
+    const r = await geminiDraw({ prompt: p, width: props.width, height: props.height, refs, size });
+    setDrawn((d) => [{ file: r.file, url: URL.createObjectURL(r.file), cost: r }, ...d].slice(0, 6));
+    props.onNotice(`Gemini đã vẽ xong: ${costText(r)}.`);
   };
 
   const add = (files: File[]) => setRefs((r) => [...r, ...files].slice(0, 4));
@@ -151,6 +192,19 @@ export function GeminiImagePanel(props: {
               <button className="icon" title="Bỏ ảnh này" onClick={() => setRefs((r) => r.filter((_, k) => k !== i))}>
                 <X size={11} />
               </button>
+              {originals.has(refs[i]) ? (
+                <button
+                  className="icon gpt-crop"
+                  title="Bỏ cắt, dùng lại ảnh gốc"
+                  onClick={() => setRefs((r) => r.map((f, k) => (k === i ? originals.get(f)! : f)))}
+                >
+                  <Undo2 size={11} />
+                </button>
+              ) : (
+                <button className="icon gpt-crop" title="Cắt bỏ tay, dây, hộp hay đồ xung quanh" onClick={() => setCropping(i)}>
+                  <Crop size={11} />
+                </button>
+              )}
             </div>
           ))}
           {refs.length < 4 && (
@@ -207,6 +261,28 @@ export function GeminiImagePanel(props: {
           </label>
         )}
       </div>
+      {cropping !== null && refs[cropping] && (
+        <CropDialog
+          file={refs[cropping]}
+          onDone={(f) => {
+            const old = refs[cropping];
+            setCropping(null);
+            if (!f) return;
+            setOriginals((m) => new Map(m).set(f, originals.get(old) ?? old));
+            setRefs((r) => r.map((x) => (x === old ? f : x)));
+          }}
+        />
+      )}
+      {check && (
+        <LeaveOutCheck
+          items={check.leaveOut}
+          onChange={(leaveOut) => setCheck({ ...check, leaveOut })}
+          go="Đúng rồi, vẽ"
+          busy={!!busy}
+          onGo={() => void confirm()}
+          onCancel={() => setCheck(null)}
+        />
+      )}
       <button
         className="primary wide"
         onClick={() => void draw()}

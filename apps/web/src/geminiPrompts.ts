@@ -26,15 +26,51 @@
  */
 export const PRODUCT_FIDELITY = `MOST IMPORTANT, above every other instruction: the product must stay exactly as in the attached real photo, in every frame. Do not change its shape, size or proportions, colours, material, pattern or print, printed text or labels, number of wheels, parts or accessories, or any doll or character's face and hair. Do not add parts, accessories or features it does not have, and do not remove any. If anything in the scene would need the product to look different, change the scene instead. A product that looks different from what the buyer receives is false advertising.`;
 
+/**
+ * Several photos of one product: the owner often has a few shots from different sides, some not
+ * cropped, with a hand, a cable or the room in them (24/12/2026). All attached photos are one
+ * product, used together to get every detail right, and whatever is plainly not the product is
+ * listed on its own last line so the owner can check the list before anything is drawn: leaving
+ * out a real accessory would be a wrong product too.
+ */
+export const MANY_ANGLES = `When several product photos are attached, they all show the same single product from different angles or states (front, back, side, folded, close-up). Use all of them together to get every detail right, and show only one product unless asked otherwise.`;
+
+/** The last line of a prompt: what is in the photos but is not the product. */
+export const LEAVE_OUT_LABEL = "Not part of the product, leave out:";
+
+export const LEAVE_OUT_RULE = `End the prompt with one last line that starts exactly with "${LEAVE_OUT_LABEL}" and lists, comma separated and in short English words, the things in the photos that are plainly not the product: hands, fingers, cables, chargers, packaging or boxes, price tags, other toys, furniture or room clutter, another shop's text or watermark. Write "nothing" when there is none. Never list anything that could be part of the product or come with it in the box (a doll that comes with the stroller, a remote, batteries, stickers, a strap): when unsure, leave it off the list and keep it.`;
+
+/** Splits a prompt into its body and the list on its last "leave out" line. */
+export function splitLeaveOut(prompt: string): { body: string; leaveOut: string[] } {
+  const i = prompt.lastIndexOf(LEAVE_OUT_LABEL);
+  if (i < 0) return { body: prompt.trim(), leaveOut: [] };
+  const list = prompt
+    .slice(i + LEAVE_OUT_LABEL.length)
+    .split(/\n/)[0]
+    // Only the list itself, not the sentence after it ("Remove these completely...").
+    .split(/\.(?:\s|$)/)[0]
+    .split(/[,;]/)
+    .map((x) => x.trim().replace(/\.$/, ""))
+    .filter((x) => x && !/^(nothing|none|n\/a)$/i.test(x));
+  const rest = prompt.slice(i).split(/\n/).slice(1).join("\n");
+  return { body: `${prompt.slice(0, i)}${rest}`.trim(), leaveOut: list };
+}
+
+/** Puts the (checked) list back as the prompt's last line. */
+export const joinLeaveOut = (body: string, leaveOut: string[]) =>
+  `${body.trim()}\n${LEAVE_OUT_LABEL} ${leaveOut.length ? `${leaveOut.join(", ")}. Remove these completely; do not replace them with anything.` : "nothing."}`;
+
 /** Rules for every picture prompt (gemini-draw, model gemini-nano-banana-3). */
 export const GEMINI_IMAGE_RULES = `Rules for the picture prompt (English):
 - Put this paragraph first in the prompt, word for word: "${PRODUCT_FIDELITY}"
 - When real product photos are attached, open with: the attached photos show the real product; use them as an exact reference and keep the product identical (shape, colours, material, pattern, printed text, parts, accessories, proportions); do not redraw, recolour, add or remove parts. Then describe the product as seen, then the scene.
+- ${MANY_ANGLES}
 - Say the frame's shape. For a vertical video frame: 9:16, the whole product (every wheel, every edge) inside the frame with clear margin on both sides, placed around the middle.
 - Keep the floor and background clean: no small loose objects unless they are the product's own accessories, shown as in the photo.
 - No text, no logo, no watermark, no price, no sale badge. Do not invent a brand.
 - People: hands and bodies are fine; no clear face of a child.
-- Light and mood that suit the product; one clear idea per picture.`;
+- Light and mood that suit the product; one clear idea per picture.
+- ${LEAVE_OUT_RULE}`;
 
 /** Rules for every clip prompt (gemini-api video, model gemini-omni-1.2-flash). */
 export const GEMINI_VIDEO_RULES = `Rules for the video prompt (English):
@@ -74,17 +110,21 @@ export function motionPromptRequest(opts: { product: string; points: string[]; s
 
 It will become one scene of a short vertical sales video (Shopee Video, TikTok Shop), made with Google Gemini.
 ${facts.length ? `${facts.join("\n")}\n` : ""}
-${opts.needsFrame ? `Step 1, a picture prompt: Gemini redraws the photo as a clean vertical 9:16 frame. Follow these rules:
+Step 1, a picture prompt: Gemini redraws the photo as a clean vertical 9:16 frame. ${
+    opts.needsFrame
+      ? "The photo is not vertical, so this step is needed."
+      : 'The photo is already vertical: write this step only if the photo shows things that are not the product (a hand, a cable, a box, room clutter); otherwise give "frame" as an empty string.'
+  } Follow these rules:
 ${GEMINI_IMAGE_RULES}
 Example for a doll stroller:
 ${FRAME_EXAMPLE}
 
-` : ""}Step ${opts.needsFrame ? 2 : 1}, a video prompt: Gemini Omni moves ${opts.needsFrame ? "that frame" : "this photo"} for ${opts.seconds} seconds. Pick the one movement that best sells this product (in use, folding, opening, a child playing with it), as seen or clearly implied by the photo. Follow these rules:
+Step 2, a video prompt: Gemini Omni moves the frame from step 1 (or the photo itself when there is no frame) for ${opts.seconds} seconds. Pick the one movement that best sells this product (in use, folding, opening, a child playing with it), as seen or clearly implied by the photo. Follow these rules:
 ${GEMINI_VIDEO_RULES}
 Example for a doll stroller:
 ${MOTION_EXAMPLE}
 
 Describe what is really in the photo; do not invent parts, accessories or features. Never let a prompt change any detail of the product: a wrong product in an ad can get the shop sued. Write both prompts in English.
 Return only one JSON object, no explanation:
-{${opts.needsFrame ? '"frame": "...", ' : ""}"motion": "..."}`;
+{"frame": "...", "motion": "..."}`;
 }
