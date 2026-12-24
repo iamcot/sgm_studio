@@ -31,6 +31,7 @@ pub fn parse(text: &str) -> Vec<Caption> {
             start_ms: start,
             end_ms: end,
             text: words.join("\n"),
+            position: None,
         });
     }
     out.sort_by_key(|c| c.start_ms);

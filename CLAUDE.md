@@ -124,6 +124,19 @@
   "Làm lại" keeps the frame and prompt and makes only the clip again. `ProductVideoRequest.clips`
   carries them; `productVideoCommands({ videos })` shows a clip silent (volume 0, no zoom) in its
   photo's scenes, each reuse starting a little further in.
+- Storyboard (24/12, the owner's first auto video showed the accessories while the voice talked
+  about the canopy, and changed photo mid-sentence): `storyboard.ts` shows Claude each photo as a
+  9:16 still and each clip as a strip of frames with their seconds (one image per picture, at
+  most 8, the limit of `claude_ask_images`), next to every line. It answers per line the pictures
+  (1 or 2), a clip's `from_ms`, a text `spot` (top 0.22 or low 0.6, `SPOT_Y`), a rewritten line
+  when no picture shows it, or a note on the missing scene. The dialog shows the board for the
+  owner to change before "Ráp video"; on the desktop, making a video always goes through it.
+  `planBoard` keeps a line on its own pictures; `Caption.position` (core) places each subtitle.
+  The name layer is dropped when a line says the name, and the call to buy has no subtitle.
+- `ProductInfo.wish`: the owner's own ask, passed to every Claude step in the dialog (`wishLine`,
+  `motionPromptRequest`, `boardRequest`); it never overrides the no-price and product rules.
+- Clips made before come back in through "Clip đã có" (library Video folder or the computer): a
+  still of the clip becomes the photo and the clip its `PhotoClip`, with no cost.
 - Clip camera moves: `ClipZoom` (in, out, pan_left/right/up/down; `scale_at`, `offset_at`) and
   `Clip.float` (`ClipFloat::box_at`: a cut-out over the picture that bobs and moves 1.5x the
   camera). The web player and export mirror these in video.ts `motionAt`; keep them in step.

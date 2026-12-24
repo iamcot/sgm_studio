@@ -58,6 +58,15 @@ function toKindScript(kind: VideoKind, roles: LineRole[], raw: { hooks?: unknown
 }
 
 /** The prompt for a script from what the user typed, in the kind they picked. */
+/**
+ * The owner's own ask for this video, passed to every Claude step. It shapes the ideas, never the
+ * standing rules: no price on screen and no changed product, whatever it says.
+ */
+export const wishLine = (info: { wish?: string }) =>
+  info.wish?.trim()
+    ? `\nYêu cầu riêng của người bán cho video này (làm theo, trừ khi trái với các quy tắc dưới đây): "${info.wish.trim()}"\n`
+    : "";
+
 export function scriptPrompt(info: ProductInfo): { prompt: string; roles: LineRole[] } {
   const style = productStyle(info.style);
   const kind = videoKind(info.kind);
@@ -75,7 +84,7 @@ Kiểu video: ${kind.name}, ${kind.note.toLowerCase()}.
 
 Thông tin sản phẩm (chỉ dùng đúng những gì có ở đây):
 ${facts.map((f) => `- ${f}`).join("\n")}
-
+${wishLine(info)}
 ${SCRIPT_RULES}
 
 Lời đọc gồm đúng ${roles.length} câu theo thứ tự:
@@ -174,7 +183,7 @@ ${[
 ]
   .filter(Boolean)
   .join("\n")}
-
+${wishLine(info)}
 ${SCRIPT_RULES}
 
 Có 5 kiểu video:
@@ -383,11 +392,11 @@ export async function geminiVideo(opts: { prompt: string; image: Blob; seconds?:
  * Claude looks at one product photo and writes the prompts to bring it to life, by the rules in
  * geminiPrompts.ts: a 9:16 redraw first when the photo is not vertical, then the clip.
  */
-export async function motionPrompts(photo: Blob, info: { name: string; points: string[] }, seconds = 5): Promise<{ frame?: string; motion: string }> {
+export async function motionPrompts(photo: Blob, info: { name: string; points: string[]; wish?: string }, seconds = 5): Promise<{ frame?: string; motion: string }> {
   if (!isDesktop()) throw new Error("Chỉ có trong app SGM Studio trên máy tính");
   const shot = await jpegBase64(photo, 1024);
   const needsFrame = !isVertical(shot.width, shot.height);
-  const prompt = motionPromptRequest({ product: info.name, points: info.points, seconds, needsFrame });
+  const prompt = motionPromptRequest({ product: info.name, points: info.points, seconds, needsFrame, wish: info.wish });
   const { invoke } = await import("@tauri-apps/api/core");
   const reply = await invoke<string>("claude_ask_images", { prompt, images: [shot.data], model: "sonnet" });
   const a = reply.indexOf("{");

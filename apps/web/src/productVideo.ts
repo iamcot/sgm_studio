@@ -95,6 +95,27 @@ export type VideoKind = "van-de" | "ket-qua" | "chi-tiet" | "mo-hop" | "truoc-sa
 export type LineRole = "hook" | "name" | "problem" | "solution" | "before" | "after" | "unbox" | "point" | "service" | "cta";
 export type ScriptLine = { role: LineRole; text: string };
 
+// The storyboard (storyboard.ts makes it with Claude).
+/** Where the words of a line sit: the top band under the app's bar, or the lower middle. */
+export type TextSpot = "top" | "low";
+
+/** One line of the board: the pictures for it (indexes into the photos), and where its words go. */
+export type BoardRow = {
+  media: number[];
+  /** For a clip, the millisecond to start from. */
+  from_ms?: number;
+  spot: TextSpot;
+  /** Claude's word on a line that no picture shows well. */
+  note?: string;
+};
+
+export type Board = { rows: BoardRow[]; hookSpot: TextSpot };
+
+/** Caption heights for the two spots, inside the area the marketplace apps leave free. */
+export const SPOT_Y: Record<TextSpot, number> = { top: 0.22, low: 0.6 };
+
+
+
 export type KindInfo = {
   id: VideoKind;
   name: string;
@@ -174,6 +195,8 @@ export type ProductInfo = {
   cta: string;
   style: ProductStyleId;
   kind: VideoKind;
+  /** The owner's own ask for this video, in their words, for every Claude step ("nhấn mạnh gấp gọn"). */
+  wish?: string;
 };
 
 export const DEFAULT_CTA = "Bấm giỏ hàng bên dưới để xem nhé!";
@@ -324,6 +347,31 @@ const SCENE_MAX = 4000;
  * opening and the call to buy show the first photo (the product whole); the lines between go
  * through the other photos in turn, never the same photo twice in a row.
  */
+/**
+ * Scenes from the storyboard: each line shows the pictures picked for it, and a long line is cut
+ * into parts that stay on those pictures (never another photo in the middle of a sentence).
+ */
+export function planBoard(
+  lines: { role: LineRole }[],
+  times: { start: number; end: number }[],
+  board: Board,
+  photos: number,
+  total: number,
+): { from: number; to: number; photo: number; line: number; part: number }[] {
+  const out: { from: number; to: number; photo: number; line: number; part: number }[] = [];
+  times.forEach((t, i) => {
+    const from = i === 0 ? 0 : t.start - 120;
+    const to = i + 1 < times.length ? times[i + 1].start - 120 : total;
+    const picks = (board.rows[i]?.media ?? []).filter((m) => m >= 0 && m < photos);
+    const media = picks.length ? picks : [i % photos];
+    const parts = lines[i]?.role === "cta" ? 1 : Math.max(media.length, Math.ceil((to - from) / SCENE_MAX));
+    const each = (to - from) / parts;
+    for (let p = 0; p < parts; p++)
+      out.push({ from: Math.round(from + each * p), to: Math.round(p === parts - 1 ? to : from + each * (p + 1)), photo: media[Math.floor((p * media.length) / parts)], line: i, part: p });
+  });
+  return out;
+}
+
 export function planScenes(
   lines: { role: LineRole }[],
   times: { start: number; end: number }[],
@@ -442,9 +490,11 @@ export function productVideoCommands(opts: {
   videos?: ({ asset: string; ms: number } | null | undefined)[];
   /** Voice asset ids, one per line, or empty for no voice. */
   voices: string[];
+  /** The storyboard the owner checked: pictures per line and where its words sit. */
+  board?: Board;
   current: { clips: string[]; audio: string[]; layers: string[] };
 }): Command[] {
-  const { info, lines, lens, photos, voices, current, floats = [], videos = [] } = opts;
+  const { info, lines, lens, photos, voices, current, floats = [], videos = [], board } = opts;
   const style = productStyle(info.style);
   const times = lineTimes(lens, lines);
   const total = videoLength(times);
@@ -463,14 +513,20 @@ export function productVideoCommands(opts: {
   // photo Gemini brought to life shows its clip instead, silent under the voice, each time from
   // a little further in so it doesn't repeat itself.
   const used = new Map<number, number>();
-  planScenes(lines, times, photos.length, total).forEach((s, i) => {
+  const scenes = board
+    ? planBoard(lines, times, board, photos.length, total)
+    : planScenes(lines, times, photos.length, total).map((s) => ({ ...s, line: -1, part: 0 }));
+  scenes.forEach((s, i) => {
     const len = s.to - s.from;
     const v = videos[s.photo];
     const transition = i > 0 && i % 2 === 0 ? { transition: { kind: style.transitions[(i / 2 - 1) % style.transitions.length], duration_ms: 300 } } : {};
     if (v && v.ms >= len) {
       const k = used.get(s.photo) ?? 0;
       used.set(s.photo, k + 1);
-      const from = Math.min(k * 1200, v.ms - len);
+      // The storyboard says from which second the clip matches the line; else a little further in each time.
+      const row = s.line >= 0 ? board?.rows[s.line] : undefined;
+      const start = row?.from_ms != null && row.media[0] === s.photo ? row.from_ms + (s.from - Math.max(0, (times[s.line]?.start ?? 0) - 120)) : k * 1200;
+      const from = Math.max(0, Math.min(start, v.ms - len));
       commands.push({
         op: "add_clip",
         clip: { id: `sp-canh-${i + 1}`, asset: v.asset, in_ms: from, out_ms: from + len, fit: "cover", volume: 0, ...transition },
@@ -504,14 +560,17 @@ export function productVideoCommands(opts: {
     const hook = lines[hookAt].text.trim().replace(/[.…]+$/, "");
     const size = hook.length <= 18 ? 100 : hook.length <= 36 ? 88 : 74;
     // Already there in the first frame: people decide to stay in the first second.
-    const { anim_in: _, ...shown } = text("sp-cau-mo", SAFE.top + 10, 330, hook, size, "#FFFFFF", 0, hookEnd, style.anim, { ...outline, ...font }, SAFE.left, textW);
+    // Under the top bar, or lower down when the storyboard says the top covers the product.
+    const hookY = board?.hookSpot === "low" ? 900 : SAFE.top + 10;
+    const { anim_in: _, ...shown } = text("sp-cau-mo", hookY, 330, hook, size, "#FFFFFF", 0, hookEnd, style.anim, { ...outline, ...font }, SAFE.left, textW);
     layers.push(shown as Layer);
   }
 
   // The name, once, smaller, right after the opening line.
+  // When a line says the name, its subtitles already show it: no second copy at the top.
   const name = info.name.trim();
   const after = hookAt >= 0 && lines[hookAt + 1] ? span(hookAt + 1) : null;
-  if (name && after) {
+  if (name && after && at("name") < 0) {
     layers.push(
       text("sp-ten", SAFE.top + 20, 150, name, fit(name, 64, 22), "#FFFFFF", hookEnd, Math.max(hookEnd + 1500, after.end), "fade", { weight: "bold", ...outline, ...font }, SAFE.left, textW),
     );
@@ -547,10 +606,13 @@ export function productVideoCommands(opts: {
   // Subtitles in short pieces, so the video reads with the sound off. The opening line is
   // already big on screen, so it has none.
   const captions: Caption[] = [];
+  // The call to buy is already big on its panel, so it has none either. With a storyboard each
+  // line's subtitles sit where its pictures leave room.
   lines.forEach((l, i) => {
-    if (l.role === "hook") return;
+    if (l.role === "hook" || l.role === "cta") return;
+    const spot = board?.rows[i]?.spot;
     for (const p of subtitlePieces(l.text, span(i).start, span(i).end))
-      captions.push({ id: `sp-pd-${captions.length + 1}`, start_ms: p.start, end_ms: p.end, text: p.text });
+      captions.push({ id: `sp-pd-${captions.length + 1}`, start_ms: p.start, end_ms: p.end, text: p.text, ...(spot ? { position: SPOT_Y[spot] } : {}) });
   });
   commands.push({ op: "set_captions", captions });
   return commands;

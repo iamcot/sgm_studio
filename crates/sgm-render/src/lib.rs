@@ -209,7 +209,7 @@ impl Renderer {
             self.draw_layer_moving(&mut canvas, layer, scale, motion);
         }
         if let Some(cap) = t.and_then(|t| doc.caption_at(t)) {
-            self.draw_caption(&mut canvas, doc, &cap.text, scale);
+            self.draw_caption(&mut canvas, doc, &cap.text, cap.position, scale);
         }
         Ok(canvas)
     }
@@ -337,7 +337,14 @@ impl Renderer {
     }
 
     /// Draws one subtitle line in the document's caption style, centred across the frame.
-    fn draw_caption(&mut self, canvas: &mut Pixmap, doc: &Document, words: &str, scale: f32) {
+    fn draw_caption(
+        &mut self,
+        canvas: &mut Pixmap,
+        doc: &Document,
+        words: &str,
+        position: Option<f32>,
+        scale: f32,
+    ) {
         if words.trim().is_empty() || doc.is_hidden(sgm_core::Track::Captions) {
             return;
         }
@@ -362,7 +369,8 @@ impl Renderer {
         };
         let max_w = w * 0.86;
         let (tw, th) = self.measure_text_size(&text, max_w);
-        let y = (style.position * h - th / 2.0).clamp(0.0, (h - th).max(0.0));
+        let at = position.unwrap_or(style.position).clamp(0.0, 1.0);
+        let y = (at * h - th / 2.0).clamp(0.0, (h - th).max(0.0));
         if let Some(bg) = style.background {
             let pad = font_size * 0.35;
             let bw = tw + pad * 2.0;

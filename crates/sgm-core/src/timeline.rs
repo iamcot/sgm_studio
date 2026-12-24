@@ -310,6 +310,10 @@ pub struct Caption {
     pub start_ms: u64,
     pub end_ms: u64,
     pub text: String,
+    /// Where this line sits, 0 (top) to 1 (bottom), instead of the style's position: a sales
+    /// video moves its subtitles off the product scene by scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<f32>,
 }
 
 impl Caption {

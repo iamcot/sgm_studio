@@ -104,12 +104,12 @@ export const isVertical = (width: number, height: number) => width / height <= 0
  * What Claude is asked, to turn one product photo into the two prompts: the 9:16 frame (only
  * when the photo is not vertical already) and the clip. It looks at the photo first.
  */
-export function motionPromptRequest(opts: { product: string; points: string[]; seconds: number; needsFrame: boolean }): string {
+export function motionPromptRequest(opts: { product: string; points: string[]; seconds: number; needsFrame: boolean; wish?: string }): string {
   const facts = [opts.product.trim() ? `Product: ${opts.product.trim()}` : "", ...opts.points.filter(Boolean).map((p) => `Selling point: ${p}`)].filter(Boolean);
   return `There is a product photo of an online toy shop in the current folder: anh-1.jpg. Use the Read tool to look at it carefully first.
 
 It will become one scene of a short vertical sales video (Shopee Video, TikTok Shop), made with Google Gemini.
-${facts.length ? `${facts.join("\n")}\n` : ""}
+${facts.length ? `${facts.join("\n")}\n` : ""}${opts.wish?.trim() ? `The seller's own ask for this video (follow it unless it breaks a rule below): "${opts.wish.trim()}"\n` : ""}
 Step 1, a picture prompt: Gemini redraws the photo as a clean vertical 9:16 frame. ${
     opts.needsFrame
       ? "The photo is not vertical, so this step is needed."

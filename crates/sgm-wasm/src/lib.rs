@@ -118,6 +118,9 @@ impl Studio {
         if let Some(c) = doc.caption_at(t) {
             key.push_str("cap:");
             key.push_str(&c.id);
+            if let Some(at) = c.position {
+                key.push_str(&format!("@{at:.3}"));
+            }
         }
         key
     }

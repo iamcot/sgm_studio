@@ -735,3 +735,25 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .gem-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border-radius: 999px; background: var(--surface); font-size: 12px; }
 .gem-chip button.icon { width: 16px; height: 16px; padding: 0; display: grid; place-items: center; border-radius: 50%; }
 .pv-check { display: grid; gap: 6px; }
+
+/* Clips made before, and the storyboard. */
+.pv-add-clip { display: grid; place-items: center; gap: 4px; align-content: center; cursor: default; }
+.pv-add-clip .row { display: flex; gap: 4px; }
+.pv-add-clip .row button { font-size: 11px; padding: 3px 6px; display: inline-flex; align-items: center; gap: 3px; }
+.pv-cliplib { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.pv-cliplib button { font-size: 12px; padding: 4px 8px; display: inline-flex; align-items: center; gap: 4px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pv-board { display: grid; gap: 6px; margin: 10px 0; padding: 10px; border-radius: 10px; background: var(--soft); }
+.pv-board h5 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
+.pv-board h5 button { margin-left: auto; }
+.pv-row { display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px; border-radius: 8px; background: var(--surface); }
+.pv-row.note { outline: 1px solid var(--warn, #d97706); }
+.pv-row-pic { position: relative; width: 54px; height: 96px; padding: 0; border-radius: 6px; overflow: hidden; border: none; background: #000; }
+.pv-row-pic img, .pv-row-pic video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pv-row-pic small { position: absolute; left: 3px; bottom: 3px; padding: 0 5px; border-radius: 999px; font-size: 10px; background: rgb(0 0 0 / 0.65); color: #fff; }
+.pv-row > div { display: grid; gap: 2px; min-width: 0; }
+.pv-row > div small { font-size: 11px; color: var(--muted); }
+.pv-row > div span { font-size: 13px; }
+.pv-row > div em { font-size: 11px; color: var(--warn, #b45309); font-style: normal; }
+.pv-row > button.small { font-size: 11px; white-space: nowrap; }
+.pv-form textarea { font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); resize: vertical; width: 100%; box-sizing: border-box; }
+.pv-row-pic small { display: inline-flex; align-items: center; gap: 2px; }

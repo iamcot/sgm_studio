@@ -313,7 +313,8 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
     // The opening line is on screen from the first frame; every other line has subtitles.
     const hook = d.layers.find((l) => l.id === "sp-cau-mo");
     assert.ok(hook && hook.time.start_ms === 0 && hook.text === lines[0].text.replace(/[.…]+$/, ""));
-    assert.ok(d.captions.length >= lines.length - 1);
+    // The opening line is big on screen and the call to buy has its panel: the rest have subtitles.
+    assert.ok(d.captions.length >= lines.length - 2);
     assert.ok(d.captions.every((c) => c.text.split(" ").length <= 9));
     // Nothing on screen or in the subtitles names a price.
     for (const w of pv.videoWords(d)) assert.equal(pv.findMoney(w), null, w);
@@ -346,6 +347,38 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
     assert.ok(moving.length >= 1 && !d.clips.some((c) => c.asset === "p1"), "the clip takes the photo's place");
     for (const c of moving) assert.ok(c.volume === 0 && c.out_ms <= 5000 && !c.zoom, JSON.stringify(c));
     assert.ok(d.clips.some((c) => c.asset === "p2" && c.zoom), "a still photo still moves the camera");
+    sv.free();
+  }
+  // With a storyboard: each line shows its own pictures (no other photo mid-sentence), a clip
+  // starts where the board says, and subtitles sit where the board leaves room.
+  {
+    const info = { name: "xe đẩy", points: ["Gấp gọn một tay", "Có mái che"], service: "Tư vấn nhiệt tình", cta: "", style: "nang-dong", kind: "chi-tiet" };
+    const lines = pv.writeScript(info);
+    const lens = lines.map((l, i) => (i === 2 ? 6000 : pv.estimateMs(l.text)));
+    const rows = lines.map((_, i) => ({ media: i === 2 ? [1] : [i % 3], spot: i % 2 ? "top" : "low", ...(i === 2 ? { from_ms: 1500 } : {}) }));
+    const board = { rows, hookSpot: "low" };
+    const sv = new Studio(JSON.stringify({ width: 1080, height: 1080, background: "#000000", layers: [] }));
+    const commands = pv.productVideoCommands({
+      info, lines, lens, photos: ["p1", "p2", "p3"], videos: [null, { asset: "c2", ms: 5000 }, null], board,
+      voices: [], current: { clips: [], audio: [], layers: [] },
+    });
+    sv.apply(JSON.stringify({ op: "batch", commands }));
+    const d = JSON.parse(sv.documentJson());
+    const times = pv.lineTimes(lens, lines);
+    // Every scene inside line 2 is its clip, from 1.5 s on.
+    const inLine = d.clips.filter((c, k) => {
+      let at = 0;
+      for (let j = 0; j < k; j++) at += d.clips[j].out_ms - d.clips[j].in_ms;
+      return at >= times[2].start - 200 && at < times[3].start - 200;
+    });
+    assert.ok(inLine.length >= 2 && inLine.every((c) => c.asset === "c2"), JSON.stringify(inLine));
+    assert.equal(inLine[0].in_ms, 1500);
+    const hook = d.layers.find((l) => l.id === "sp-cau-mo");
+    assert.ok(hook.frame.y >= 800, "the opening line moved down");
+    assert.ok(!d.layers.some((l) => l.id === "sp-ten"), "no second copy of the name");
+    assert.ok(d.captions.some((c) => c.position === 0.22) && d.captions.some((c) => c.position === 0.6));
+    assert.ok(!d.captions.some((c) => /giỏ hàng/i.test(c.text)), "the call to buy has its panel, no subtitle");
+    sv.renderOverlayRgba(0.1, d.captions.find((c) => c.position === 0.22).start_ms + 50);
     sv.free();
   }
   // A price typed anywhere stops the video.

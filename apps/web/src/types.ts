@@ -68,7 +68,7 @@ export type AudioItem = {
   fade_in_ms?: number;
   fade_out_ms?: number;
 };
-export type Caption = { id: string; start_ms: number; end_ms: number; text: string };
+export type Caption = { id: string; start_ms: number; end_ms: number; text: string; /** This line's own place, 0 (top) to 1 (bottom), instead of the style's. */ position?: number };
 export type CaptionStyle = {
   font?: string;
   size: number;

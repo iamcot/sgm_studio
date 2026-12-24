@@ -4,7 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import { CropDialog } from "./cropDialog";
 import { joinLeaveOut, sceneOnly, splitLeaveOut } from "./geminiPrompts";
 import { LeaveOutCheck } from "./leaveOut";
-import { Clapperboard, Crop, ImagePlus, Mic, RefreshCw, RotateCcw, Sparkles, Undo2, X } from "lucide-react";
+import { pickFiles as pickAny } from "./files";
+import { libraryState, listLibrary, readLibrary, type LibEntry } from "./library";
+import { stillOf, storyboard, type Board, type TextSpot } from "./storyboard";
+import { Clapperboard, Crop, FolderOpen, ImagePlus, LayoutList, Mic, RefreshCw, RotateCcw, Sparkles, Undo2, X } from "lucide-react";
 import {
   DEFAULT_CTA,
   PRODUCT_STYLES,
@@ -51,6 +54,8 @@ export type ProductVideoRequest = {
   voice: VoiceSettings | null;
   /** For each photo, its Gemini clip (the photo brought to life), if it has one. */
   clips: (File | null)[];
+  /** The storyboard the owner checked, one row per line sent. */
+  board?: Board;
 };
 
 /** A photo brought to life by Gemini, with the prompts, so it can be made again for less. */
@@ -85,6 +90,8 @@ export type ProductDraft = {
   scripts: KindScript[];
   /** Photos Gemini brought to life. */
   clips: PhotoClip[];
+  /** Claude's storyboard and what it was made for (the photos and the lines' roles). */
+  board?: { board: Board; key: string; fixed: number[] };
 };
 
 export const emptyDraft = (): ProductDraft => ({
@@ -131,6 +138,9 @@ export function ProductVideoDialog(props: {
   const [pendingMove, setPendingMove] = useState<{ photo: File; body: string; leaveOut: string[]; motion: string } | null>(null);
   /** The photo being cropped, and each cropped photo's original, to undo the crop. */
   const [cropping, setCropping] = useState<File | null>(null);
+  const [board, setBoard] = useState(props.draft.board);
+  const [boarding, setBoarding] = useState(false);
+  const [clipLib, setClipLib] = useState<LibEntry[] | null>(null);
   const [originals, setOriginals] = useState<Map<File, File>>(() => new Map());
   const kind = videoKind(info.kind);
   const written = scripts.find((s) => s.kind === info.kind);
@@ -147,8 +157,8 @@ export function ProductVideoDialog(props: {
   // Everything typed stays with the app, so closing and opening again picks up where it was.
   const { onDraft } = props;
   useEffect(
-    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips }),
-    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips],
+    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips, board }),
+    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips, board],
   );
   const startOver = () => {
     const d = emptyDraft();
@@ -161,6 +171,7 @@ export function ProductVideoDialog(props: {
     setShots([]);
     setScripts([]);
     setClips([]);
+    setBoard(undefined);
   };
 
   /**
@@ -172,12 +183,12 @@ export function ProductVideoDialog(props: {
   const makeClip = async (photo: File, again = false) => {
     if (moving) return;
     const old = clipOf(photo);
-    if (again && old) return runClip(photo, old.motion, old.frame);
+    if (again && old?.motion) return runClip(photo, old.motion, old.frame);
     let p: { frame?: string; motion: string };
     try {
       setPendingMove(null);
       setMoving({ photo, what: "Claude đang xem ảnh và viết prompt…" });
-      p = await motionPrompts(photo, { name: info.name, points: info.points });
+      p = await motionPrompts(photo, { name: info.name, points: info.points, wish: info.wish });
     } catch (e) {
       props.onNotice(e instanceof Error ? e.message : String(e));
       setMoving(null);
@@ -326,6 +337,69 @@ export function ProductVideoDialog(props: {
   const estimate = videoLength(lineTimes(lines.map((l) => estimateMs(l.text)), lines));
   const check = checkVideo({ info, lines, photos: photos.length, lengthMs: estimate });
   const ready = photos.length > 0 && info.name.trim().length > 0 && check.problems.length === 0;
+
+  /** The lines that go into the video, and what a storyboard must have been made for. */
+  const sent = lines.filter((l) => l.text.trim());
+  const boardKey = JSON.stringify([photos.map((f) => `${f.name}|${f.size}`), clips.map((c) => `${c.photo.name}|${c.clip.size}`), sent.map((l) => l.role)]);
+  const boardFresh = !!board && board.key === boardKey && board.board.rows.length === sent.length;
+
+  /**
+   * Claude looks at every photo and clip next to each line and makes the storyboard. Lines no
+   * picture shows are rewritten to fit what there is (the owner sees which ones).
+   */
+  const makeBoard = async () => {
+    if (boarding) return;
+    setBoarding(true);
+    setClaudeMsg(null);
+    try {
+      const media = photos.slice(0, 8).map((f) => ({ still: f, clip: clipOf(f)?.clip }));
+      const r = await storyboard({ media, lines: sent, info });
+      const fixed: number[] = [];
+      let k = -1;
+      const next = lines.map((l) => {
+        if (!l.text.trim()) return l;
+        k++;
+        const t = r.texts[k];
+        if (!t || t === l.text) return l;
+        fixed.push(k);
+        return { ...l, text: t };
+      });
+      setLines(next);
+      if (fixed.length) setEdited(true);
+      setBoard({ board: r.board, key: boardKey, fixed });
+    } catch (e) {
+      setClaudeMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBoarding(false);
+    }
+  };
+
+  const setRow = (i: number, change: Partial<{ media: number[]; spot: TextSpot }>) =>
+    setBoard((b) => b && { ...b, board: { ...b.board, rows: b.board.rows.map((r, k) => (k === i ? { ...r, ...change } : r)) } });
+
+  /** Clips made before, from the library's Video folder or the computer: no need to pay again. */
+  const addClips = async (files: File[]) => {
+    for (const clip of files.slice(0, 8 - photos.length)) {
+      try {
+        const still = await stillOf(clip);
+        const url = URL.createObjectURL(clip);
+        setPhotos((p) => [...p, still].slice(0, 8));
+        setScenes((s) => [...s, still]);
+        setClips((c) => [...c, { photo: still, clip, url, motion: "", cost: "clip có sẵn, không tính thêm" }]);
+      } catch {
+        props.onNotice(`Không đọc được clip ${clip.name}`);
+      }
+    }
+    setClipLib(null);
+  };
+  const openClipLibrary = async () => {
+    if (clipLib) return setClipLib(null);
+    const state = await libraryState().catch(() => null);
+    if (!state?.ready) return props.onNotice("Chưa mở thư viện. Anh chọn thư mục ở mục Thư viện trước nhé");
+    const vids = (await listLibrary()).filter((e) => e.kind === "video").slice(0, 24);
+    if (!vids.length) return props.onNotice("Thư viện chưa có clip nào");
+    setClipLib(vids);
+  };
   const voiceOk = voiceReady(voice);
 
   return (
@@ -437,7 +511,30 @@ export function ProductVideoDialog(props: {
                   <span>{photos.length ? "Thêm ảnh" : "Chọn 1 đến 8 ảnh"}</span>
                 </button>
               )}
+              {photos.length < 8 && (
+                <div className="pv-add pv-add-clip">
+                  <Clapperboard size={20} />
+                  <span>Clip đã có</span>
+                  <div className="row">
+                    <button title="Lấy clip Gemini đã làm trong thư mục Video của thư viện" onClick={() => void openClipLibrary()}>
+                      <FolderOpen size={13} /> Thư viện
+                    </button>
+                    <button title="Chọn clip trên máy" onClick={async () => void addClips(await pickAny("video/*", true))}>
+                      <ImagePlus size={13} /> Máy
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+            {clipLib && (
+              <div className="pv-cliplib">
+                {clipLib.map((e) => (
+                  <button key={e.path} title={e.name} onClick={async () => void addClips([await readLibrary(e)])}>
+                    <Clapperboard size={13} /> {e.name}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
               className="primary wide pv-ai"
               onClick={fromPhotos}
@@ -585,6 +682,16 @@ export function ProductVideoDialog(props: {
                   onChange={(e) => set({ cta: e.target.value })}
                 />
               </label>
+              <label className="wide">
+                Yêu cầu thêm cho AI
+                <textarea
+                  rows={2}
+                  value={info.wish ?? ""}
+                  placeholder="Ví dụ: nhấn mạnh gấp gọn một tay, giọng vui, có cảnh bé đẩy xe ngoài sân"
+                  onChange={(e) => set({ wish: e.target.value })}
+                />
+              </label>
+              <p className="hint wide">Claude dùng ý này khi viết lời, phân cảnh, vẽ cảnh thiếu và làm cảnh động. Luật không ghi giá và giữ nguyên sản phẩm vẫn giữ.</p>
             </div>
 
             <h4>3. Kiểu video</h4>
@@ -714,6 +821,58 @@ export function ProductVideoDialog(props: {
               ))}
             </div>
 
+            {helpersAvailable() && photos.length > 0 && (
+              <div className="pv-board">
+                <h5>
+                  <LayoutList size={14} /> Phân cảnh
+                  <button className="ghost small" disabled={boarding} onClick={() => void makeBoard()}>
+                    <Sparkles size={13} /> {boarding ? "Claude đang xem…" : board ? "Phân cảnh lại" : "Claude phân cảnh"}
+                  </button>
+                </h5>
+                {!board && <p className="hint">Claude xem từng ảnh, từng clip và từng câu, chọn hình khớp với câu và chỗ đặt chữ không che sản phẩm. Bấm Tạo video cũng tự làm bước này trước.</p>}
+                {board && !boardFresh && <p className="hint warn">Ảnh hoặc số câu đã đổi sau lần phân cảnh trước, bấm Phân cảnh lại.</p>}
+                {board && boardFresh &&
+                  sent.map((l, i) => {
+                    const row = board.board.rows[i];
+                    const m = row.media[0] ?? 0;
+                    const c = photos[m] ? clipOf(photos[m]) : undefined;
+                    return (
+                      <div key={i} className={`pv-row${row.note ? " note" : ""}`}>
+                        <button
+                          className="pv-row-pic"
+                          title="Bấm để đổi sang hình khác"
+                          onClick={() => setRow(i, { media: [(m + 1) % photos.length] })}
+                        >
+                          <img src={urls[m]} alt="" />
+                          <small>
+                            {c && <Clapperboard size={9} />} {row.media.map((x) => x + 1).join(" + ")}
+                            {c && row.from_ms ? ` từ giây ${(row.from_ms / 1000).toFixed(1).replace(".0", "")}` : ""}
+                          </small>
+                        </button>
+                        <div>
+                          <small>{roleLabel(l.role, info.kind)}{board.fixed.includes(i) ? " · Claude sửa câu cho khớp hình" : ""}</small>
+                          <span>{l.text}</span>
+                          {row.note && <em>Cần thêm cảnh: {row.note}</em>}
+                        </div>
+                        {l.role !== "cta" && (
+                          <button
+                            className="ghost small"
+                            title="Đổi chỗ đặt chữ của câu này"
+                            onClick={() =>
+                              l.role === "hook"
+                                ? setBoard((b) => b && { ...b, board: { ...b.board, hookSpot: b.board.hookSpot === "top" ? "low" : "top" } })
+                                : setRow(i, { spot: row.spot === "top" ? "low" : "top" })
+                            }
+                          >
+                            {(l.role === "hook" ? board.board.hookSpot : row.spot) === "top" ? "Chữ trên" : "Chữ dưới"}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+
             <h4>6. Giọng đọc</h4>
             <label className="check">
               <input
@@ -761,20 +920,23 @@ export function ProductVideoDialog(props: {
           </span>
           <button
             className="primary"
-            disabled={!ready || !!props.busy || (useVoice && !voiceOk)}
-            onClick={() =>
+            disabled={!ready || !!props.busy || boarding || (useVoice && !voiceOk)}
+            onClick={() => {
+              // On the desktop, the storyboard comes first, for the owner to check.
+              if (helpersAvailable() && !boardFresh) return void makeBoard();
               props.onMake({
                 info,
-                lines: lines.filter((l) => l.text.trim()),
+                lines: sent,
                 photos,
                 cutout,
                 scenes: photos.map(isScene),
                 voice: useVoice ? voice : null,
                 clips: photos.map((f) => clipOf(f)?.clip ?? null),
-              })
-            }
+                ...(boardFresh ? { board: board!.board } : {}),
+              });
+            }}
           >
-            <Sparkles size={16} /> Tạo video
+            <Sparkles size={16} /> {boarding ? "Claude đang phân cảnh…" : helpersAvailable() && !boardFresh ? "Phân cảnh trước" : "Ráp video"}
           </button>
         </footer>
       </div>

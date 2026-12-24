@@ -1172,7 +1172,8 @@ export default function App() {
         const f = r.photos[i];
         // A whole scene (made by Gemini, say) keeps its picture: no cut-out, no style background.
         // Without the cut-out, every photo is laid in whole the same way.
-        const scene = !!r.scenes?.[i] || !r.cutout;
+        // A photo with a Gemini clip shows the clip; its still is only a fallback, so no cut-out.
+        const scene = !!r.scenes?.[i] || !r.cutout || !!r.clips?.[i];
         const key = `${fileKey(f)}|${style.id}|${scene ? "scene" : "cut"}`;
         const had = cache.framed.get(key);
         if (had && mediaRef.current[had.id] && (!had.float || mediaRef.current[had.float.asset])) {
@@ -1267,6 +1268,7 @@ export default function App() {
         floats,
         videos,
         voices,
+        ...(r.board ? { board: r.board } : {}),
         current: { clips: (doc.clips ?? []).map((c) => c.id), audio: (doc.audio ?? []).map((a) => a.id), layers: doc.layers.map((l) => l.id) },
       });
       if (run({ op: "batch", label: "Video từ ảnh sản phẩm", commands })) {
