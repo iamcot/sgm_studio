@@ -16,6 +16,23 @@ import {
 } from "./voice";
 import { helpersAvailable } from "./helpers";
 
+type VoiceItem = { id: string; name: string; note: string };
+
+/**
+ * The ElevenLabs voice list, kept on this computer so it shows at once every time; "Làm mới"
+ * fetches it again. Only ids, names and notes are kept, never a key.
+ */
+const LIST_KEY = "sgm-voice-list";
+function savedVoices(): { list: VoiceItem[]; at: number } {
+  try {
+    const v = JSON.parse(localStorage.getItem(LIST_KEY) ?? "null");
+    if (v && Array.isArray(v.list)) return { list: v.list.filter((x: VoiceItem) => x && typeof x.id === "string"), at: Number(v.at) || 0 };
+  } catch {
+    /* a broken copy is fetched again */
+  }
+  return { list: [], at: 0 };
+}
+
 export function VoiceSettingsBox({
   voice,
   onChange,
@@ -25,9 +42,8 @@ export function VoiceSettingsBox({
   onChange: (v: VoiceSettings) => void;
   sample: string;
 }) {
-  const [voices, setVoices] = useState<
-    { id: string; name: string; note: string }[]
-  >([]);
+  const [voices, setVoices] = useState<VoiceItem[]>(() => savedVoices().list);
+  const [listAt, setListAt] = useState(() => savedVoices().at);
   const [voiceMsg, setVoiceMsg] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
   const setVoiceField = (patch: Partial<VoiceSettings>) =>
@@ -39,6 +55,9 @@ export function VoiceSettingsBox({
     try {
       const list = viaClaude(voice) ? await elevenVoicesViaClaude() : await elevenVoices(voice.elKey);
       setVoices(list);
+      const at = Date.now();
+      setListAt(at);
+      localStorage.setItem(LIST_KEY, JSON.stringify({ list, at }));
       if (list.length && !list.some((v) => v.id === voice.elVoice))
         setVoiceField({ elVoice: list[0].id, elVoiceName: list[0].name });
       setVoiceMsg(
@@ -115,7 +134,7 @@ export function VoiceSettingsBox({
           )}
           <div className="row">
             <button onClick={loadVoices} disabled={!viaClaude(voice) && !voice.elKey.trim()}>
-              Lấy danh sách giọng
+              {voices.length ? "Làm mới danh sách giọng" : "Lấy danh sách giọng"}
             </button>
             <select
               value={voice.elModel}
@@ -150,6 +169,11 @@ export function VoiceSettingsBox({
                 </option>
               ))}
             </select>
+          )}
+          {voices.length > 0 && listAt > 0 && !voiceMsg && (
+            <small className="hint">
+              {voices.length} giọng, lưu trên máy từ {new Date(listAt).toLocaleDateString("vi-VN")}. Thêm giọng mới trong ElevenLabs thì bấm Làm mới.
+            </small>
           )}
           {!viaClaude(voice) && (
             <label className="field">
