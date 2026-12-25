@@ -535,6 +535,18 @@ export function ProductVideoDialog(props: {
                 ))}
               </div>
             )}
+            <label className="pv-wish">
+              <b>
+                <Sparkles size={13} /> Yêu cầu cho AI
+              </b>
+              <textarea
+                rows={2}
+                value={info.wish ?? ""}
+                placeholder="Ví dụ: kể như mẹ kể chuyện bé đi dạo, nhấn mạnh gấp gọn một tay, giọng vui"
+                onChange={(e) => set({ wish: e.target.value })}
+              />
+              <small>Claude dùng ý này khi viết lời, phân cảnh, vẽ cảnh thiếu và làm cảnh động. Luật không ghi giá và giữ nguyên sản phẩm vẫn giữ.</small>
+            </label>
             <button
               className="primary wide pv-ai"
               onClick={fromPhotos}
@@ -682,16 +694,6 @@ export function ProductVideoDialog(props: {
                   onChange={(e) => set({ cta: e.target.value })}
                 />
               </label>
-              <label className="wide">
-                Yêu cầu thêm cho AI
-                <textarea
-                  rows={2}
-                  value={info.wish ?? ""}
-                  placeholder="Ví dụ: nhấn mạnh gấp gọn một tay, giọng vui, có cảnh bé đẩy xe ngoài sân"
-                  onChange={(e) => set({ wish: e.target.value })}
-                />
-              </label>
-              <p className="hint wide">Claude dùng ý này khi viết lời, phân cảnh, vẽ cảnh thiếu và làm cảnh động. Luật không ghi giá và giữ nguyên sản phẩm vẫn giữ.</p>
             </div>
 
             <h4>3. Kiểu video</h4>

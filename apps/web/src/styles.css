@@ -725,7 +725,7 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .crop-stage img { max-width: min(88vw, 940px); max-height: 66vh; display: block; }
 .crop-box { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.5); cursor: move; outline: 1px dashed rgb(0 0 0 / 0.6); }
 .gpt-ref .gpt-crop { left: 2px; right: auto; }
-.pv-photo > button.icon.pv-crop { right: 38px; }
+.pv-photo > button.icon.pv-crop { top: 38px; }
 .gem-check { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--soft); border: 1px solid var(--accent); }
 .gem-check b { font-size: 12px; }
 .gem-check small { font-size: 11px; color: var(--muted); }
@@ -757,3 +757,7 @@ button.small { font-size: 11.5px; padding: 3px 8px; }
 .pv-row > button.small { font-size: 11px; white-space: nowrap; }
 .pv-form textarea { font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); resize: vertical; width: 100%; box-sizing: border-box; }
 .pv-row-pic small { display: inline-flex; align-items: center; gap: 2px; }
+.pv-wish { display: grid; gap: 4px; margin: 10px 0 8px; padding: 10px; border-radius: 10px; border: 1px solid var(--accent); background: var(--soft); }
+.pv-wish b { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.pv-wish textarea { font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); resize: vertical; width: 100%; box-sizing: border-box; background: var(--surface); color: var(--ink); }
+.pv-wish small { font-size: 11px; color: var(--muted); }
