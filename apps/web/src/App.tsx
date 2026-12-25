@@ -33,6 +33,7 @@ import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
 import { checkVideo, estimateMs, findMoney, framePhoto, frameScene, lineTimes, productStyle, productVideoCommands, videoLength, videoWords } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
+import { alignLines, storyText } from "./storyVoice";
 import { speak, speakViaClaude, viaClaude } from "./voice";
 import { GeminiImagePanel } from "./geminiPanel";
 import { VoiceOverPanel } from "./voicePanel";
@@ -1241,20 +1242,37 @@ export default function App() {
         const ms = mediaRef.current[id]?.duration_ms ?? added.find((m) => m.id === id)?.duration_ms ?? 0;
         videos.push(ms ? { asset: id, ms } : null);
       }
-      // 2. The voice, one line at a time, so each line's length is known.
-      if (r.voice) await prefetchVoices(r.lines.map((l) => l.text), r.voice);
+      // 2. The voice: the whole story read in one take, so it flows; where each line is said
+      // comes from the take's pauses. The same story in the same voice is read once.
       const voices: string[] = [];
-      const lens: number[] = [];
-      for (let i = 0; i < r.lines.length; i++) {
-        if (!r.voice) {
-          lens.push(estimateMs(r.lines[i].text));
-          continue;
+      let lens: number[] = r.lines.map((l) => estimateMs(l.text));
+      let take: { asset: string; ms: number; spans: { start: number; end: number }[] } | undefined;
+      if (r.voice) {
+        setBusy("Đang tạo giọng đọc cả câu chuyện…");
+        const texts = r.lines.map((l) => l.text);
+        const m = await voiceFor(storyText(texts), r.voice, 1);
+        const sound = m.sound;
+        // Without the decoded sound (never expected), the lines share the take by their length.
+        const spans = sound
+          ? alignLines(sound.getChannelData(0), sound.sampleRate, texts)
+          : alignLines(new Float32Array(Math.round(m.duration_ms * 48)).fill(0.2), 48000, texts);
+        take = { asset: m.id, ms: m.duration_ms, spans };
+        lens = spans.map((t) => t.end - t.start);
+      }
+      // A song under the voice, if the owner picked one.
+      let music: { asset: string; ms: number } | undefined;
+      if (r.music) {
+        const key = `music|${fileKey(r.music)}`;
+        let id = cache.framed.get(key)?.id;
+        if (!id || !mediaRef.current[id]) {
+          setBusy("Đang nạp nhạc nền…");
+          const m = await loadAudio(r.music, freeMedia("music"));
+          added.push(m);
+          id = m.id;
+          cache.framed.set(key, { id });
         }
-        // The same sentence in the same voice is read once; trying again costs nothing.
-        setBusy(`Đang tạo giọng đọc câu ${i + 1}/${r.lines.length}…`);
-        const m = await voiceFor(r.lines[i].text, r.voice, i + 1);
-        voices.push(m.id);
-        lens.push(Math.max(400, m.duration_ms));
+        const ms = mediaRef.current[id]?.duration_ms ?? added.find((m) => m.id === id)?.duration_ms ?? 0;
+        if (ms) music = { asset: id, ms };
       }
       const next = { ...mediaRef.current, ...Object.fromEntries(added.map((m) => [m.id, m])) };
       mediaRef.current = next;
@@ -1269,6 +1287,8 @@ export default function App() {
         videos,
         voices,
         ...(r.board ? { board: r.board } : {}),
+        ...(take ? { take } : {}),
+        ...(music ? { music } : {}),
         current: { clips: (doc.clips ?? []).map((c) => c.id), audio: (doc.audio ?? []).map((a) => a.id), layers: doc.layers.map((l) => l.id) },
       });
       if (run({ op: "batch", label: "Video từ ảnh sản phẩm", commands })) {

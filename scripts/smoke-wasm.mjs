@@ -297,7 +297,7 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
     assert.deepEqual(lines.map((l) => l.role), pv.kindRoles(kind.id, 2, true));
     assert.equal(lines[lines.length - 1].text, pv.DEFAULT_CTA);
     assert.ok(lines.some((l) => l.text === "Gấp bằng một tay."));
-    assert.ok(lines.some((l) => l.text === "Shop tư vấn nhiệt tình, gói quà."));
+    assert.ok(lines.some((l) => l.text === "Còn shop thì tư vấn nhiệt tình, gói quà."));
     const lens = lines.map((l) => pv.estimateMs(l.text));
     const check = pv.checkVideo({ info, lines, photos: 3, lengthMs: pv.videoLength(pv.lineTimes(lens, lines)) });
     assert.deepEqual(check.problems, [], kind.id);
@@ -379,6 +379,45 @@ console.log(`wasm smoke test passed (${png.length} byte PNG)`);
     assert.ok(d.captions.some((c) => c.position === 0.22) && d.captions.some((c) => c.position === 0.6));
     assert.ok(!d.captions.some((c) => /giỏ hàng/i.test(c.text)), "the call to buy has its panel, no subtitle");
     sv.renderOverlayRgba(0.1, d.captions.find((c) => c.position === 0.22).start_ms + 50);
+    sv.free();
+  }
+  // The whole story in one voice take, cut a moment after each line starts, with a song under it.
+  {
+    const info = { name: "xe đẩy", points: ["Gấp gọn một tay", "Có mái che"], service: "", cta: "", style: "nang-dong", kind: "chi-tiet" };
+    const lines = pv.writeScript(info);
+    let t = 300;
+    const spans = lines.map((l) => {
+      const s = { start: t, end: t + pv.estimateMs(l.text) };
+      t = s.end + 300;
+      return s;
+    });
+    const take = { asset: "voice-1", ms: t, spans };
+    const sv = new Studio(JSON.stringify({ width: 1080, height: 1080, background: "#000000", layers: [] }));
+    const commands = pv.productVideoCommands({
+      info, lines, lens: [], photos: ["p1", "p2"], voices: [], take, music: { asset: "music-1", ms: 60000 },
+      current: { clips: [], audio: [], layers: [] },
+    });
+    sv.apply(JSON.stringify({ op: "batch", commands }));
+    const d = JSON.parse(sv.documentJson());
+    const voice = d.audio.filter((a) => a.asset === "voice-1");
+    assert.equal(voice.length, 1);
+    assert.equal(voice[0].out_ms, take.ms);
+    // Each picture change comes just after its line starts (the voice leads the cut).
+    let at = 0;
+    const cuts = d.clips.map((c) => {
+      const from = at;
+      at += c.out_ms - c.in_ms;
+      return from;
+    });
+    for (let i = 1; i < lines.length; i++) {
+      const start = spans[i].start + 150;
+      assert.ok(cuts.some((c) => c >= start && c <= start + pv.CUT_LAG + 20), `no cut after line ${i + 1}`);
+    }
+    // The song is quiet under the voice and louder after it.
+    const songs = d.audio.filter((a) => a.asset === "music-1");
+    assert.equal(songs.length, 2);
+    assert.ok(songs[0].volume < 0.2 && songs[1].volume > songs[0].volume);
+    assert.ok(songs[0].start_ms + (songs[0].out_ms - songs[0].in_ms) >= spans[spans.length - 1].end + 150);
     sv.free();
   }
   // A price typed anywhere stops the video.

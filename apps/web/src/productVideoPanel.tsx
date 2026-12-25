@@ -56,6 +56,8 @@ export type ProductVideoRequest = {
   clips: (File | null)[];
   /** The storyboard the owner checked, one row per line sent. */
   board?: Board;
+  /** A song to lay low under the voice. */
+  music?: File;
 };
 
 /** A photo brought to life by Gemini, with the prompts, so it can be made again for less. */
@@ -92,6 +94,8 @@ export type ProductDraft = {
   clips: PhotoClip[];
   /** Claude's storyboard and what it was made for (the photos and the lines' roles). */
   board?: { board: Board; key: string; fixed: number[] };
+  /** A song to lay low under the voice. */
+  music?: File;
 };
 
 export const emptyDraft = (): ProductDraft => ({
@@ -141,6 +145,8 @@ export function ProductVideoDialog(props: {
   const [board, setBoard] = useState(props.draft.board);
   const [boarding, setBoarding] = useState(false);
   const [clipLib, setClipLib] = useState<LibEntry[] | null>(null);
+  const [music, setMusic] = useState<File | undefined>(props.draft.music);
+  const [musicLib, setMusicLib] = useState<LibEntry[] | null>(null);
   const [originals, setOriginals] = useState<Map<File, File>>(() => new Map());
   const kind = videoKind(info.kind);
   const written = scripts.find((s) => s.kind === info.kind);
@@ -157,8 +163,8 @@ export function ProductVideoDialog(props: {
   // Everything typed stays with the app, so closing and opening again picks up where it was.
   const { onDraft } = props;
   useEffect(
-    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips, board }),
-    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips, board],
+    () => onDraft({ photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips, board, music }),
+    [onDraft, photos, info, lines, edited, cutout, scenes, useVoice, shots, scripts, clips, board, music],
   );
   const startOver = () => {
     const d = emptyDraft();
@@ -172,6 +178,7 @@ export function ProductVideoDialog(props: {
     setScripts([]);
     setClips([]);
     setBoard(undefined);
+    setMusic(undefined);
   };
 
   /**
@@ -391,6 +398,14 @@ export function ProductVideoDialog(props: {
       }
     }
     setClipLib(null);
+  };
+  const openMusicLibrary = async () => {
+    if (musicLib) return setMusicLib(null);
+    const state = await libraryState().catch(() => null);
+    if (!state?.ready) return props.onNotice("Chưa mở thư viện. Anh chọn thư mục ở mục Thư viện trước nhé");
+    const songs = (await listLibrary()).filter((e) => e.kind === "audio" && !e.path.startsWith("Giọng đọc/")).slice(0, 24);
+    if (!songs.length) return props.onNotice("Thư viện chưa có bài nhạc nào");
+    setMusicLib(songs);
   };
   const openClipLibrary = async () => {
     if (clipLib) return setClipLib(null);
@@ -895,6 +910,42 @@ export function ProductVideoDialog(props: {
                 }
               />
             )}
+            <div className="pv-music">
+              <b>Nhạc nền</b>
+              {music ? (
+                <span className="pv-music-on">
+                  {music.name}
+                  <button className="icon" title="Bỏ nhạc nền" onClick={() => setMusic(undefined)}>
+                    <X size={12} />
+                  </button>
+                </span>
+              ) : (
+                <span className="hint">Không có</span>
+              )}
+              <button className="ghost small" onClick={() => void openMusicLibrary()}>
+                <FolderOpen size={13} /> Thư viện
+              </button>
+              <button className="ghost small" onClick={async () => setMusic((await pickAny("audio/*"))[0] ?? music)}>
+                <ImagePlus size={13} /> Máy
+              </button>
+            </div>
+            {musicLib && (
+              <div className="pv-cliplib">
+                {musicLib.map((e) => (
+                  <button
+                    key={e.path}
+                    title={e.name}
+                    onClick={async () => {
+                      setMusic(await readLibrary(e));
+                      setMusicLib(null);
+                    }}
+                  >
+                    {e.name}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="hint">Nhạc nhỏ lót dưới giọng kể, to lên lúc hết lời. Xuất không kèm nhạc vẫn được, để dùng nhạc của sàn.</p>
             {!useVoice && (
               <p className="hint">
                 <Mic size={13} /> Không có giọng đọc thì video vẫn có chữ và phụ
@@ -935,6 +986,7 @@ export function ProductVideoDialog(props: {
                 voice: useVoice ? voice : null,
                 clips: photos.map((f) => clipOf(f)?.clip ?? null),
                 ...(boardFresh ? { board: board!.board } : {}),
+                ...(music ? { music } : {}),
               });
             }}
           >

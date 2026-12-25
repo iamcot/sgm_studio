@@ -133,6 +133,13 @@
   owner to change before "Ráp video"; on the desktop, making a video always goes through it.
   `planBoard` keeps a line on its own pictures; `Caption.position` (core) places each subtitle.
   The name layer is dropped when a line says the name, and the call to buy has no subtitle.
+- Story, not captions (25/12, the owner: lines read like narration over clips): `SCRIPT_RULES`
+  asks for one flowing story with a point of view, each line joined to the one before, selling
+  points woven into actions, no "Đây là..." openers. The voice is one take of the whole story
+  (`storyText`), split back into lines at its pauses (`alignLines` in storyVoice.ts, tested by
+  scripts/test-story-voice.mjs), so it works for every voice service. Pictures change `CUT_LAG`
+  ms after a line starts (`cutAt`, a J-cut); a soft fade only inside a line. An optional song
+  (`music`) sits at 0.14 under the voice and comes up after it.
 - `ProductInfo.wish`: the owner's own ask, passed to every Claude step in the dialog (`wishLine`,
   `motionPromptRequest`, `boardRequest`); it never overrides the no-price and product rules.
 - Clips made before come back in through "Clip đã có" (library Video folder or the computer): a

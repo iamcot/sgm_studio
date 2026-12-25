@@ -18,23 +18,30 @@ const SCRIPT_RULES = `Quy tắc bắt buộc:
 - Không bao giờ nói giá, số tiền, phần trăm, giảm giá, sale, freeship, voucher hay khuyến mãi, kể cả nói tránh: cùng một video đăng ở nhiều sàn vào nhiều lúc, giá mỗi nơi mỗi khác. Dịch vụ của shop (nếu người bán gõ) thì được nói.
 - Chỉ nói điều thấy được trong ảnh hoặc người bán đã gõ. Không bịa số đo, thời gian dùng, chứng nhận, thương hiệu, công dụng, số lượng đã bán hay lời khen của khách.
 - Không hối thúc giả như "sắp hết hàng", "chỉ hôm nay".
-- Tiếng Việt tự nhiên như người bán hàng nói chuyện, không emoji, không hashtag.
-- Câu mở tối đa 9 chữ, hiện to trên màn hình trong 3 giây đầu: sản phẩm là chủ đề, người xem hiểu ngay video nói về gì. Kiểu câu mở tốt: nêu một nỗi phiền quen thuộc ("Gấp xe đẩy mãi không xong?"), khoe kết quả ("Gấp gọn chỉ bằng một tay"), một câu hỏi, hoặc một khẳng định mạnh nhưng đúng với điều thấy trong ảnh.
-- Mỗi câu khác tối đa 14 chữ. Cả bài khoảng 60 đến 85 chữ để video dài 21 đến 34 giây.
-- Câu cuối mời bấm giỏ hàng bên dưới.`;
+
+Cách kể (quan trọng nhất):
+- Viết thành MỘT câu chuyện ngắn liền mạch, giọng đọc một hơi từ đầu đến cuối như một người thật đang kể cho bạn nghe. Không phải thuyết minh cho từng ảnh, không đọc danh sách tính năng.
+- Chọn một góc kể và giữ đến cuối: mẹ kể chuyện con, góc nhìn của bé, một khoảnh khắc trong ngày (đi dạo, sinh nhật, mở quà). Câu chuyện có mở, có diễn biến, có kết.
+- Mỗi câu nối vào câu trước bằng ý hoặc từ chuyển tự nhiên ("thế là", "mà nè", "đã vậy còn", "nhờ vậy", "đến lúc", "chưa hết đâu"), trừ câu mở. Đọc liền các câu phải thấy trôi như một đoạn văn nói.
+- Không mở câu bằng "Đây là", "Sản phẩm có", "Kèm theo có", "Ngoài ra". Không gọi tên các phần như đọc thông số.
+- Điểm nổi bật lồng vào một hành động hay cảm xúc trong câu chuyện (ví dụ: "bé gấp xe lại chỉ bằng một tay rồi chạy theo mẹ"), không nói kiểu liệt kê.
+- Câu mời mua là lời kết của câu chuyện, nhẹ nhàng, rồi mới mời bấm giỏ hàng bên dưới.
+- Tiếng Việt tự nhiên như nói chuyện, không emoji, không hashtag. Mỗi câu kết thúc bằng dấu chấm, chấm hỏi hoặc chấm than.
+- Câu mở tối đa 9 chữ, hiện to trên màn hình trong 3 giây đầu: sản phẩm hay câu chuyện là chủ đề, người xem hiểu ngay video nói về gì. Kiểu câu mở tốt: một nỗi phiền quen thuộc ("Gấp xe đẩy mãi không xong?"), khoe kết quả ("Gấp gọn chỉ bằng một tay"), một câu hỏi, hay mở đầu một chuyện ("Sáng nay bé nhà mình đòi đi dạo").
+- Mỗi câu khác tối đa 18 chữ. Cả bài khoảng 60 đến 90 chữ để video dài 21 đến 34 giây.`;
 
 /** What each line does, for Claude. */
 const ROLE_HELP: Record<LineRole, string> = {
   hook: "câu mở",
-  name: "giới thiệu tên sản phẩm",
+  name: "sản phẩm xuất hiện trong câu chuyện, nhắc tên tự nhiên, nối với câu mở",
   problem: "nêu một nỗi phiền quen thuộc mà sản phẩm giải quyết",
   solution: "sản phẩm xuất hiện và xử lý đúng điều câu trước nói (ở kiểu Kết quả trước: vì sao có được kết quả ở câu mở)",
   before: "cách cũ, khi chưa có sản phẩm, bất tiện ra sao",
   after: "có sản phẩm rồi thì khác thế nào",
   unbox: "mở hộp, bên trong có những gì",
-  point: "một điểm nổi bật, mỗi câu một điểm, theo đúng thứ tự",
-  service: "nói dịch vụ của shop",
-  cta: "mời bấm giỏ hàng bên dưới",
+  point: "một điểm nổi bật lồng vào một hành động trong câu chuyện, mỗi câu một điểm, theo đúng thứ tự, nối với câu trước",
+  service: "câu chuyện chuyển sang shop một cách tự nhiên: dịch vụ của shop",
+  cta: "kết câu chuyện, rồi mời bấm giỏ hàng bên dưới",
 };
 
 const rolesText = (roles: LineRole[]) =>

@@ -260,18 +260,25 @@ export function writeScript(p: ProductInfo, hook?: string): ScriptLine[] {
   const points = p.points.map((x) => x.trim()).filter(Boolean).slice(0, 4);
   const say: Record<Exclude<LineRole, "point">, string> = {
     hook: hook?.trim() || style.hook,
-    name: `Đây là ${name}`,
+    name: `Và rồi mình gặp ${name}`,
     problem: "Tìm mãi chưa được món vừa ý?",
-    solution: `Có ${name} là xong`,
+    solution: `Thế là có ${name}, xong ngay`,
     before: "Trước đây khá bất tiện",
-    after: `Giờ đã có ${name}`,
+    after: `Giờ có ${name} rồi, khác hẳn luôn`,
     unbox: `Mở hộp ${name} cùng mình nhé`,
-    service: p.service.trim() ? `Shop ${lowerFirst(p.service.trim())}` : "",
+    service: p.service.trim() ? `Còn shop thì ${lowerFirst(p.service.trim())}` : "",
     cta: p.cta.trim() || DEFAULT_CTA,
   };
+  // Without Claude the points still read as one story, each joined to the one before.
+  const joins = ["", "Mà nè, ", "Đã vậy còn ", "Chưa hết đâu, "];
   let k = 0;
+  const point = () => {
+    const x = points[k];
+    const j = joins[k++] ?? "";
+    return x ? `${j}${j ? lowerFirst(x) : x}` : "";
+  };
   return kindRoles(p.kind, points.length, !!p.service.trim())
-    .map((role) => ({ role, text: sentence(role === "point" ? points[k++] : say[role]) }))
+    .map((role) => ({ role, text: sentence(role === "point" ? point() : say[role]) }))
     .filter((l) => l.text.length > 0);
 }
 
@@ -328,8 +335,8 @@ export function checkVideo(opts: { info: ProductInfo; lines: ScriptLine[]; photo
   if (!hook?.text.trim()) problems.push("Chưa có câu mở.");
   else if (words(hook.text).length > HOOK_WORDS)
     warnings.push(`Câu mở dài ${words(hook.text).length} chữ; tối đa ${HOOK_WORDS} chữ thì người xem mới đọc kịp.`);
-  const long = lines.filter((l) => words(l.text).length > 16).length;
-  if (long) warnings.push(`${long} câu dài quá 16 chữ, phụ đề sẽ chạy nhanh.`);
+  const long = lines.filter((l) => words(l.text).length > 20).length;
+  if (long) warnings.push(`${long} câu dài quá 20 chữ, phụ đề sẽ chạy nhanh.`);
   const secs = Math.round(lengthMs / 1000);
   if (lengthMs < GOOD_LENGTH.min) warnings.push(`Video khoảng ${secs} giây, hơi ngắn; 21 đến 34 giây giữ người xem tốt nhất.`);
   if (lengthMs > GOOD_LENGTH.max) warnings.push(`Video khoảng ${secs} giây, hơi dài; bớt một hai câu cho dưới 34 giây.`);
@@ -348,6 +355,17 @@ const SCENE_MAX = 4000;
  * through the other photos in turn, never the same photo twice in a row.
  */
 /**
+ * Where the picture changes for line `i`: a moment after its voice starts, so the next part of
+ * the story is heard before it is seen (a J-cut), which keeps the telling flowing over the cut.
+ */
+export const CUT_LAG = 180;
+export function cutAt(times: { start: number; end: number }[], i: number): number {
+  if (i === 0) return 0;
+  const t = times[i];
+  return Math.max(t.start, Math.min(t.start + CUT_LAG, t.end - 300));
+}
+
+/**
  * Scenes from the storyboard: each line shows the pictures picked for it, and a long line is cut
  * into parts that stay on those pictures (never another photo in the middle of a sentence).
  */
@@ -360,8 +378,8 @@ export function planBoard(
 ): { from: number; to: number; photo: number; line: number; part: number }[] {
   const out: { from: number; to: number; photo: number; line: number; part: number }[] = [];
   times.forEach((t, i) => {
-    const from = i === 0 ? 0 : t.start - 120;
-    const to = i + 1 < times.length ? times[i + 1].start - 120 : total;
+    const from = cutAt(times, i);
+    const to = i + 1 < times.length ? cutAt(times, i + 1) : total;
     const picks = (board.rows[i]?.media ?? []).filter((m) => m >= 0 && m < photos);
     const media = picks.length ? picks : [i % photos];
     const parts = lines[i]?.role === "cta" ? 1 : Math.max(media.length, Math.ceil((to - from) / SCENE_MAX));
@@ -377,12 +395,12 @@ export function planScenes(
   times: { start: number; end: number }[],
   photos: number,
   total: number,
-): { from: number; to: number; photo: number }[] {
+): { from: number; to: number; photo: number; line: number; part: number }[] {
   if (!photos) return [];
   const bounds = times.length
-    ? times.map((t, i) => ({ from: i === 0 ? 0 : t.start - 120, to: i + 1 < times.length ? times[i + 1].start - 120 : total, role: lines[i]?.role }))
-    : [{ from: 0, to: total, role: "hook" as LineRole }];
-  const out: { from: number; to: number; photo: number }[] = [];
+    ? times.map((_, i) => ({ from: cutAt(times, i), to: i + 1 < times.length ? cutAt(times, i + 1) : total, role: lines[i]?.role, line: i }))
+    : [{ from: 0, to: total, role: "hook" as LineRole, line: 0 }];
+  const out: { from: number; to: number; photo: number; line: number; part: number }[] = [];
   // The lines between go round all the photos, the first one last.
   const order = Array.from({ length: photos }, (_, k) => (k + 1) % photos);
   let turn = 0;
@@ -407,7 +425,7 @@ export function planScenes(
         photo = order[turn++ % photos];
         if (prev && prev.photo === photo && photos > 1) photo = order[turn++ % photos];
       }
-      out.push({ from: Math.round(b.from + each * p), to: Math.round(p === parts - 1 ? b.to : b.from + each * (p + 1)), photo });
+      out.push({ from: Math.round(b.from + each * p), to: Math.round(p === parts - 1 ? b.to : b.from + each * (p + 1)), photo, line: b.line, part: p });
     }
   }
   return out;
@@ -492,12 +510,17 @@ export function productVideoCommands(opts: {
   voices: string[];
   /** The storyboard the owner checked: pictures per line and where its words sit. */
   board?: Board;
+  /** The whole story read in one take, and where each line is said in it (ms). Replaces `voices`. */
+  take?: { asset: string; ms: number; spans: { start: number; end: number }[] };
+  /** A song under the voice: quiet while the story is told, up at the end. */
+  music?: { asset: string; ms: number };
   current: { clips: string[]; audio: string[]; layers: string[] };
 }): Command[] {
-  const { info, lines, lens, photos, voices, current, floats = [], videos = [], board } = opts;
+  const { info, lines, lens, photos, voices, current, floats = [], videos = [], board, take, music } = opts;
   const style = productStyle(info.style);
-  const times = lineTimes(lens, lines);
-  const total = videoLength(times);
+  const VOICE_AT = 150;
+  const times = take && take.spans.length === lines.length ? take.spans.map((t) => ({ start: t.start + VOICE_AT, end: t.end + VOICE_AT })) : lineTimes(lens, lines);
+  const total = take ? Math.max(videoLength(times), VOICE_AT + take.ms + 400) : videoLength(times);
   const font = style.font ? { font: style.font } : {};
   const outline = { stroke: { color: "#000000", width: 8 }, shadow: false };
 
@@ -513,19 +536,24 @@ export function productVideoCommands(opts: {
   // photo Gemini brought to life shows its clip instead, silent under the voice, each time from
   // a little further in so it doesn't repeat itself.
   const used = new Map<number, number>();
-  const scenes = board
-    ? planBoard(lines, times, board, photos.length, total)
-    : planScenes(lines, times, photos.length, total).map((s) => ({ ...s, line: -1, part: 0 }));
+  const scenes = board ? planBoard(lines, times, board, photos.length, total) : planScenes(lines, times, photos.length, total);
   scenes.forEach((s, i) => {
     const len = s.to - s.from;
     const v = videos[s.photo];
-    const transition = i > 0 && i % 2 === 0 ? { transition: { kind: style.transitions[(i / 2 - 1) % style.transitions.length], duration_ms: 300 } } : {};
+    // Hard cuts on the beat of the story; a soft one inside a line (same thought), and the
+    // style's own move into the call to buy.
+    const transition =
+      i > 0 && s.part > 0
+        ? { transition: { kind: "fade" as TransitionKind, duration_ms: 300 } }
+        : i > 0 && lines[s.line]?.role === "cta"
+          ? { transition: { kind: style.transitions[0], duration_ms: 350 } }
+          : {};
     if (v && v.ms >= len) {
       const k = used.get(s.photo) ?? 0;
       used.set(s.photo, k + 1);
       // The storyboard says from which second the clip matches the line; else a little further in each time.
-      const row = s.line >= 0 ? board?.rows[s.line] : undefined;
-      const start = row?.from_ms != null && row.media[0] === s.photo ? row.from_ms + (s.from - Math.max(0, (times[s.line]?.start ?? 0) - 120)) : k * 1200;
+      const row = board?.rows[s.line];
+      const start = row?.from_ms != null && row.media[0] === s.photo ? row.from_ms + (s.from - cutAt(times, s.line)) : k * 1200;
       const from = Math.max(0, Math.min(start, v.ms - len));
       commands.push({
         op: "add_clip",
@@ -597,11 +625,33 @@ export function productVideoCommands(opts: {
   }
   for (const l of layers) commands.push({ op: "add_layer", layer: l });
 
-  // The voice, one sound per line, each where its line starts.
-  voices.forEach((asset, i) => {
-    if (!times[i]) return;
-    commands.push({ op: "add_audio", item: { id: `sp-giong-${i + 1}`, asset, start_ms: times[i].start, in_ms: 0, out_ms: lens[i] } });
-  });
+  // The voice: the whole story in one take, or (from before) one sound per line.
+  if (take) {
+    commands.push({ op: "add_audio", item: { id: "sp-giong-1", asset: take.asset, start_ms: VOICE_AT, in_ms: 0, out_ms: take.ms } });
+  } else {
+    voices.forEach((asset, i) => {
+      if (!times[i]) return;
+      commands.push({ op: "add_audio", item: { id: `sp-giong-${i + 1}`, asset, start_ms: times[i].start, in_ms: 0, out_ms: lens[i] } });
+    });
+  }
+
+  // The song: low under the telling, up for the last second or two when the voice is done.
+  if (music && music.ms > 500) {
+    const hasVoice = !!take || voices.length > 0;
+    const talkEnd = hasVoice ? Math.min(total, (times[times.length - 1]?.end ?? 0) + 200) : 0;
+    const under = Math.min(talkEnd, music.ms);
+    if (under > 0)
+      commands.push({ op: "add_audio", item: { id: "sp-nhac-1", asset: music.asset, start_ms: 0, in_ms: 0, out_ms: under, volume: 0.14, fade_in_ms: Math.min(400, Math.floor(under / 3)) } });
+    const rest = Math.min(total - under, music.ms - under);
+    if (rest > 300) {
+      const fadeIn = hasVoice ? Math.min(300, Math.floor(rest / 3)) : 0;
+      const fadeOut = Math.max(0, Math.min(1200, rest - fadeIn - 50));
+      commands.push({
+        op: "add_audio",
+        item: { id: "sp-nhac-2", asset: music.asset, start_ms: under, in_ms: under, out_ms: under + rest, volume: hasVoice ? 0.5 : 0.6, fade_in_ms: fadeIn, fade_out_ms: fadeOut },
+      });
+    }
+  }
 
   // Subtitles in short pieces, so the video reads with the sound off. The opening line is
   // already big on screen, so it has none.
