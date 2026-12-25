@@ -140,6 +140,12 @@
   scripts/test-story-voice.mjs), so it works for every voice service. Pictures change `CUT_LAG`
   ms after a line starts (`cutAt`, a J-cut); a soft fade only inside a line. An optional song
   (`music`) sits at 0.14 under the voice and comes up after it.
+- Voice moods: each `ScriptLine` has an optional `tag` (ElevenLabs audio tag from `VOICE_TAGS`,
+  checked by `cleanTag`). It goes to the voice only, as "[tag] " before the line, when `readsTags`
+  (Eleven v3, v4, v4 Turbo); never on screen.
+- Autosave (autosave.ts, IndexedDB "sgm-autosave"): both projects (saveProject without media),
+  each media file once under its id, and the sales video draft, a few seconds after each change;
+  `reopenWork` in App brings them back at start. Undo history is not kept.
 - `ProductInfo.wish`: the owner's own ask, passed to every Claude step in the dialog (`wishLine`,
   `motionPromptRequest`, `boardRequest`); it never overrides the no-price and product rules.
 - Clips made before come back in through "Clip đã có" (library Video folder or the computer): a

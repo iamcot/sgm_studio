@@ -34,6 +34,7 @@ import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type Video
 import { checkVideo, estimateMs, findMoney, framePhoto, frameScene, lineTimes, productStyle, productVideoCommands, videoLength, videoWords } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
 import { alignLines, readsTags, storyText } from "./storyVoice";
+import { loadDraft, loadMedia, loadWork, markWritten, saveDraft, saveWork, type SavedMedia } from "./autosave";
 import { cleanTag } from "./productVideo";
 import { speak, speakViaClaude, viaClaude } from "./voice";
 import { GeminiImagePanel } from "./geminiPanel";
@@ -324,8 +325,12 @@ export default function App() {
   const libMedia = useRef(new Map<string, string>());
   // The sales-video dialog's inputs, and what was already made from them, kept for the next try.
   const productDraft = useRef<ProductDraft | null>(null);
+  const draftTimer = useRef<number | undefined>(undefined);
   const keepDraft = useCallback((d: ProductDraft) => {
     productDraft.current = d;
+    // Kept on this computer too, a moment after the last change; object links are made again on opening.
+    window.clearTimeout(draftTimer.current);
+    draftTimer.current = window.setTimeout(() => void saveDraft({ ...d, clips: d.clips.map(({ url: _, ...c }) => c) }), 1500);
   }, []);
   // How tall the top bar is, for what sits under it (the sales video dialog).
   useEffect(() => {
@@ -381,11 +386,87 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
 
+  /** Opens the work saved last time, both sides, the video's files and the sales video dialog. */
+  const reopenWork = async (): Promise<boolean> => {
+    const draft = await loadDraft<ProductDraft>();
+    if (draft && Array.isArray(draft.photos)) {
+      productDraft.current = { ...draft, clips: (draft.clips ?? []).map((c) => ({ ...c, url: URL.createObjectURL(c.clip) })) };
+    }
+    const w = await loadWork();
+    if (!w || (!w.image && !w.video)) return false;
+    try {
+      setBusy("Đang mở lại phần đang làm dở…");
+      const infos: Record<string, AssetInfo> = {};
+      const open = (bytes?: Uint8Array) => {
+        if (!bytes) return null;
+        const st = Studio.fromProject(bytes);
+        for (const id of st.assetIds()) {
+          const png = st.assetPng(id);
+          const [width, height] = st.assetSize(id);
+          if (png) infos[id] = { url: pngUrl(png), width, height };
+        }
+        return st;
+      };
+      const image = open(w.image);
+      const video = open(w.video);
+      const loaded: Record<string, VideoMedia> = {};
+      for (const id of w.media) {
+        const m = await loadMedia(id);
+        if (!m) continue;
+        const file = new File([m.file], m.name, { type: m.file.type || videoType(m.name) });
+        try {
+          loaded[id] = m.kind === "audio" ? await loadAudio(file, id) : m.kind === "image" ? await loadImage(file, id) : await loadVideo(file, id);
+        } catch {
+          /* a file that no longer opens is left out */
+        }
+      }
+      markWritten(Object.keys(loaded));
+      mediaRef.current = loaded;
+      setMedia(loaded);
+      studios.current.image = image;
+      studios.current.video = video;
+      const m: Mode = w.mode === "video" && video ? "video" : image ? "image" : "video";
+      setAssets(infos);
+      setMode(m);
+      setTool(m === "video" ? "media" : "templates");
+      setStudio(m === "video" ? video : image);
+      setNotice(`Đã mở lại phần đang làm dở lúc ${new Date(w.at).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}. Lịch sử Ctrl+Z bắt đầu lại từ đây.`);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Saves the work a few seconds after each change, so closing or rebuilding loses nothing.
+  useEffect(() => {
+    if (!studio) return;
+    const t = window.setTimeout(() => {
+      const sides = { ...studios.current, [mode]: studio };
+      const files: Record<string, SavedMedia> = {};
+      for (const m of Object.values(mediaRef.current)) files[m.id] = { name: m.name, kind: m.kind ?? "video", file: m.file };
+      void saveWork(
+        {
+          at: Date.now(),
+          mode,
+          ...(sides.image ? { image: new Uint8Array(sides.image.saveProject()) } : {}),
+          ...(sides.video ? { video: new Uint8Array(sides.video.saveProject()) } : {}),
+          media: Object.keys(files),
+        },
+        files,
+      );
+    }, 2500);
+    return () => window.clearTimeout(t);
+  }, [studio, mode, version, media]);
+
   // Load the WebAssembly core and the sample banner.
   useEffect(() => {
     let cancelled = false;
     (async () => {
       await init();
+      // Work left open last time comes back first (autosave.ts).
+      if (await reopenWork()) return;
       const s = new Studio(sampleDoc);
       const png = new Uint8Array(await (await fetch(productCarUrl)).arrayBuffer());
       s.addPngAsset("product", png);
