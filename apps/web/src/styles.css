@@ -440,6 +440,9 @@ button.wide { width: 100%; padding: 10px; }
 .tl-layer.active .tl-edge.right { border-radius: 0 6px 6px 0; }
 .tl-layer-label { font-size: 11px; padding: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .tl-layer-label b { font-weight: 700; margin-right: 4px; }
+.tl-guide {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 0; border-left: 1.5px dashed #facc15; z-index: 5; pointer-events: none;
+}
 .tl-playhead {
   position: absolute; top: 0; bottom: 0; left: 0; width: 2px; will-change: transform; margin-left: -1px; background: #f43f5e; z-index: 4;
   pointer-events: none;

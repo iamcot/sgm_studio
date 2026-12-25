@@ -143,6 +143,10 @@
 - Voice moods: each `ScriptLine` has an optional `tag` (ElevenLabs audio tag from `VOICE_TAGS`,
   checked by `cleanTag`). It goes to the voice only, as "[tag] " before the line, when `readsTags`
   (Eleven v3, v4, v4 Turbo); never on screen.
+- Timeline magnet (timeline.tsx `points`, `snapMove`, `snapEdge`): within 8 px, a dragged edge of
+  a layer, sound or subtitle lands on any other edge (scene cuts, layers, sounds, subtitles,
+  playhead, beats), whichever edge of the block is nearer; a dashed guide shows it. N or the
+  magnet button toggles it (saved in localStorage); off, only beats snap, as before.
 - Autosave (autosave.ts, IndexedDB "sgm-autosave"): both projects (saveProject without media),
   each media file once under its id, and the sales video draft, a few seconds after each change;
   `reopenWork` in App brings them back at start. Undo history is not kept.

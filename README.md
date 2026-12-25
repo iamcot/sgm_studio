@@ -74,6 +74,7 @@ Các ảnh trên do chính lõi Rust của SGM Studio vẽ ra từ file JSON tro
 - [x] **Lời kể chuyện liền mạch** (video sản phẩm): Claude viết thành một câu chuyện có góc kể, các câu nối nhau, điểm nổi bật lồng vào hành động. Giọng đọc làm một lần cho cả bài để ngữ điệu trôi, app tự tìm chỗ ngắt hơi để chia câu, hình chuyển ngay sau khi câu mới bắt đầu. Chọn được nhạc nền (thư viện hoặc máy), nhạc nhỏ dưới giọng và to lên lúc hết lời.
 - [x] **Thẻ cảm xúc cho giọng đọc** (video sản phẩm): Claude gắn cho mỗi câu một thẻ như excited, happy, playful, warm, laughs; ElevenLabs Eleven v4 hoặc v3 đọc nhấn nhá theo thẻ. Thẻ sửa được cạnh từng câu, không hiện trên video.
 - [x] **Tự lưu**: dự án Hình, Video, các tệp video và hộp thoại video bán hàng lưu trên máy vài giây một lần; tắt hay cập nhật app, mở lại là có ngay. Lịch sử Ctrl+Z bắt đầu lại từ lúc mở.
+- [x] **Nam châm trên dòng thời gian** (Video): kéo layer, nhạc hay dòng phụ đề tới gần mép một đoạn khác (chỗ nối cảnh, layer, nhạc, phụ đề, vạch xem, nhịp nhạc) là hít khít vào, có vạch vàng báo. Nút nam châm hoặc phím N để bật, tắt.
 - [x] **Dán ảnh** bằng ⌘V/Ctrl+V vào thiết kế hoặc video.
 - [x] **Ảnh tĩnh có chuyển động** (mức 1, chạy trên máy): mỗi cảnh ảnh có Tiến vào, Lùi ra, Lia trái, phải, lên, xuống. Video sản phẩm có tách nền thì sản phẩm thành lớp riêng lơ lửng nhẹ phía trước nền và đi nhanh hơn nền khi máy lia, nhìn có chiều sâu.
 - [x] **Claude tự nghĩ ý tưởng** (Vẽ ảnh bằng Gemini): bật lên thì chỉ cần thêm ảnh, Claude tự nghĩ cảnh và viết prompt đầy đủ; chữ gõ thêm chỉ là gợi ý.

@@ -2,10 +2,9 @@
 // showing when it appears, the ruler and the playhead. Every change is a core command, so it
 // can be undone; a whole drag is one undo step.
 import { memo, useEffect, useRef, useState } from "react";
-import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, Mic, ArrowLeftToLine, ArrowRightToLine, Keyboard, Eye, EyeOff, Volume2, VolumeX } from "lucide-react";
+import { Minus, Pause, Play, Plus, Scissors, Trash, Film, Blend, AudioLines, Mic, ArrowLeftToLine, ArrowRightToLine, Keyboard, Eye, EyeOff, Volume2, VolumeX, Magnet } from "lucide-react";
 import type { Command, Layer, SgmDocument, Track } from "./types";
 import { clipLen, clipStarts, formatTime, isHidden, timelineMs, type VideoMedia } from "./video";
-import { snapToBeat } from "./beats";
 import { isEmptyScene } from "./videoTemplates";
 
 const MIN_MS = 100;
@@ -34,6 +33,7 @@ const SHORTCUTS: [string[], string][] = [
   [["Ctrl", "Z"], "Hoàn tác (Ctrl+Y hoặc Ctrl+Shift+Z để làm lại)"],
   [["=", "-"], "Phóng to, thu nhỏ dòng thời gian (hoặc Ctrl + lăn chuột)"],
   [["Shift", "kéo"], "Chọn thêm dòng phụ đề"],
+  [["N"], "Bật, tắt nam châm: kéo gần mép đoạn khác là hít khít vào"],
   [["?"], "Mở, đóng bảng này"],
 ];
 
@@ -124,17 +124,72 @@ export function Timeline({
   const beatTimes = (doc.audio ?? []).flatMap((a) =>
     (media[a.asset]?.beats ?? []).filter((b) => b >= a.in_ms && b < a.out_ms).map((b) => a.start_ms + b - a.in_ms),
   );
-  const snap = (t: number) => (beatTimes.length ? snapToBeat(t, beatTimes, (8 / k) * 1000) : t);
+  // The magnet: an edge dragged within 8 pixels of another edge (a scene cut, a layer, a sound,
+  // a subtitle, the playhead) or a beat lands right on it, and a line shows where.
+  const [magnet, setMagnet] = useState(() => localStorage.getItem("sgm-magnet") !== "0");
+  const [guide, setGuide] = useState<number | null>(null);
+  const toggleMagnet = () =>
+    setMagnet((m) => {
+      localStorage.setItem("sgm-magnet", m ? "0" : "1");
+      return !m;
+    });
+  const points = (skip: string): number[] => {
+    if (!magnet) return beatTimes;
+    const out = [0, ...beatTimes];
+    starts.forEach((st, i) => out.push(st, st + clipLen(clips[i])));
+    for (const l of doc.layers) if (l.time && `layer:${l.id}` !== skip) out.push(l.time.start_ms, l.time.end_ms);
+    for (const a of doc.audio ?? []) if (`audio:${a.id}` !== skip) out.push(a.start_ms, a.start_ms + a.out_ms - a.in_ms);
+    for (const c of doc.captions ?? []) if (`cap:${c.id}` !== skip) out.push(c.start_ms, c.end_ms);
+    out.push(getTime ? getTime() : time);
+    return out;
+  };
+  const near = (t: number, pts: number[]) => {
+    let best = t;
+    let gap = (8 / k) * 1000;
+    let hit = false;
+    for (const p of pts) {
+      const d = Math.abs(p - t);
+      if (d < gap) {
+        gap = d;
+        best = p;
+        hit = true;
+      }
+    }
+    return { t: best, hit };
+  };
+  /** One edge: where it lands, and the guide line when it snapped. */
+  const snapEdge = (t: number, skip: string) => {
+    const r = near(t, points(skip));
+    setGuide(r.hit ? r.t : null);
+    return r.t;
+  };
+  /** A whole block moved by `shift`: whichever of its two edges is nearer another edge snaps. */
+  const snapMove = (s: number, en: number, shift: number, skip: string) => {
+    const pts = points(skip);
+    const a = near(s + shift, pts);
+    const b = near(en + shift, pts);
+    if (a.hit && (!b.hit || Math.abs(a.t - (s + shift)) <= Math.abs(b.t - (en + shift)))) {
+      setGuide(a.t);
+      return a.t - s;
+    }
+    if (b.hit) {
+      setGuide(b.t);
+      return b.t - en;
+    }
+    setGuide(null);
+    return shift;
+  };
   const zoomIn = () => (setUserZoom(true), setPps(Math.min(400, k * 1.5)));
   const zoomOut = () => (setUserZoom(true), setPps(Math.max(8, k / 1.5)));
   // = and - zoom the timeline, as in other video editors.
-  const zoomKeys = useRef({ zoomIn, zoomOut });
-  zoomKeys.current = { zoomIn, zoomOut };
+  const zoomKeys = useRef({ zoomIn, zoomOut, toggleMagnet });
+  zoomKeys.current = { zoomIn, zoomOut, toggleMagnet };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, select")) return;
       if (e.key === "=" || e.key === "+") zoomKeys.current.zoomIn();
       else if (e.key === "-" || e.key === "_") zoomKeys.current.zoomOut();
+      else if (e.key === "n" || e.key === "N") zoomKeys.current.toggleMagnet();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -240,17 +295,19 @@ export function Timeline({
       runMerging({ op: "update_clip", id: drag.id, out_ms }, drag.key);
     } else if (drag.kind === "layer" || drag.kind === "layer-start" || drag.kind === "layer-end") {
       let { start0: s, end0: en } = drag;
+      const skip = `layer:${drag.id}`;
       if (drag.kind === "layer") {
-        let shift = Math.max(-s, dms);
-        // The start lands on a beat of the music when it comes close to one.
-        shift = snap(s + shift) - s;
+        const shift = Math.max(-s, snapMove(s, en, Math.max(-s, dms), skip));
         s += shift;
         en += shift;
-      } else if (drag.kind === "layer-start") s = Math.min(Math.max(0, snap(s + dms)), en - MIN_MS);
-      else en = Math.max(s + MIN_MS, snap(en + dms));
+      } else if (drag.kind === "layer-start") s = Math.min(Math.max(0, snapEdge(s + dms, skip)), en - MIN_MS);
+      else en = Math.max(s + MIN_MS, snapEdge(en + dms, skip));
       runMerging({ op: "update_layer", id: drag.id, patch: { time: { start_ms: s, end_ms: en } } }, drag.key);
     } else if (drag.kind === "audio") {
-      runMerging({ op: "update_audio", id: drag.id, start_ms: Math.max(0, drag.start0 + dms) }, drag.key);
+      const a = (doc.audio ?? []).find((x) => x.id === drag.id);
+      const len = a ? a.out_ms - a.in_ms : 0;
+      const shift = snapMove(drag.start0, drag.start0 + len, Math.max(-drag.start0, dms), `audio:${drag.id}`);
+      runMerging({ op: "update_audio", id: drag.id, start_ms: Math.max(0, drag.start0 + shift) }, drag.key);
     } else if (drag.kind === "audio-in") {
       // Trimming the start keeps the rest of the song where it was.
       const d = Math.min(Math.max(-Math.min(drag.in0, drag.start0), dms), drag.out0 - drag.in0 - MIN_MS);
@@ -278,18 +335,19 @@ export function Timeline({
         setDrag({ ...drag, moved: true });
       }
       let { start0: s, end0: en } = drag;
+      const skip = `cap:${drag.id}`;
       if (drag.kind === "cap") {
-        let shift = Math.max(-s, dms);
-        shift = snap(s + shift) - s;
+        const shift = Math.max(-s, snapMove(s, en, Math.max(-s, dms), skip));
         s += shift;
         en += shift;
-      } else if (drag.kind === "cap-start") s = Math.min(Math.max(0, snap(s + dms)), en - MIN_MS);
-      else en = Math.max(s + MIN_MS, snap(en + dms));
+      } else if (drag.kind === "cap-start") s = Math.min(Math.max(0, snapEdge(s + dms, skip)), en - MIN_MS);
+      else en = Math.max(s + MIN_MS, snapEdge(en + dms, skip));
       runMerging({ op: "update_caption", id: drag.id, start_ms: s, end_ms: en }, drag.key);
     }
   };
   const onUp = () => {
     flushMove();
+    setGuide(null);
     if (drag?.kind === "cap-select") {
       // A click without a drag moves the playhead, as on the other rows.
       if (Math.abs(drag.to - drag.from) < (4 / k) * 1000) {
@@ -363,6 +421,13 @@ export function Timeline({
           <AudioLines size={16} /> Cắt khoảng lặng
         </button>
         </div>
+        <button
+          className={`icon ${magnet ? "active" : ""}`}
+          title={magnet ? "Nam châm đang bật: kéo gần mép đoạn khác là hít khít vào (N để tắt)" : "Nam châm đang tắt (N để bật)"}
+          onClick={toggleMagnet}
+        >
+          <Magnet size={16} />
+        </button>
         <button className={`icon ${shortcutsOpen ? "active" : ""}`} title="Phím tắt (?)" onClick={onToggleShortcuts}>
           <Keyboard size={16} />
         </button>
@@ -601,6 +666,7 @@ export function Timeline({
               </div>
             );
           })}
+          {guide !== null && <div className="tl-guide" style={{ transform: `translateX(${px(guide)}px)` }} />}
           <div className="tl-playhead" ref={headRef} style={{ transform: `translateX(${px(time)}px)` }} />
         </div>
       </div>
