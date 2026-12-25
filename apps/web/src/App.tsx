@@ -33,7 +33,8 @@ import { chunksToCaptions, cutCommands, quietStretches } from "./autoCaptions";
 import { VIDEO_TEMPLATES, isEmptyScene, templateCommands, templateMs, type VideoTemplate } from "./videoTemplates";
 import { checkVideo, estimateMs, findMoney, framePhoto, frameScene, lineTimes, productStyle, productVideoCommands, videoLength, videoWords } from "./productVideo";
 import { ProductVideoDialog, emptyDraft, type ProductDraft, type ProductVideoRequest } from "./productVideoPanel";
-import { alignLines, storyText } from "./storyVoice";
+import { alignLines, readsTags, storyText } from "./storyVoice";
+import { cleanTag } from "./productVideo";
 import { speak, speakViaClaude, viaClaude } from "./voice";
 import { GeminiImagePanel } from "./geminiPanel";
 import { VoiceOverPanel } from "./voicePanel";
@@ -1250,7 +1251,9 @@ export default function App() {
       if (r.voice) {
         setBusy("Đang tạo giọng đọc cả câu chuyện…");
         const texts = r.lines.map((l) => l.text);
-        const m = await voiceFor(storyText(texts), r.voice, 1);
+        // With a voice model that reads them, each line carries its mood as an audio tag.
+        const tags = readsTags(r.voice) ? r.lines.map((l) => cleanTag(l.tag)) : undefined;
+        const m = await voiceFor(storyText(texts, tags), r.voice, 1);
         const sound = m.sound;
         // Without the decoded sound (never expected), the lines share the take by their length.
         const spans = sound

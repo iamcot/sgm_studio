@@ -7,6 +7,7 @@ import { LeaveOutCheck } from "./leaveOut";
 import { pickFiles as pickAny } from "./files";
 import { libraryState, listLibrary, readLibrary, type LibEntry } from "./library";
 import { stillOf, storyboard, type Board, type TextSpot } from "./storyboard";
+import { readsTags } from "./storyVoice";
 import { Clapperboard, Crop, FolderOpen, ImagePlus, LayoutList, Mic, RefreshCw, RotateCcw, Sparkles, Undo2, X } from "lucide-react";
 import {
   DEFAULT_CTA,
@@ -14,6 +15,8 @@ import {
   ROLE_LABEL,
   VIDEO_KINDS,
   checkVideo,
+  cleanTag,
+  VOICE_TAGS,
   estimateMs,
   photoIsPlain,
   lineTimes,
@@ -806,20 +809,41 @@ export function ProductVideoDialog(props: {
               {lines.map((l, i) => (
                 <label key={i}>
                   <small>{roleLabel(l.role, info.kind)}</small>
-                  <input
-                    value={l.text}
-                    onChange={(e) => {
-                      setEdited(true);
-                      setLines((ls) =>
-                        ls.map((x, k) =>
-                          k === i ? { ...x, text: e.target.value } : x,
-                        ),
-                      );
-                    }}
-                  />
+                  <span className="pv-line">
+                    <input
+                      value={l.text}
+                      onChange={(e) => {
+                        setEdited(true);
+                        setLines((ls) =>
+                          ls.map((x, k) =>
+                            k === i ? { ...x, text: e.target.value } : x,
+                          ),
+                        );
+                      }}
+                    />
+                    <input
+                      className={`pv-tag${l.tag && !cleanTag(l.tag) ? " bad" : ""}`}
+                      value={l.tag ?? ""}
+                      list="pv-tags"
+                      placeholder="cảm xúc"
+                      title={`Cách giọng đọc câu này (ElevenLabs v3, v4): ${VOICE_TAGS.join(", ")}. Không hiện trên video.`}
+                      onChange={(e) => {
+                        setEdited(true);
+                        setLines((ls) => ls.map((x, k) => (k === i ? { ...x, tag: e.target.value } : x)));
+                      }}
+                    />
+                  </span>
                 </label>
               ))}
+              <datalist id="pv-tags">
+                {VOICE_TAGS.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
             </div>
+            {useVoice && !readsTags(voice) && lines.some((l) => l.tag) && (
+              <p className="hint">Thẻ cảm xúc chỉ có tác dụng với ElevenLabs Eleven v4 hoặc v3; giọng đang chọn sẽ bỏ qua.</p>
+            )}
 
             <div className="pv-checks">
               <b>

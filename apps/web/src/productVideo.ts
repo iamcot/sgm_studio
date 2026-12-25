@@ -93,7 +93,49 @@ export const productStyle = (id: ProductStyleId) => PRODUCT_STYLES.find((s) => s
 export type VideoKind = "van-de" | "ket-qua" | "chi-tiet" | "mo-hop" | "truoc-sau";
 
 export type LineRole = "hook" | "name" | "problem" | "solution" | "before" | "after" | "unbox" | "point" | "service" | "cta";
-export type ScriptLine = { role: LineRole; text: string };
+export type ScriptLine = {
+  role: LineRole;
+  text: string;
+  /** How the voice says it, as an ElevenLabs audio tag ("excited"); never shown on screen. */
+  tag?: string;
+};
+
+/**
+ * Audio tags the voice may get (ElevenLabs v3, v4 and v4 Turbo read them; 25/12/2026, from
+ * ElevenLabs' own list). Only warm, lively, selling moods and small human sounds: no anger,
+ * fear, accents or sound effects in a shop's video.
+ */
+export const VOICE_TAGS = [
+  "excited", "energetic", "enthusiastic", "happy", "cheerful", "playful", "amazed", "surprised", "proud",
+  "curious", "thoughtful", "warm", "warmly", "content", "peaceful", "softly", "gently", "whispers",
+  "laughs", "chuckles", "giggles", "sighs", "gasps", "pause", "slowly", "snappy",
+] as const;
+
+/** A tag Claude or the owner wrote, kept only if every part of it is on the list (at most two). */
+export function cleanTag(t: unknown): string | undefined {
+  if (typeof t !== "string") return undefined;
+  const parts = t
+    .toLowerCase()
+    .replace(/[[\]]/g, "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!parts.length || parts.length > 2 || !parts.every((x) => (VOICE_TAGS as readonly string[]).includes(x))) return undefined;
+  return parts.join(", ");
+}
+
+/** The tag a line gets without Claude. */
+export const DEFAULT_TAG: Partial<Record<LineRole, string>> = {
+  hook: "excited",
+  name: "happy",
+  problem: "sighs",
+  solution: "cheerful",
+  point: "playful",
+  after: "happy",
+  unbox: "curious",
+  service: "warm",
+  cta: "enthusiastic",
+};
 
 // The storyboard (storyboard.ts makes it with Claude).
 /** Where the words of a line sit: the top band under the app's bar, or the lower middle. */
@@ -278,7 +320,7 @@ export function writeScript(p: ProductInfo, hook?: string): ScriptLine[] {
     return x ? `${j}${j ? lowerFirst(x) : x}` : "";
   };
   return kindRoles(p.kind, points.length, !!p.service.trim())
-    .map((role) => ({ role, text: sentence(role === "point" ? point() : say[role]) }))
+    .map((role) => ({ role, text: sentence(role === "point" ? point() : say[role]), ...(DEFAULT_TAG[role] ? { tag: DEFAULT_TAG[role] } : {}) }))
     .filter((l) => l.text.length > 0);
 }
 

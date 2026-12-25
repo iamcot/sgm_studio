@@ -6,13 +6,16 @@
 // recorded, without word timings from the service.
 
 /** The whole story as one text to read, every line closed so the voice breathes between them. */
-export function storyText(lines: string[]): string {
+export function storyText(lines: string[], tags?: (string | undefined)[]): string {
   return lines
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => (/[.!?…]$/.test(l) ? l : `${l}.`))
+    .map((l, i) => ({ l: l.trim(), tag: tags?.[i] }))
+    .filter((x) => x.l)
+    .map(({ l, tag }) => `${tag ? `[${tag}] ` : ""}${/[.!?…]$/.test(l) ? l : `${l}.`}`)
     .join(" ");
 }
+
+/** Whether these voice settings read audio tags: ElevenLabs v3, v4 and v4 Turbo do. */
+export const readsTags = (v: { service: string; elModel?: string }) => v.service === "elevenlabs" && /^eleven_v(3|4)/.test(v.elModel ?? "");
 
 /** How long a line takes relative to the others: its letters, plus a little for each pause in it. */
 const weight = (line: string) => {

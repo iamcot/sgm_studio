@@ -2,7 +2,7 @@
 // See apps/desktop/src-tauri/src/helpers.rs for what each one may do.
 import { isDesktop } from "./files";
 import { GEMINI_IMAGE_RULES, LEAVE_OUT_RULE, MANY_ANGLES, PRODUCT_FIDELITY, isVertical, motionPromptRequest, withFidelity } from "./geminiPrompts";
-import { VIDEO_KINDS, kindRoles, productStyle, videoKind, type LineRole, type ProductInfo, type ScriptLine, type VideoKind } from "./productVideo";
+import { VIDEO_KINDS, VOICE_TAGS, cleanTag, kindRoles, productStyle, videoKind, type LineRole, type ProductInfo, type ScriptLine, type VideoKind } from "./productVideo";
 
 export const helpersAvailable = () => isDesktop();
 
@@ -28,7 +28,12 @@ Cách kể (quan trọng nhất):
 - Câu mời mua là lời kết của câu chuyện, nhẹ nhàng, rồi mới mời bấm giỏ hàng bên dưới.
 - Tiếng Việt tự nhiên như nói chuyện, không emoji, không hashtag. Mỗi câu kết thúc bằng dấu chấm, chấm hỏi hoặc chấm than.
 - Câu mở tối đa 9 chữ, hiện to trên màn hình trong 3 giây đầu: sản phẩm hay câu chuyện là chủ đề, người xem hiểu ngay video nói về gì. Kiểu câu mở tốt: một nỗi phiền quen thuộc ("Gấp xe đẩy mãi không xong?"), khoe kết quả ("Gấp gọn chỉ bằng một tay"), một câu hỏi, hay mở đầu một chuyện ("Sáng nay bé nhà mình đòi đi dạo").
-- Mỗi câu khác tối đa 18 chữ. Cả bài khoảng 60 đến 90 chữ để video dài 21 đến 34 giây.`;
+- Mỗi câu khác tối đa 18 chữ. Cả bài khoảng 60 đến 90 chữ để video dài 21 đến 34 giây.
+
+Giọng đọc (ElevenLabs đọc theo thẻ cảm xúc):
+- Mỗi câu kèm "tag": một thẻ tiếng Anh cho cách đọc câu đó, chọn trong danh sách: ${VOICE_TAGS.join(", ")}. Có thể ghép hai thẻ bằng dấu phẩy, ví dụ "excited, laughs".
+- Thẻ đi theo cảm xúc của câu chuyện: câu mở thường "excited" hay "curious", lúc kể nỗi phiền có thể "sighs", lúc sản phẩm xuất hiện "happy" hay "amazed", chi tiết đáng yêu "playful", dịch vụ shop "warm", lời mời "enthusiastic". Đổi thẻ khi cảm xúc đổi, đừng câu nào cũng như nhau. Thỉnh thoảng một tiếng cười nhỏ ("laughs") cho tự nhiên, tối đa một lần.
+- Thẻ chỉ để giọng đọc, không viết thẻ hay dấu ngoặc vuông vào "text".`;
 
 /** What each line does, for Claude. */
 const ROLE_HELP: Record<LineRole, string> = {
@@ -54,9 +59,13 @@ const textOf = (x: unknown) => (x && typeof x === "object" && "text" in x ? Stri
 
 /** Turns Claude's answer for one kind into a script, or null when it is short of lines. */
 function toKindScript(kind: VideoKind, roles: LineRole[], raw: { hooks?: unknown; lines?: unknown; why?: unknown }): KindScript | null {
-  const texts = (Array.isArray(raw.lines) ? raw.lines : []).map(textOf).filter(Boolean);
-  if (texts.length < roles.length) return null;
-  const lines = roles.map((role, i) => ({ role, text: texts[i] }));
+  const items = (Array.isArray(raw.lines) ? raw.lines : []).filter((x) => textOf(x));
+  if (items.length < roles.length) return null;
+  const lines = roles.map((role, i): ScriptLine => {
+    const tag = cleanTag((items[i] as { tag?: unknown })?.tag);
+    // A stray tag written into the words is taken out of them.
+    return { role, text: textOf(items[i]).replace(/\[[^\]]*\]\s*/g, "").trim(), ...(tag ? { tag } : {}) };
+  });
   const hooks = [lines[0].text, ...(Array.isArray(raw.hooks) ? raw.hooks : []).map(textOf)]
     .filter(Boolean)
     .filter((h, i, all) => all.indexOf(h) === i)
@@ -100,7 +109,7 @@ ${rolesText(roles)}
 Viết thêm 2 câu mở khác kiểu nhau để người bán chọn.
 
 Chỉ trả về một đối tượng JSON, không giải thích:
-{"lines": [{"role": "hook", "text": "..."}, ...], "hooks": ["câu mở khác 1", "câu mở khác 2"]}`;
+{"lines": [{"role": "hook", "text": "...", "tag": "excited"}, ...], "hooks": ["câu mở khác 1", "câu mở khác 2"]}`;
   return { prompt, roles };
 }
 
@@ -200,7 +209,7 @@ ${kinds}
 Chọn 2 kiểu hợp nhất với sản phẩm và bộ ảnh này, kiểu hợp nhất trước. Với mỗi kiểu, viết đủ các câu theo đúng thứ tự của kiểu đó, cộng thêm 2 câu mở khác kiểu nhau để người bán chọn, và một câu ngắn nói vì sao kiểu này hợp.
 
 Chỉ trả về một đối tượng JSON, không giải thích:
-{"name": "tên sản phẩm", "points": ["điểm 1", ...đủ ${nPoints} điểm theo đúng thứ tự các câu point, gồm cả các điểm người bán đã gõ, mỗi điểm tối đa 8 chữ], "scripts": [{"kind": "van-de", "why": "...", "lines": [{"role": "hook", "text": "..."}, ...], "hooks": ["...", "..."]}, {...}]${missing ? ', "shots": [{"title": "...", "refs": [1], "prompt": "..."}, ...]' : ""}}${shotsAsk}`;
+{"name": "tên sản phẩm", "points": ["điểm 1", ...đủ ${nPoints} điểm theo đúng thứ tự các câu point, gồm cả các điểm người bán đã gõ, mỗi điểm tối đa 8 chữ], "scripts": [{"kind": "van-de", "why": "...", "lines": [{"role": "hook", "text": "...", "tag": "excited"}, ...], "hooks": ["...", "..."]}, {...}]${missing ? ', "shots": [{"title": "...", "refs": [1], "prompt": "..."}, ...]' : ""}}${shotsAsk}`;
   const { invoke } = await import("@tauri-apps/api/core");
   const images = await Promise.all(photos.slice(0, 8).map(photoForClaude));
   const j = jsonObject(await invoke<string>("claude_ask_images", { prompt, images, model: "sonnet" }));
